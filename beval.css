@@ -1013,6 +1013,93 @@ html, body { overflow-x: clip !important; }
 
 #vista-app .btn-wa-pill { border-radius: 99px !important; font-weight: 700; transition: transform .2s var(--resorte), filter .2s; }
 #vista-app .btn-wa-pill:hover { transform: translateY(-1px); filter: brightness(1.05); }
+
+/* Papelera de control interno y barra contextual de envío rápido */
+.celda-sel-papelera {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.btn-fila-papelera {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--tx-3);
+  cursor: pointer;
+  opacity: .55;
+  transition: opacity .18s, color .18s, background .18s, border-color .18s;
+}
+tr:hover .btn-fila-papelera,
+.btn-fila-papelera:focus-visible { opacity: 1; }
+.btn-fila-papelera:hover {
+  color: var(--peligro, #dc2626);
+  background: rgba(220, 38, 38, .08);
+  border-color: rgba(220, 38, 38, .22);
+}
+.btn-fila-papelera svg { width: 13px; height: 13px; }
+
+#vista-app .btn.btn-papelera-accion {
+  background: rgba(220, 38, 38, .08) !important;
+  color: #dc2626 !important;
+  border: 1px solid rgba(220, 38, 38, .25) !important;
+}
+#vista-app .btn.btn-papelera-accion:hover {
+  background: rgba(220, 38, 38, .15) !important;
+}
+.btn-papelera-accion[hidden],
+.barra-envio-rapido[hidden] { display: none !important; }
+
+.barra-envio-rapido {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--r);
+  background: var(--sup);
+  border: 1px solid var(--linea);
+  box-shadow: var(--sombra-1);
+}
+.envio-rapido-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--tx-2);
+}
+.envio-rapido-tag {
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: var(--lima);
+  color: var(--tinta);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.envio-rapido-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.barra-envio-rapido .btn-wa-pill {
+  height: 31px;
+  padding: 0 12px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 #vista-app .btn-sem-filtro {
   border-radius: 99px !important;
   border: 1px solid var(--linea) !important;

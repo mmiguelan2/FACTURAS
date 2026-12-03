@@ -8,6 +8,24 @@
   const STORAGE_KEY_TELS = "beval_telefonos_vendedores_custom";
   const STORAGE_KEY_COMPROBANTES = "beval_comprobantes_asociados_v1";
   const STORAGE_KEY_SESION = "beval_sesion_local_v1";
+  const STORAGE_KEY_PAPELERA = "beval_papelera_facturas_v1";
+
+  const cargarPapelera = () => {
+    try {
+      const g = localStorage.getItem(STORAGE_KEY_PAPELERA);
+      const arr = g ? JSON.parse(g) : [];
+      return new Set(Array.isArray(arr) ? arr.map((x) => String(x || "").trim()).filter(Boolean) : []);
+    } catch {
+      return new Set();
+    }
+  };
+  const guardarPapelera = (set) => {
+    try {
+      localStorage.setItem(STORAGE_KEY_PAPELERA, JSON.stringify([...set]));
+    } catch (e) {
+      console.warn("No se pudo guardar papelera en localStorage", e);
+    }
+  };
 
   // Cargar y guardar sesión local rápida (sin contraseña compleja)
   const guardarSesionLocal = (p) => {
@@ -273,6 +291,10 @@
     paginaProc: 0,
     seleccionadasProc: new Set(),
 
+    // Papelera interna (exclusión local de cálculos y logística)
+    papelera: cargarPapelera(),
+    seleccionadasPapelera: new Set(),
+
     tabActiva: "facturas",
     wsEnviados: cargarWsEnviados(),
     tema: "light", // Siempre abre en Modo Claro por defecto
@@ -512,7 +534,7 @@
 
   // Definición de Columnas para Sin Retención
   const COLUMNAS = [
-    { campo: "sel", titulo: "", ancho: "34px", noSort: true },
+    { campo: "sel", titulo: "", ancho: "62px", noSort: true },
     { campo: "factura", titulo: "Factura", ancho: "105px" },
     { campo: "fecha_emision", titulo: "Emisión", ancho: "94px", fmt: fecha },
     { campo: "fecha_vence", titulo: "Vence", ancho: "94px", fmt: fecha },
@@ -528,7 +550,7 @@
 
   // Definición de Columnas para Pendiente por Procesar
   const COLUMNAS_POR_PROCESAR = [
-    { campo: "sel", titulo: "", ancho: "34px", noSort: true },
+    { campo: "sel", titulo: "", ancho: "62px", noSort: true },
     { campo: "factura", titulo: "Factura", ancho: "105px" },
     { campo: "fecha_emision", titulo: "Emisión", ancho: "94px", fmt: fecha },
     { campo: "fecha_vence", titulo: "Vence", ancho: "94px", fmt: fecha },
@@ -1395,9 +1417,10 @@
       const q = normalizarTexto(query);
       activeIndex = -1;
 
+      const poolBase = obtenerFacturasActivas();
       const poolFacturas = esAdmin()
-        ? (estado.facturas || [])
-        : (estado.facturas || []).filter((f) => esFacturaDeAsesor(f, estado.perfil));
+        ? poolBase
+        : poolBase.filter((f) => esFacturaDeAsesor(f, estado.perfil));
 
       // Si query está vacío, mostrar clientes con mayor saldo pendiente como sugerencia rápida
       if (!q) {
@@ -1889,6 +1912,71 @@
   }
 
   // ---------- FILTROS COMUNES ----------
+  // ---------- PAPELERA INTERNA DE FACTURAS ----------
+  function obtenerFacturasActivas() {
+    if (!estado.papelera || estado.papelera.size === 0) return estado.facturas || [];
+    return (estado.facturas || []).filter((f) => !estado.papelera.has(String(f.factura || "").trim()));
+  }
+
+  function obtenerFacturasPapelera() {
+    if (!estado.papelera || estado.papelera.size === 0) return [];
+    return (estado.facturas || []).filter((f) => estado.papelera.has(String(f.factura || "").trim()));
+  }
+
+  function actualizarBadgePapelera() {
+    const total = obtenerFacturasPapelera().length;
+    const b = $("badge-papelera");
+    if (b) b.textContent = ent(total);
+  }
+
+  function moverAFacturasPapelera(numeros) {
+    if (!esAdmin()) return;
+    const lista = (Array.isArray(numeros) ? numeros : [numeros])
+      .map((n) => String(n || "").trim())
+      .filter(Boolean);
+    if (lista.length === 0) return;
+
+    lista.forEach((n) => {
+      estado.papelera.add(n);
+      estado.seleccionadas.delete(n);
+      estado.seleccionadasProc.delete(n);
+    });
+    guardarPapelera(estado.papelera);
+    actualizarContadorSeleccionados();
+    aplicarFiltros();
+    pintarPapelera();
+    if (!$("modal-masivo")?.hidden) {
+      actualizarModalMasivo();
+      actualizarModalAnalistas();
+    }
+    aviso(lista.length === 1
+      ? `Factura #${lista[0]} movida a Papelera`
+      : `${ent(lista.length)} facturas movidas a Papelera`);
+  }
+
+  function restaurarDesdePapelera(numeros) {
+    if (!esAdmin()) return;
+    const lista = (Array.isArray(numeros) ? numeros : [numeros])
+      .map((n) => String(n || "").trim())
+      .filter(Boolean);
+    if (lista.length === 0) return;
+
+    lista.forEach((n) => {
+      estado.papelera.delete(n);
+      estado.seleccionadasPapelera.delete(n);
+    });
+    guardarPapelera(estado.papelera);
+    aplicarFiltros();
+    pintarPapelera();
+    if (!$("modal-masivo")?.hidden) {
+      actualizarModalMasivo();
+      actualizarModalAnalistas();
+    }
+    aviso(lista.length === 1
+      ? `Factura #${lista[0]} restaurada al sistema`
+      : `${ent(lista.length)} facturas restauradas al sistema`);
+  }
+
   function filtrar(lista) {
     const v = $("f-vendedor")?.value || "";
     const analista = $("f-analista")?.value || "";
@@ -1902,6 +1990,10 @@
     const vendedorFijo = estado.perfil && !esAdmin() ? (estado.perfil.codigo_vendedor || estado.perfil.nombre) : null;
 
     return lista.filter((f) => {
+      if (estado.papelera && estado.papelera.has(String(f.factura || "").trim())) {
+        return false;
+      }
+
       // Bloqueo estricto: si es asesor, jamás puede ver facturas de otros
       if (!esAdmin() && estado.perfil && !esFacturaDeAsesor(f, estado.perfil)) {
         return false;
@@ -1964,9 +2056,10 @@
   }
 
   function aplicarFiltros() {
-    // 1. Separar universos de datos según estado
-    const listaSinRetencion = estado.facturas.filter((f) => f.estado === "SIN RETENCION");
-    const listaPorProcesar = estado.facturas.filter((f) => f.estado === "RETENCION CARGADA NO APLICADA");
+    // 1. Separar universos activos según estado (excluyendo facturas en Papelera)
+    const activas = obtenerFacturasActivas();
+    const listaSinRetencion = activas.filter((f) => f.estado === "SIN RETENCION");
+    const listaPorProcesar = activas.filter((f) => f.estado === "RETENCION CARGADA NO APLICADA");
 
     // 2. Aplicar filtros a ambas listas
     const filtradasSin = filtrar(listaSinRetencion);
@@ -1996,13 +2089,16 @@
     if (bSin) bSin.textContent = ent(estado.filtradas.length);
     const bProc = $("badge-por-procesar");
     if (bProc) bProc.textContent = ent(estado.filtradasProc.length);
+    actualizarBadgePapelera();
 
-    // 6. Actualizar métricas KPI globales
+    // 6. Actualizar métricas KPI globales y barra contextual de envío rápido
     pintarKpis(estado.filtradas, estado.filtradasProc);
     pintarHeroCard();
     pintarFacturas();
     pintarPorProcesar();
     pintarVendedores();
+    actualizarBarraEnvioRapido();
+    if (estado.tabActiva === "papelera") pintarPapelera();
   }
 
   $("f-vendedor")?.addEventListener("change", () => onVendedorChange($("f-vendedor").value));
@@ -2247,7 +2343,7 @@
       }
       facturasHeroTotal = [...selMap.values()];
     } else {
-      facturasHeroTotal = filtrar(estado.facturas);
+      facturasHeroTotal = filtrar(obtenerFacturasActivas());
     }
 
     const mGlobal = calcularMetricasRetencion(facturasHeroTotal, setLocal);
@@ -2407,8 +2503,13 @@
       </div>`;
 
     return `<tr data-fac="${esc(f.factura)}">
-      <td style="width: 34px; text-align: center;">
-        <input type="checkbox" class="chk-factura" data-factura="${esc(f.factura)}" ${isChecked ? "checked" : ""}>
+      <td style="width: 62px; text-align: center;">
+        <div class="celda-sel-papelera">
+          <input type="checkbox" class="chk-factura" data-factura="${esc(f.factura)}" ${isChecked ? "checked" : ""}>
+          <button type="button" class="btn-fila-papelera solo-admin" data-mover-papelera="${esc(f.factura)}" title="Sacar factura #${esc(f.factura)} a Papelera" aria-label="Mover a papelera" ${!esAdmin() ? "hidden" : ""}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+          </button>
+        </div>
       </td>
       <td style="width: 105px;">
         <button type="button" class="btn-copiar-factura" data-copiar-codigo="${esc(f.factura)}" data-tipo="Factura" title="Clic para copiar factura #${esc(f.factura)}">
@@ -2504,8 +2605,18 @@
 
   function actualizarContadorSeleccionados() {
     const n = estado.seleccionadas.size;
+    const nProc = estado.seleccionadasProc.size;
     const cEl = $("masivo-clientes-conteo");
     if (cEl) cEl.textContent = `${ent(n)} facturas seleccionadas`;
+    const btnPap = $("btn-papelera-accion");
+    if (btnPap) btnPap.hidden = !(esAdmin() && n > 0);
+    const cntPap = $("count-sel-papelera");
+    if (cntPap) cntPap.textContent = ent(n);
+    const btnPapProc = $("btn-papelera-accion-proc");
+    if (btnPapProc) btnPapProc.hidden = !(esAdmin() && nProc > 0);
+    const cntPapProc = $("count-sel-papelera-proc");
+    if (cntPapProc) cntPapProc.textContent = ent(nProc);
+    actualizarBarraEnvioRapido();
   }
 
   $("pag-ant")?.addEventListener("click", () => { estado.pagina--; pintarFacturas(); });
@@ -2561,8 +2672,13 @@
       : (badgeCompMontado || `<span style="color: var(--suave);">—</span>`);
 
     return `<tr data-fac="${esc(f.factura)}">
-      <td style="width: 34px; text-align: center;">
-        <input type="checkbox" class="chk-factura-proc" data-factura="${esc(f.factura)}" ${isChecked ? "checked" : ""}>
+      <td style="width: 62px; text-align: center;">
+        <div class="celda-sel-papelera">
+          <input type="checkbox" class="chk-factura-proc" data-factura="${esc(f.factura)}" ${isChecked ? "checked" : ""}>
+          <button type="button" class="btn-fila-papelera solo-admin" data-mover-papelera="${esc(f.factura)}" title="Sacar factura #${esc(f.factura)} a Papelera" aria-label="Mover a papelera" ${!esAdmin() ? "hidden" : ""}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+          </button>
+        </div>
       </td>
       <td style="width: 105px;">
         <button type="button" class="btn-copiar-factura" data-copiar-codigo="${esc(f.factura)}" data-tipo="Factura" title="Clic para copiar factura #${esc(f.factura)}">
@@ -2599,6 +2715,7 @@
           else estado.seleccionadasProc.delete(f.factura);
         });
         pintarPorProcesar();
+        actualizarContadorSeleccionados();
         pintarHeroCard();
       };
     }
@@ -2618,6 +2735,7 @@
     if ($("pag-info-proc")) $("pag-info-proc").textContent = `Página ${estado.paginaProc + 1} de ${paginas}`;
     if ($("pag-ant-proc")) $("pag-ant-proc").disabled = estado.paginaProc === 0;
     if ($("pag-sig-proc")) $("pag-sig-proc").disabled = estado.paginaProc >= paginas - 1;
+    actualizarContadorSeleccionados();
   }
 
   $("tabla-por-procesar")?.addEventListener("change", (e) => {
@@ -2625,6 +2743,7 @@
       const fac = e.target.dataset.factura;
       if (e.target.checked) estado.seleccionadasProc.add(fac);
       else estado.seleccionadasProc.delete(fac);
+      actualizarContadorSeleccionados();
       pintarHeroCard();
     }
   });
@@ -2791,9 +2910,9 @@
     const setLocal = obtenerSetComprobantesLocales();
     const listaGrupos = grupos(estado.filtradas);
 
-    // Universo completo filtrado (Sin Retención + Cargadas en ERP) agrupado por asesor para porcentaje y semáforo reales
+    // Universo completo filtrado (Sin Retención + Cargadas en ERP, sin Papelera) agrupado por asesor para porcentaje y semáforo reales
     const carteraPorAsesor = new Map();
-    filtrar(estado.facturas).forEach((f) => {
+    filtrar(obtenerFacturasActivas()).forEach((f) => {
       if (f.es_interno || f.vendedor === "TRANSPORTE" || f.vendedor === "PROVEEDORES") return;
       const vKey = f.vendedor || "Sin registrar";
       if (!carteraPorAsesor.has(vKey)) carteraPorAsesor.set(vKey, []);
@@ -2929,7 +3048,7 @@
       claveANombre.set(nom.toUpperCase(), nom);
     });
 
-    estado.facturas.forEach((f) => {
+    obtenerFacturasActivas().forEach((f) => {
       const aNomRaw = (f.analista || "").trim();
       if (!aNomRaw || aNomRaw.toUpperCase() === "SIN ANALISTA") return;
       const aKey = claveANombre.get(aNomRaw.toUpperCase()) || aNomRaw;
@@ -2967,8 +3086,24 @@
     return lista;
   }
 
-  function generarReporteAnalista(analistaNombre) {
-    const sinRet = estado.facturas.filter((f) => f.estado === "SIN RETENCION" && f.analista === analistaNombre);
+  function normalizarTelefonoWs(tel) {
+    const limpio = String(tel || "").replace(/\D/g, "");
+    if (!limpio) return "";
+    if (limpio.startsWith("58")) return limpio;
+    if (limpio.startsWith("0")) return "58" + limpio.slice(1);
+    return "58" + limpio;
+  }
+
+  function construirUrlWhatsApp(tel, textoUrl) {
+    const telWs = normalizarTelefonoWs(tel);
+    const enc = encodeURIComponent(textoUrl);
+    return telWs ? `https://wa.me/${telWs}?text=${enc}` : `https://wa.me/?text=${enc}`;
+  }
+
+  function generarReporteAnalista(analistaNombre, listaPersonalizada = null) {
+    const sinRet = Array.isArray(listaPersonalizada)
+      ? listaPersonalizada.filter((f) => f.estado === "SIN RETENCION" && (!analistaNombre || f.analista === analistaNombre))
+      : obtenerFacturasActivas().filter((f) => f.estado === "SIN RETENCION" && f.analista === analistaNombre);
     const zonasMap = new Map();
     sinRet.forEach((f) => {
       const z = f.zona || "S/Z";
@@ -2985,7 +3120,7 @@
       const zm = zonasMap.get(z);
       if (f.vendedor) zm.vendedores.add(f.vendedor);
       zm.facturas++;
-      const est = Number(f.monto_estimado) || 0;
+      const est = obtenerMontoRetencionFactura(f);
       zm.estimado += est;
       if (Number(f.dias_vencida) > 0) {
         zm.vencidas++;
@@ -2995,19 +3130,19 @@
 
     const totalFacturas = sinRet.length;
     const totalVencidas = sinRet.filter((f) => Number(f.dias_vencida) > 0).length;
-    const totalEstimado = sinRet.reduce((s, f) => s + (Number(f.monto_estimado) || 0), 0);
-    const totalVencido = sinRet.filter((f) => Number(f.dias_vencida) > 0).reduce((s, f) => s + (Number(f.monto_estimado) || 0), 0);
+    const totalEstimado = sinRet.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
+    const totalVencido = sinRet.filter((f) => Number(f.dias_vencida) > 0).reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
     const zonasOrdenadas = Array.from(zonasMap.values()).sort((a, b) => a.zona.localeCompare(b.zona));
     const fechaHoy = new Date().toLocaleDateString("es-VE");
 
     let lineas = [];
     lineas.push(`*COMERCIALIZADORA BEVAL, C.A.*`);
     lineas.push(`*CONTROL DE RETENCIONES IVA 75%*`);
-    lineas.push(`📅 Fecha: ${fechaHoy}`);
+    lineas.push(`Fecha de corte: ${fechaHoy}`);
     lineas.push(``);
-    lineas.push(`Hola *${analistaNombre}*, te compartimos el resumen de retenciones pendientes en tus *${zonasOrdenadas.length} zonas asignadas*:`);
+    lineas.push(`Hola *${analistaNombre}*, te compartimos el resumen de retenciones pendientes (${zonasOrdenadas.length} zona(s)):`);
     lineas.push(``);
-    lineas.push(`📊 *RESUMEN DE TUS ZONAS:*`);
+    lineas.push(`*RESUMEN DE ZONAS:*`);
     lineas.push(`• Facturas pendientes por retención: ${totalFacturas}`);
     lineas.push(`• Facturas vencidas: ${totalVencidas}`);
     lineas.push(`• Retención 75% estimada por cobrar: $${usd(totalEstimado)} USD`);
@@ -3015,13 +3150,22 @@
       lineas.push(`• Monto en mora vencida: $${usd(totalVencido)} USD`);
     }
     lineas.push(``);
-    lineas.push(`📍 *DESGLOSE POR ZONA Y ASESOR:*`);
+    lineas.push(`*DESGLOSE POR ZONA Y ASESOR:*`);
     zonasOrdenadas.forEach((zm) => {
       const vendsStr = Array.from(zm.vendedores).join(", ") || "Asesor";
-      lineas.push(`• *${zm.zona}* (${vendsStr}): ${zm.facturas} facturas · Ret. $${usd(zm.estimado)} USD${zm.vencidas > 0 ? ` (${zm.vencidas} vencidas)` : ""}`);
+      lineas.push(`• *${zm.zona}* (${vendsStr}): ${zm.facturas} facturas | Ret. $${usd(zm.estimado)} USD${zm.vencidas > 0 ? ` (${zm.vencidas} vencidas)` : ""}`);
     });
+    if (Array.isArray(listaPersonalizada) && totalFacturas > 0 && totalFacturas <= 25) {
+      lineas.push(``);
+      lineas.push(`*DETALLE DE FACTURAS:*`);
+      sinRet.forEach((f) => {
+        const dv = Number(f.dias_vencida) || 0;
+        const estTxt = dv > 0 ? `${dv}d vencida` : "Al día";
+        lineas.push(`• Fact. ${f.factura} | ${f.razon_social} | $${usd(obtenerMontoRetencionFactura(f))} USD (${estTxt})`);
+      });
+    }
     lineas.push(``);
-    lineas.push(`⚠️ *Gestión requerida:* Por favor coordinar con los asesores el seguimiento y la carga de comprobantes pendientes para asegurar el cumplimiento de la meta.`);
+    lineas.push(`*Gestión requerida:* Por favor coordinar con los asesores el seguimiento y la carga de comprobantes pendientes para asegurar el cumplimiento de la meta.`);
     lineas.push(``);
     lineas.push(`_Comercializadora Beval, C.A. - Departamento de Cobranzas_`);
 
@@ -3038,36 +3182,36 @@
     let lineas = [];
     lineas.push(`*COMERCIALIZADORA BEVAL, C.A.*`);
     lineas.push(`*MACRO-REPORTE GERENCIAL: RETENCIONES IVA 75%*`);
-    lineas.push(`📅 Fecha: ${fechaHoy}`);
+    lineas.push(`Fecha de corte: ${fechaHoy}`);
     lineas.push(``);
-    lineas.push(`📊 *TOTALES GENERALES:*`);
+    lineas.push(`*TOTALES GENERALES:*`);
     lineas.push(`• Facturas pendientes por retención: ${totalFacturas}`);
     lineas.push(`• Facturas vencidas en mora: ${totalVencidas}`);
     lineas.push(`• Cartera retención 75% objetivo: $${usd(totalEstimado)} USD`);
     lineas.push(``);
-    lineas.push(`👥 *CONSOLIDADO POR ANALISTA DE COBRANZAS:*`);
+    lineas.push(`*CONSOLIDADO POR ANALISTA DE COBRANZAS:*`);
     lista.forEach((a) => {
-      lineas.push(`• *${a.nombre}* (${a.zonas.length} zonas): ${a.facturasSinRet} facturas · Ret. $${usd(a.estimadoSinRet)} USD | ${a.vencidasSinRet} vencidas | Cobrado: ${a.pctCobrado}%`);
+      lineas.push(`• *${a.nombre}* (${a.zonas.length} zonas): ${a.facturasSinRet} facturas | Ret. $${usd(a.estimadoSinRet)} USD | ${a.vencidasSinRet} vencidas | Cobrado: ${a.pctCobrado}%`);
     });
     lineas.push(``);
     lineas.push(`_Comercializadora Beval, C.A. - Gerencia de Cobranzas y Finanzas_`);
     return lineas.join("\n");
   }
 
-  async function enviarWhatsAppAnalista(analistaNombre) {
-    const texto = generarReporteAnalista(analistaNombre);
+  async function enviarWhatsAppAnalista(analistaNombre, listaPersonalizada = null) {
+    const texto = generarReporteAnalista(analistaNombre, listaPersonalizada);
     const tel = obtenerTelefonoAnalista(analistaNombre);
 
-    let url;
-    if (tel) {
-      const telLimpio = String(tel).replace(/\D/g, "");
-      const telWs = telLimpio.startsWith("58") ? telLimpio : (telLimpio.startsWith("0") ? "58" + telLimpio.slice(1) : "58" + telLimpio);
-      url = `https://wa.me/${telWs}?text=${encodeURIComponent(texto)}`;
-    } else {
-      url = `https://wa.me/?text=${encodeURIComponent(texto)}`;
-    }
+    try {
+      await navigator.clipboard.writeText(texto);
+    } catch {}
 
-    window.open(url, "_blank");
+    const textoUrl = texto.length > 1800
+      ? `${texto.slice(0, 1750)}\n\n_(Reporte completo copiado al portapapeles, presiona Ctrl+V si deseas pegarlo íntegro)_`
+      : texto;
+    const url = construirUrlWhatsApp(tel, textoUrl);
+
+    window.open(url, "_blank", "noopener");
     estado.wsAnalistasEnviados.add(analistaNombre);
     actualizarModalAnalistas();
     renderizarVistaAnalistas();
@@ -3239,8 +3383,8 @@
     ctx.fillStyle = esSoloVencidas ? "#f87171" : "#a3b018";
     ctx.font = "bold 13px 'Inter', sans-serif, Arial";
     const subTit = esSoloVencidas
-      ? "🔴 REPORTE DE RETENCIONES DE IVA · SOLO FACTURAS VENCIDAS"
-      : "📋 ESTADO DE CUENTA DE RETENCIONES · CARTERA COMPLETA";
+      ? "REPORTE DE RETENCIONES DE IVA · SOLO FACTURAS VENCIDAS"
+      : "ESTADO DE CUENTA DE RETENCIONES · CARTERA COMPLETA";
     ctx.fillText(subTit, padding, 62);
 
     // Datos del Asesor y Fecha
@@ -3344,44 +3488,44 @@
       // Filtrar estricto: ÚNICAMENTE facturas vencidas (dias_vencida > 0)
       const facturasVencidas = listaTotal.filter((f) => f.dias_vencida > 0);
       const cantVencidas = facturasVencidas.length;
-      const totalEstimado = facturasVencidas.reduce((s, f) => s + (Number(f.monto_estimado) || 0), 0);
+      const totalEstimado = facturasVencidas.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
 
-      // Detalle exclusivo de vencidas: sin facturas al día ni texto de al día
+      // Detalle exclusivo de vencidas: texto limpio sin emojis que se rompan en enlaces WhatsApp
       const lineasDetalle = facturasVencidas.map((f) => {
         const diasV = Number(f.dias_vencida) || 0;
-        return `• Fact. ${f.factura} | ${f.razon_social} | Estimado Ret: $${usd(f.monto_estimado)} USD (${diasV} días vencida)`;
+        return `• Fact. ${f.factura} | ${f.razon_social} | Est. Ret: $${usd(obtenerMontoRetencionFactura(f))} USD (${diasV}d vencida)`;
       });
 
       return `*DISTRIBUIDORA BEVAL, C.A.*\n` +
-        `*RECORDATORIO DE RETENCIÓN DE IVA - FACTURAS VENCIDAS*\n\n` +
+        `*RECORDATORIO DE RETENCIÓN DE IVA — FACTURAS VENCIDAS*\n\n` +
         `Estimado(a) *${nombreAsesor}*${zonaAsesor ? ` (Zona ${zonaAsesor})` : ""}:\n\n` +
-        `Presentas un total de *${cantVencidas} FACTURA(S) VENCIDA(S)* pendientes de entrega de comprobante de retención de IVA, por un monto estimado a recuperar de *${usd(totalEstimado)} USD*.\n\n` +
+        `Presentas un total de *${cantVencidas} FACTURA(S) VENCIDA(S)* pendientes de entrega de comprobante de retención de IVA, por un monto estimado a recuperar de *$${usd(totalEstimado)} USD*.\n\n` +
         `*DETALLE DE FACTURAS VENCIDAS:*\n` +
         `${lineasDetalle.join("\n")}\n\n` +
-        `📌 _Te adjunto la imagen gráfica oficial con el estado de cuenta de las facturas vencidas._\n` +
+        `_Te adjunto la imagen oficial con el estado de cuenta de las facturas vencidas._\n` +
         `Por favor gestionar los comprobantes con tus clientes a la brevedad posible.\n` +
         `¡Muchas gracias por tu apoyo!`;
     } else {
       const cantFacturas = listaTotal.length;
-      const totalEstimado = listaTotal.reduce((s, f) => s + (Number(f.monto_estimado) || 0), 0);
+      const totalEstimado = listaTotal.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
       const cantVencidasTotal = listaTotal.filter((f) => f.dias_vencida > 0).length;
 
       const lineasDetalle = listaTotal.map((f) => {
         const diasV = Number(f.dias_vencida) || 0;
-        const estadoV = diasV > 0 ? ` ⚠️ (${diasV}d vencida)` : ` ⏳ (Al día)`;
-        return `• Fact. ${f.factura} | ${f.razon_social} | Estimado Ret: $${usd(f.monto_estimado)} USD${estadoV}`;
+        const estadoV = diasV > 0 ? ` — *VENCIDA (${diasV}d)*` : ` — Al día`;
+        return `• Fact. ${f.factura} | ${f.razon_social} | Est. Ret: $${usd(obtenerMontoRetencionFactura(f))} USD${estadoV}`;
       });
 
       return `*DISTRIBUIDORA BEVAL, C.A.*\n` +
-        `*ESTADO DE CUENTA DE RETENCIONES DE IVA - CARTERA COMPLETA*\n\n` +
+        `*ESTADO DE CUENTA DE RETENCIONES DE IVA — CARTERA COMPLETA*\n\n` +
         `Estimado(a) *${nombreAsesor}*${zonaAsesor ? ` (Zona ${zonaAsesor})` : ""}:\n\n` +
         `Compartimos el resumen de tu cartera de retenciones de IVA pendientes:\n` +
         `• Facturas pendientes: *${cantFacturas}*\n` +
         `• De las cuales vencidas: *${cantVencidasTotal}*\n` +
-        `• Monto estimado retención: *${usd(totalEstimado)} USD*\n\n` +
+        `• Monto estimado retención: *$${usd(totalEstimado)} USD*\n\n` +
         `*DETALLE COMPLETO DE FACTURAS:*\n` +
         `${lineasDetalle.join("\n")}\n\n` +
-        `📌 _Te adjunto la imagen gráfica con el estado de cuenta oficial._\n` +
+        `_Te adjunto la imagen oficial con el estado de cuenta._\n` +
         `Agradecemos tu oportuna gestión con cada cliente.\n` +
         `¡Éxito en la cobranza!`;
     }
@@ -3396,40 +3540,24 @@
     pintarVendedores();
   }
 
-  // Envío individual de WhatsApp con mensaje completo y descarga/copiado de imagen Canvas
-  async function enviarWhatsAppVendedor(cod, soloVencidas = false) {
-    const todasDelVendedor = estado.facturas.filter((f) => {
-      const nomVend = (f.vendedor || "").trim().toUpperCase();
-      return (f.vendedor === cod || nomVend === cod.toUpperCase()) && f.estado === "SIN RETENCION";
-    });
-    const zonaV = todasDelVendedor[0]?.zona || "";
-    const v = buscarVendedor(cod, null, zonaV);
-    const lista = soloVencidas
-      ? todasDelVendedor.filter((f) => f.dias_vencida > 0)
-      : todasDelVendedor;
-
-    if (lista.length === 0) {
-      aviso(soloVencidas ? `ℹ️ ${v.nombre || cod} no tiene facturas vencidas` : `ℹ️ ${v.nombre || cod} no tiene facturas pendientes`);
-      return;
-    }
-
-    const textoMsg = mensaje(cod, lista, soloVencidas);
-
-    // 1. Copiar texto al portapapeles garantizado
+  async function copiarODescargarImagenCobranza(nombreVend, lista, soloVencidas, forzarDescarga = false) {
+    let copiadaAlPortapapeles = false;
+    let descargada = false;
     try {
-      await navigator.clipboard.writeText(textoMsg);
-    } catch (err) {}
+      const blob = await generarImagenReporteCobranza(nombreVend, lista, soloVencidas);
+      if (!blob) return { copiadaAlPortapapeles, descargada };
 
-    // 2. Generar imagen canvas y preparar descarga / copiado
-    try {
-      const blob = await generarImagenReporteCobranza(v.nombre || cod, lista, soloVencidas);
-      if (blob) {
-        if (navigator.clipboard && window.ClipboardItem) {
-          try {
-            await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-          } catch (eClip) {}
+      if (!forzarDescarga && navigator.clipboard && window.ClipboardItem) {
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+          copiadaAlPortapapeles = true;
+        } catch (eClip) {
+          copiadaAlPortapapeles = false;
         }
-        const nombreLimpio = (v.nombre || cod).replace(/[^a-zA-Z0-9_-]/g, "_");
+      }
+
+      if (forzarDescarga || !copiadaAlPortapapeles) {
+        const nombreLimpio = (nombreVend || "Asesor").replace(/[^a-zA-Z0-9_-]/g, "_");
         const urlImg = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = urlImg;
@@ -3438,31 +3566,173 @@
         a.click();
         document.body.removeChild(a);
         setTimeout(() => URL.revokeObjectURL(urlImg), 25000);
+        descargada = true;
       }
     } catch (errImg) {
       console.warn("Error al generar imagen de cobranza:", errImg);
     }
+    return { copiadaAlPortapapeles, descargada };
+  }
 
-    // 3. Abrir WhatsApp Web
+  // Envío individual de WhatsApp con mensaje limpio (respeta filtro/selección si se pasa listaPersonalizada)
+  async function enviarWhatsAppVendedor(cod, soloVencidas = false, listaPersonalizada = null) {
+    const baseVendedor = Array.isArray(listaPersonalizada)
+      ? listaPersonalizada.filter((f) => f.estado === "SIN RETENCION")
+      : obtenerFacturasActivas().filter((f) => {
+          const nomVend = (f.vendedor || "").trim().toUpperCase();
+          const objVend = buscarVendedor(nomVend);
+          return (f.vendedor === cod || nomVend === cod.toUpperCase() || objVend?.codigo === cod) && f.estado === "SIN RETENCION";
+        });
+
+    const zonaV = baseVendedor[0]?.zona || "";
+    const v = buscarVendedor(cod, null, zonaV);
+    const lista = soloVencidas
+      ? baseVendedor.filter((f) => Number(f.dias_vencida) > 0)
+      : baseVendedor;
+
+    if (lista.length === 0) {
+      aviso(soloVencidas ? `${v.nombre || cod} no tiene facturas vencidas en este alcance` : `${v.nombre || cod} no tiene facturas pendientes en este alcance`);
+      return;
+    }
+
+    const textoMsg = mensaje(cod, lista, soloVencidas);
+    const totalEstimado = lista.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
+
+    // 1. Copiar imagen al portapapeles (y solo descargar PNG si el navegador no soporta copiar imagen)
+    const { copiadaAlPortapapeles } = await copiarODescargarImagenCobranza(v.nombre || cod, lista, soloVencidas, false);
+    if (!copiadaAlPortapapeles) {
+      try {
+        await navigator.clipboard.writeText(textoMsg);
+      } catch (err) {}
+    }
+
+    // 2. Evitar truncado de URL en listas largas (> 1800 chars) manteniendo resumen limpio en el link
+    const textoUrl = textoMsg.length > 1800
+      ? `*DISTRIBUIDORA BEVAL, C.A.*\n` +
+        `*${soloVencidas ? "RECORDATORIO DE RETENCIÓN — VENCIDAS" : "ESTADO DE CUENTA DE RETENCIONES"}*\n\n` +
+        `Estimado(a) *${v.nombre || cod}*${zonaV ? ` (Zona ${zonaV})` : ""}:\n` +
+        `Tienes *${lista.length} factura(s)* pendientes por un estimado de *$${usd(totalEstimado)} USD*.\n\n` +
+        `_Te adjunto la imagen oficial con el detalle completo._`
+      : textoMsg;
+
     let tel = (v?.telefono || "").replace(/\D/g, "");
     if (!tel && zonaV) {
       const fallbackV = buscarVendedor(zonaV, null, zonaV);
       tel = (fallbackV?.telefono || "").replace(/\D/g, "");
     }
+    const url = construirUrlWhatsApp(tel, textoUrl);
+    window.open(url, "_blank", "noopener");
+    marcarWsEnviado(cod);
+
     if (tel) {
-      if (tel.startsWith("0")) tel = "58" + tel.slice(1);
-      else if (!tel.startsWith("58")) tel = "58" + tel;
-      const url = `https://api.whatsapp.com/send?phone=${tel}&text=${encodeURIComponent(textoMsg)}`;
-      window.open(url, "_blank", "noopener");
-      marcarWsEnviado(cod);
-      aviso(`WhatsApp abierto para ${v.nombre || cod} con ${lista.length} facturas ${soloVencidas ? "vencidas" : "totales"}. ¡Imagen descargada lista para adjuntar!`);
+      aviso(copiadaAlPortapapeles
+        ? `WhatsApp abierto para ${v.nombre || cod} (${lista.length} facturas). Pega la imagen con Ctrl+V si deseas adjuntarla.`
+        : `WhatsApp abierto para ${v.nombre || cod} (${lista.length} facturas). Imagen descargada.`);
     } else {
-      const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(textoMsg)}`;
-      window.open(url, "_blank", "noopener");
-      marcarWsEnviado(cod);
-      aviso(`Mensaje copiado e imagen descargada. Elige a ${v.nombre || cod} en WhatsApp`);
+      aviso(`WhatsApp abierto para elegir contacto de ${v.nombre || cod} (${lista.length} facturas).`);
     }
   }
+
+  // ---------- BARRA CONTEXTUAL DE ENVÍO RÁPIDO EN SIN RETENCIÓN ----------
+  function obtenerContextoEnvioRapido() {
+    const fVend = $("f-vendedor")?.value || "";
+    const fAna = $("f-analista")?.value || "";
+    const fZona = $("f-zona")?.value || "";
+
+    const baseLista = (estado.seleccionadas && estado.seleccionadas.size > 0)
+      ? estado.filtradas.filter((f) => estado.seleccionadas.has(f.factura))
+      : estado.filtradas;
+
+    const vendsUnicos = [...new Set(baseLista.map((f) => f.vendedor).filter(Boolean))];
+    const anasUnicos = [...new Set(baseLista.map((f) => f.analista).filter(Boolean))];
+
+    const vendObjetivo = fVend || (vendsUnicos.length === 1 && (fZona || fAna || $("f-buscar")?.value) ? vendsUnicos[0] : "");
+    const anaObjetivo = fAna || (anasUnicos.length === 1 && fZona ? anasUnicos[0] : "");
+
+    return { baseLista, vendObjetivo, anaObjetivo, fZona };
+  }
+
+  function actualizarBarraEnvioRapido() {
+    const barra = $("barra-envio-rapido");
+    if (!barra) return;
+    if (!esAdmin()) {
+      barra.hidden = true;
+      return;
+    }
+
+    const { baseLista, vendObjetivo, anaObjetivo, fZona } = obtenerContextoEnvioRapido();
+    if (!vendObjetivo && !anaObjetivo) {
+      barra.hidden = true;
+      barra.innerHTML = "";
+      return;
+    }
+
+    const vencidasLista = baseLista.filter((f) => Number(f.dias_vencida) > 0);
+    const totalCount = baseLista.length;
+    const vencCount = vencidasLista.length;
+    const esSelManual = estado.seleccionadas && estado.seleccionadas.size > 0;
+    const partesInfo = [];
+    const botones = [];
+
+    if (vendObjetivo) {
+      const vObj = buscarVendedor(vendObjetivo, null, fZona || baseLista[0]?.zona);
+      const telTxt = vObj?.telefono ? ` · ${esc(vObj.telefono)}` : "";
+      partesInfo.push(`<strong>${esc(vObj?.nombre || vendObjetivo)}</strong>${telTxt}`);
+      botones.push(
+        `<button type="button" class="btn btn-wa-pill btn-wa-vencidas" data-rapido-ws="vend-vencidas" ${vencCount === 0 ? "disabled" : ""} title="Enviar por WhatsApp solo las facturas vencidas del filtro actual">Asesor · Vencidas (${ent(vencCount)})</button>`,
+        `<button type="button" class="btn btn-wa-pill btn-wa-todas" data-rapido-ws="vend-todas" ${totalCount === 0 ? "disabled" : ""} title="Enviar por WhatsApp las facturas visibles del filtro actual">Asesor · Todas (${ent(totalCount)})</button>`,
+        `<button type="button" class="btn btn-sm" data-rapido-ws="vend-png" ${totalCount === 0 ? "disabled" : ""} title="Descargar imagen PNG de este listado">Imagen PNG</button>`
+      );
+    }
+
+    if (anaObjetivo) {
+      const telAna = obtenerTelefonoAnalista(anaObjetivo);
+      const telAnaTxt = telAna ? ` · ${esc(telAna)}` : "";
+      partesInfo.push(`Analista: <strong>${esc(anaObjetivo)}</strong>${telAnaTxt}`);
+      botones.push(
+        `<button type="button" class="btn btn-wa-pill btn-wa-vencidas" data-rapido-ws="ana-vencidas" ${vencCount === 0 ? "disabled" : ""} title="Enviar por WhatsApp solo vencidas de este alcance al analista">Analista · Vencidas (${ent(vencCount)})</button>`,
+        `<button type="button" class="btn btn-wa-pill btn-wa-todas" data-rapido-ws="ana-todas" ${totalCount === 0 ? "disabled" : ""} title="Enviar por WhatsApp el listado filtrado al analista">Analista · Filtradas (${ent(totalCount)})</button>`
+      );
+    }
+
+    const etiquetaAlcance = esSelManual
+      ? `Selección manual (${ent(totalCount)})`
+      : (fZona ? `Zona ${esc(fZona)} · ${ent(totalCount)} fact.` : `${ent(totalCount)} fact. filtradas`);
+
+    barra.innerHTML = `
+      <div class="envio-rapido-info">
+        <span class="envio-rapido-tag">Envío directo</span>
+        <span>${partesInfo.join(" &bull; ")}</span>
+        <span style="color: var(--tx-3);">(${etiquetaAlcance})</span>
+      </div>
+      <div class="envio-rapido-acciones">
+        ${botones.join("")}
+      </div>`;
+    barra.hidden = false;
+  }
+
+  $("barra-envio-rapido")?.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-rapido-ws]");
+    if (!btn) return;
+    const accion = btn.dataset.rapidoWs;
+    const { baseLista, vendObjetivo, anaObjetivo, fZona } = obtenerContextoEnvioRapido();
+
+    if (accion === "vend-vencidas" && vendObjetivo) {
+      await enviarWhatsAppVendedor(vendObjetivo, true, baseLista);
+    } else if (accion === "vend-todas" && vendObjetivo) {
+      await enviarWhatsAppVendedor(vendObjetivo, false, baseLista);
+    } else if (accion === "vend-png" && vendObjetivo) {
+      const vObj = buscarVendedor(vendObjetivo, null, fZona || baseLista[0]?.zona);
+      const soloV = $("f-estado")?.value === "vencidas";
+      await copiarODescargarImagenCobranza(vObj?.nombre || vendObjetivo, baseLista, soloV, true);
+      aviso("Imagen PNG descargada");
+    } else if (accion === "ana-vencidas" && anaObjetivo) {
+      const soloVenc = baseLista.filter((f) => Number(f.dias_vencida) > 0);
+      await enviarWhatsAppAnalista(anaObjetivo, soloVenc);
+    } else if (accion === "ana-todas" && anaObjetivo) {
+      await enviarWhatsAppAnalista(anaObjetivo, baseLista);
+    }
+  });
 
   // Delegación de clic para botones WhatsApp de cada fila
   document.addEventListener("click", async (e) => {
@@ -3475,9 +3745,19 @@
   });
 
   $("btn-mensaje")?.addEventListener("click", async () => {
-    const cod = $("f-vendedor")?.value || (esAdmin() ? "" : estado.perfil?.codigo_vendedor);
+    const listaBase = (estado.seleccionadas && estado.seleccionadas.size > 0)
+      ? estado.filtradas.filter((f) => estado.seleccionadas.has(f.factura))
+      : estado.filtradas;
+    const fAna = $("f-analista")?.value || "";
+    const fVend = $("f-vendedor")?.value || "";
+    if (!fVend && fAna) {
+      await navigator.clipboard.writeText(generarReporteAnalista(fAna, listaBase));
+      aviso(`Reporte de ${fAna} copiado al portapapeles`);
+      return;
+    }
+    const cod = fVend || (esAdmin() ? "" : estado.perfil?.codigo_vendedor);
     const soloVencidas = $("f-estado")?.value === "vencidas";
-    await navigator.clipboard.writeText(mensaje(cod, estado.filtradas, soloVencidas));
+    await navigator.clipboard.writeText(mensaje(cod, listaBase, soloVencidas));
     aviso("Mensaje copiado al portapapeles");
   });
 
@@ -3562,48 +3842,9 @@
     actualizarModalMasivo();
   });
 
-  // Checkbox maestro: Marcar / Desmarcar todos los Asesores
-  $("chk-todos-masivo-vend")?.addEventListener("change", (e) => {
-    const checkTodos = e.target.checked;
-    const sinRet = estado.facturas.filter((f) => f.estado === "SIN RETENCION");
-    const listaGrupos = grupos(sinRet);
-    if (checkTodos) {
-      listaGrupos.forEach((g) => estado.masivoVendedoresSel.add(g.cod));
-    } else {
-      estado.masivoVendedoresSel.clear();
-    }
-    actualizarModalMasivo();
-  });
-
-  // Checkbox maestro: Marcar / Desmarcar todos los Analistas
-  $("chk-todos-masivo-analistas")?.addEventListener("change", (e) => {
-    const checkTodos = e.target.checked;
-    const lista = obtenerResumenAnalistas();
-    if (checkTodos) {
-      lista.forEach((a) => estado.masivoAnalistasSel.add(a.nombre));
-    } else {
-      estado.masivoAnalistasSel.clear();
-    }
-    actualizarModalAnalistas();
-  });
-
-  // Renderizar y actualizar panel de vendedores masivo
-  function actualizarModalMasivo() {
-    const sinRet = estado.facturas.filter((f) => f.estado === "SIN RETENCION");
-    const esModoVencidas = estado.modoMasivo !== "todas";
-    const listaGrupos = grupos(sinRet);
-    const total = listaGrupos.length;
-
-    // Inicializar masivoVendedoresSel si es la primera vez que se abre
-    if (estado.masivoVendedoresSel.size === 0 && !estado._masivoVendDesmarcadoManual) {
-      listaGrupos.forEach((g) => estado.masivoVendedoresSel.add(g.cod));
-    }
-
-    const tbody = $("tbody-masivo-vendedores");
+  function obtenerGruposMasivoFiltrados(listaGrupos) {
     const q = estado.filtroMasivoVend || "";
-
-    // Filtrar la lista que se muestra en la tabla
-    const listaFiltrada = listaGrupos.filter((g) => {
+    return listaGrupos.filter((g) => {
       const v = buscarVendedor(g.cod, null, g.zona);
       const nom = (v?.nombre || g.cod).toLowerCase();
       const z = (g.zona || "").toLowerCase();
@@ -3613,6 +3854,65 @@
       if (estado.filtroSoloPendientesMasivo && enviado) return false;
       return true;
     });
+  }
+
+  // Checkbox maestro: Marcar / Desmarcar todos los Asesores (respeta filtros visibles y no se auto-remarca al destildar)
+  $("chk-todos-masivo-vend")?.addEventListener("change", (e) => {
+    const checkTodos = e.target.checked;
+    const sinRet = obtenerFacturasActivas().filter((f) => f.estado === "SIN RETENCION");
+    const listaGrupos = grupos(sinRet);
+    const listaFiltrada = obtenerGruposMasivoFiltrados(listaGrupos);
+    const tieneFiltroModal = Boolean(estado.filtroMasivoVend || estado.filtroSoloVencidasMasivo || estado.filtroSoloPendientesMasivo);
+    const objetivo = tieneFiltroModal ? listaFiltrada : listaGrupos;
+
+    if (checkTodos) {
+      estado._masivoVendDesmarcadoManual = false;
+      objetivo.forEach((g) => estado.masivoVendedoresSel.add(g.cod));
+    } else {
+      estado._masivoVendDesmarcadoManual = true;
+      if (tieneFiltroModal) {
+        objetivo.forEach((g) => estado.masivoVendedoresSel.delete(g.cod));
+      } else {
+        estado.masivoVendedoresSel.clear();
+      }
+    }
+    actualizarModalMasivo();
+  });
+
+  // Checkbox maestro: Marcar / Desmarcar todos los Analistas
+  $("chk-todos-masivo-analistas")?.addEventListener("change", (e) => {
+    const checkTodos = e.target.checked;
+    const lista = obtenerResumenAnalistas();
+    if (checkTodos) {
+      estado._masivoAnalistasDesmarcadoManual = false;
+      lista.forEach((a) => estado.masivoAnalistasSel.add(a.nombre));
+    } else {
+      estado._masivoAnalistasDesmarcadoManual = true;
+      estado.masivoAnalistasSel.clear();
+    }
+    actualizarModalAnalistas();
+  });
+
+  // Renderizar y actualizar panel de vendedores masivo
+  function actualizarModalMasivo() {
+    const sinRet = obtenerFacturasActivas().filter((f) => f.estado === "SIN RETENCION");
+    const esModoVencidas = estado.modoMasivo !== "todas";
+    const listaGrupos = grupos(sinRet);
+    const total = listaGrupos.length;
+    const codsValidos = new Set(listaGrupos.map((g) => g.cod));
+    for (const c of [...estado.masivoVendedoresSel]) {
+      if (!codsValidos.has(c)) estado.masivoVendedoresSel.delete(c);
+    }
+
+    // Inicializar masivoVendedoresSel si es la primera vez que se abre
+    if (estado.masivoVendedoresSel.size === 0 && !estado._masivoVendDesmarcadoManual) {
+      listaGrupos.forEach((g) => estado.masivoVendedoresSel.add(g.cod));
+    }
+
+    const tbody = $("tbody-masivo-vendedores");
+
+    // Filtrar la lista que se muestra en la tabla
+    const listaFiltrada = obtenerGruposMasivoFiltrados(listaGrupos);
 
     if (tbody) {
       tbody.innerHTML = listaFiltrada.map((g) => {
@@ -3644,14 +3944,15 @@
       }).join("") || `<tr><td colspan="8" style="text-align: center; padding: 20px;">No hay asesores comerciales que coincidan con el filtro.</td></tr>`;
     }
 
-    // Actualizar contadores de selección
+    // Actualizar contadores de selección (y estado exacto del checkbox maestro frente a la vista)
     const selCount = estado.masivoVendedoresSel.size;
+    const visSelCount = listaFiltrada.filter((g) => estado.masivoVendedoresSel.has(g.cod)).length;
     if ($("txt-total-asesores-masivo")) $("txt-total-asesores-masivo").textContent = total;
     if ($("badge-sel-conteo-vend")) $("badge-sel-conteo-vend").textContent = `${selCount} seleccionados`;
     const chkMaster = $("chk-todos-masivo-vend");
     if (chkMaster) {
-      chkMaster.checked = total > 0 && selCount === total;
-      chkMaster.indeterminate = selCount > 0 && selCount < total;
+      chkMaster.checked = listaFiltrada.length > 0 && visSelCount === listaFiltrada.length;
+      chkMaster.indeterminate = visSelCount > 0 && visSelCount < listaFiltrada.length;
     }
 
     // Progreso general de envíos
@@ -3881,7 +4182,7 @@
 
   // Botón: Copiar todos los mensajes de asesores seleccionados
   $("btn-copiar-todos-ws")?.addEventListener("click", async () => {
-    const sinRet = estado.facturas.filter((f) => f.estado === "SIN RETENCION");
+    const sinRet = obtenerFacturasActivas().filter((f) => f.estado === "SIN RETENCION");
     const esModoVencidas = estado.modoMasivo !== "todas";
     const listaGrupos = grupos(sinRet).filter((g) => estado.masivoVendedoresSel.has(g.cod));
 
@@ -3932,7 +4233,7 @@
       aviso("Primero marca al menos una factura en la tabla");
       return;
     }
-    const listaSel = estado.facturas.filter((f) => estado.seleccionadas.has(f.factura));
+    const listaSel = obtenerFacturasActivas().filter((f) => estado.seleccionadas.has(f.factura));
     const lineas = listaSel.map((f) => `• Factura: ${f.factura} | Cliente: ${f.razon_social} | Estimado Ret. 75%: $${usd(f.monto_estimado)} USD | Vence: ${fecha(f.fecha_vence)}`);
     const texto = `*RECORDATORIO DE FACTURAS PENDIENTES DE RETENCIÓN DE IVA*\n\n` + lineas.join("\n") + `\n\nTotal estimado: $${usd(listaSel.reduce((s, f) => s + (Number(f.monto_estimado) || 0), 0))} USD`;
     await navigator.clipboard.writeText(texto);
@@ -3956,17 +4257,137 @@
     a.click();
   });
 
+  // ---------- PAPELERA INTERNA (RENDER Y ACCIONES) ----------
+  function pintarPapelera() {
+    actualizarBadgePapelera();
+    const tbody = $("tabla-papelera")?.querySelector("tbody");
+    const todasPapelera = obtenerFacturasPapelera();
+    const q = ($("filtro-papelera")?.value || "").trim().toLowerCase();
+    const filtradasPap = todasPapelera.filter((f) => {
+      if (!q) return true;
+      return [f.factura, f.razon_social, f.codigo_cliente, f.vendedor, f.analista, f.zona]
+        .some((x) => String(x || "").toLowerCase().includes(q));
+    });
+
+    const idsEnPapelera = new Set(todasPapelera.map((f) => String(f.factura).trim()));
+    for (const id of [...estado.seleccionadasPapelera]) {
+      if (!idsEnPapelera.has(id)) estado.seleccionadasPapelera.delete(id);
+    }
+
+    if ($("conteo-papelera")) {
+      $("conteo-papelera").textContent = `${ent(todasPapelera.length)} factura(s) en papelera`;
+    }
+
+    const selCount = estado.seleccionadasPapelera.size;
+    const btnRestSel = $("btn-restaurar-sel-papelera");
+    if (btnRestSel) btnRestSel.hidden = selCount === 0;
+    if ($("count-papelera-sel")) $("count-papelera-sel").textContent = ent(selCount);
+    const btnVaciar = $("btn-vaciar-papelera");
+    if (btnVaciar) btnVaciar.hidden = todasPapelera.length === 0;
+
+    const thCheckPap = $("th-check-papelera");
+    if (thCheckPap) {
+      const visSel = filtradasPap.filter((f) => estado.seleccionadasPapelera.has(String(f.factura).trim())).length;
+      thCheckPap.checked = filtradasPap.length > 0 && visSel === filtradasPap.length;
+      thCheckPap.indeterminate = visSel > 0 && visSel < filtradasPap.length;
+    }
+
+    if (!tbody) return;
+    tbody.innerHTML = filtradasPap.map((f) => {
+      const facId = String(f.factura || "").trim();
+      const checked = estado.seleccionadasPapelera.has(facId);
+      const origenLabel = f.estado === "RETENCION CARGADA NO APLICADA" ? "Por procesar" : "Sin retención";
+      return `<tr data-fac-papelera="${esc(facId)}">
+        <td style="width: 34px; text-align: center;">
+          <input type="checkbox" class="chk-papelera" data-factura="${esc(facId)}" ${checked ? "checked" : ""}>
+        </td>
+        <td style="width: 105px;"><strong>#${esc(facId)}</strong></td>
+        <td class="celda-fecha" style="width: 94px;">${fecha(f.fecha_vence)}</td>
+        <td>
+          <strong>${esc(f.razon_social || "Sin nombre")}</strong><br>
+          <small style="color: var(--suave);">${esc(f.codigo_cliente || "")}</small>
+        </td>
+        <td style="width: 125px; font-size: 11.5px;">${esc(f.analista)}</td>
+        <td style="width: 135px; font-size: 11.5px;">${esc(f.vendedor)}</td>
+        <td style="width: 60px; text-align: center;">${esc(f.zona)}</td>
+        <td style="width: 130px; font-size: 11.5px;">${origenLabel}</td>
+        <td class="num celda-estimado" style="width: 92px;">$${usd(obtenerMontoRetencionFactura(f))}</td>
+        <td style="width: 115px; text-align: center;">
+          <button type="button" class="btn btn-sm btn-secundario" data-restaurar-papelera="${esc(facId)}">Restaurar</button>
+        </td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="10" style="text-align: center; padding: 32px; color: var(--suave);">
+      ${todasPapelera.length === 0 ? "La papelera está vacía. Puedes apartar facturas con el ícono de papelera al inicio de cada fila." : "No hay facturas en papelera que coincidan con la búsqueda."}
+    </td></tr>`;
+  }
+
+  $("filtro-papelera")?.addEventListener("input", pintarPapelera);
+  $("th-check-papelera")?.addEventListener("change", (e) => {
+    const marcar = e.target.checked;
+    const q = ($("filtro-papelera")?.value || "").trim().toLowerCase();
+    obtenerFacturasPapelera().forEach((f) => {
+      const match = !q || [f.factura, f.razon_social, f.codigo_cliente, f.vendedor, f.analista, f.zona]
+        .some((x) => String(x || "").toLowerCase().includes(q));
+      if (!match) return;
+      const facId = String(f.factura || "").trim();
+      if (marcar) estado.seleccionadasPapelera.add(facId);
+      else estado.seleccionadasPapelera.delete(facId);
+    });
+    pintarPapelera();
+  });
+  $("tabla-papelera")?.addEventListener("change", (e) => {
+    if (e.target.classList.contains("chk-papelera")) {
+      const fac = String(e.target.dataset.factura || "").trim();
+      if (e.target.checked) estado.seleccionadasPapelera.add(fac);
+      else estado.seleccionadasPapelera.delete(fac);
+      pintarPapelera();
+    }
+  });
+  $("btn-papelera-accion")?.addEventListener("click", () => {
+    moverAFacturasPapelera([...estado.seleccionadas]);
+  });
+  $("btn-papelera-accion-proc")?.addEventListener("click", () => {
+    moverAFacturasPapelera([...estado.seleccionadasProc]);
+  });
+  $("btn-restaurar-sel-papelera")?.addEventListener("click", () => {
+    restaurarDesdePapelera([...estado.seleccionadasPapelera]);
+  });
+  $("btn-vaciar-papelera")?.addEventListener("click", () => {
+    const todas = obtenerFacturasPapelera().map((f) => f.factura);
+    if (todas.length === 0) return;
+    if (confirm(`¿Restaurar las ${todas.length} factura(s) de la papelera al sistema?`)) {
+      restaurarDesdePapelera(todas);
+    }
+  });
+  document.addEventListener("click", (e) => {
+    const btnMover = e.target.closest("[data-mover-papelera]");
+    if (btnMover) {
+      e.stopPropagation();
+      e.preventDefault();
+      moverAFacturasPapelera(btnMover.dataset.moverPapelera);
+      return;
+    }
+    const btnRest = e.target.closest("[data-restaurar-papelera]");
+    if (btnRest) {
+      e.stopPropagation();
+      e.preventDefault();
+      restaurarDesdePapelera(btnRest.dataset.restaurarPapelera);
+    }
+  });
+
   // ---------- NAVEGACIÓN ENTRE PESTAÑAS ----------
   $("pestanas")?.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-tab]");
     if (!b) return;
     const tab = b.dataset.tab;
-    if (tab === "vendedores" && !esAdmin()) return;
+    if ((tab === "vendedores" || tab === "papelera") && !esAdmin()) return;
     estado.tabActiva = tab;
     document.querySelectorAll("#pestanas button").forEach((x) => x.classList.toggle("activa", x === b));
     document.querySelectorAll(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + tab));
     if (tab === "comprobantes") {
       pintarComprobantesMontados();
+    } else if (tab === "papelera") {
+      pintarPapelera();
     }
   });
 
@@ -4513,13 +4934,13 @@
     const lineas = lista.map((f) => `• Factura *#${f.factura}* | Monto: $${usd(f.monto_dolar)} | Ret. Est.: $${usd(f.monto_estimado)}`);
 
     const texto = `*COMPROBANTE DE RETENCIÓN RECIBIDO*\n\n` +
-      `📄 *N° Comprobante:* ${numComp}\n` +
-      `📅 *Fecha:* ${fechaComp}\n` +
-      `🏢 *Cliente:* ${cliNom}\n\n` +
+      `*N° Comprobante:* ${numComp}\n` +
+      `*Fecha:* ${fechaComp}\n` +
+      `*Cliente:* ${cliNom}\n\n` +
       `*Facturas amparadas (${lista.length}):*\n` +
       lineas.join("\n") +
-      `\n\n📊 *Total Facturado:* $${usd(totalFac)} USD\n` +
-      `💵 *Total Retención:* $${usd(totalRet)} USD\n` +
+      `\n\n*Total Facturado:* $${usd(totalFac)} USD\n` +
+      `*Total Retención:* $${usd(totalRet)} USD\n` +
       `Estatus: En verificación / Conciliación`;
 
     await navigator.clipboard.writeText(texto);
@@ -4933,9 +5354,9 @@
     const texto = `*DISTRIBUIDORA BEVAL, C.A.*
 Hola *${v.nombre || asesorEditandoCred.cod}*, aquí tienes tus datos de acceso al sistema de cobranzas y retenciones:
 
-🌐 *Enlace:* ${urlApp}
-👤 *Usuario:* ${u}
-🔑 *Contraseña:* ${c}
+*Enlace:* ${urlApp}
+*Usuario:* ${u}
+*Contraseña:* ${c}
 
 _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas pendientes._`;
 

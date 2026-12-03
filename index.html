@@ -163,6 +163,11 @@
         <span class="sb-txt">Comprobantes</span>
         <span class="tab-badge badge-exito" id="badge-comprobantes-montados">0</span>
       </button>
+      <button data-tab="papelera" class="solo-admin" data-titulo="Papelera de facturas" data-atajo="5">
+        <svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+        <span class="sb-txt">Papelera</span>
+        <span class="tab-badge badge-papelera" id="badge-papelera">0</span>
+      </button>
     </nav>
 
     <div class="sb-seccion">Herramientas</div>
@@ -346,12 +351,15 @@
       <div class="acciones">
         <span id="conteo"></span>
         <div class="acciones-botones">
+          <button class="btn btn-papelera-accion solo-admin" id="btn-papelera-accion" title="Enviar las facturas seleccionadas a Papelera" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span>Mover a papelera (<span id="count-sel-papelera">0</span>)</span></button>
           <button class="btn btn-comprobante-accion" id="btn-comprobante-accion"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/></svg> Cargar comprobante</button>
           <button class="btn btn-masivo-accion solo-admin" id="btn-abrir-masivo"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg> Mensajería masiva</button>
           <button class="btn" id="btn-mensaje">Copiar mensaje</button>
           <button class="btn" id="btn-csv">Descargar CSV</button>
         </div>
       </div>
+      <!-- Barra contextual de envío rápido WhatsApp según filtro activo -->
+      <div id="barra-envio-rapido" class="barra-envio-rapido solo-admin" hidden></div>
       <!-- Banner Filtro Comprobante Activo -->
       <div id="banner-filtro-comp-facturas" class="banner-filtro-comprobante" hidden>
         <div class="banner-filtro-info">
@@ -382,6 +390,7 @@
           <span class="pista-procesar">Retenciones ya cargadas en el ERP pendientes por procesar y aplicar</span>
         </div>
         <div class="acciones-botones">
+          <button class="btn btn-papelera-accion solo-admin" id="btn-papelera-accion-proc" title="Enviar las facturas seleccionadas a Papelera" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span>Mover a papelera (<span id="count-sel-papelera-proc">0</span>)</span></button>
           <button class="btn btn-comprobante-accion" id="btn-comprobante-accion-proc"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/></svg> Cargar comprobante</button>
           <button class="btn" id="btn-copiar-procesar">Copiar lista por procesar</button>
           <button class="btn" id="btn-csv-procesar">Descargar CSV</button>
@@ -525,6 +534,43 @@
               <th class="num" style="width: 75px;">Cant.</th>
               <th class="num" style="width: 125px;">Total Facturas</th>
               <th style="width: 130px; text-align: center;">Acciones</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ==============================================
+         TAB 5: PAPELERA DE FACTURAS (CONTROL INTERNO)
+         ============================================== -->
+    <section class="tab solo-admin" id="tab-papelera" hidden>
+      <div class="acciones" style="flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;">
+        <div class="acciones-info-wrap">
+          <span id="conteo-papelera" style="font-weight: 700; color: var(--texto); font-size: 14px;">0 factura(s) en papelera</span>
+          <span class="pista-procesar">Control interno de la app: estas facturas no cuentan en porcentajes, semáforos ni mensajes (no modifica Google Sheets).</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <input type="text" id="filtro-papelera" class="input-moderno" placeholder="Buscar factura, cliente o asesor en papelera..." style="width: 300px; max-width: 100%; padding-left: 14px;" />
+          <button type="button" class="btn btn-exito-beval" id="btn-restaurar-sel-papelera" hidden><span>Restaurar seleccionadas (<span id="count-papelera-sel">0</span>)</span></button>
+          <button type="button" class="btn" id="btn-vaciar-papelera" hidden>Restaurar todas</button>
+        </div>
+      </div>
+
+      <div class="tabla-wrap">
+        <table id="tabla-papelera" class="tabla-fija tabla-vendedores-estilo">
+          <thead>
+            <tr>
+              <th style="width: 34px; text-align: center;"><input type="checkbox" id="th-check-papelera" title="Seleccionar todas en papelera"></th>
+              <th style="width: 105px;">Factura</th>
+              <th style="width: 94px;">Vence</th>
+              <th>Cliente / Razón Social</th>
+              <th style="width: 125px;">Analista</th>
+              <th style="width: 135px;">Vendedor</th>
+              <th style="width: 60px; text-align: center;">Zona</th>
+              <th style="width: 130px;">Estado Origen</th>
+              <th class="num" style="width: 92px;">Ret. Est.</th>
+              <th style="width: 115px; text-align: center;">Acción</th>
             </tr>
           </thead>
           <tbody></tbody>

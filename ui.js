@@ -347,7 +347,7 @@
     if (e.key === "[") { $("sb-colapsar") && $("sb-colapsar").click(); return; }
     if (e.key === "t" || e.key === "T") { $("btn-tema") && $("btn-tema").click(); return; }
     if (e.key === "r" || e.key === "R") { $("btn-refrescar") && $("btn-refrescar").click(); return; }
-    if (/^[1-4]$/.test(e.key) && nav) {
+    if (/^[1-5]$/.test(e.key) && nav) {
       var b = nav.querySelector('button[data-atajo="' + e.key + '"]');
       if (b && !b.hidden) b.click();
     }
