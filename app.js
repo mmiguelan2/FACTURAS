@@ -2016,6 +2016,7 @@
 
   $("btn-limpiar")?.addEventListener("click", () => {
     estado.seleccionadas.clear();
+    estado.seleccionadasProc.clear();
     actualizarContadorSeleccionados();
     if (esAdmin()) {
       seleccionarVendedorDirecto("", false);
@@ -2036,6 +2037,124 @@
     actualizarOpcionesZonas("");
     aplicarFiltros();
   });
+
+  // ---------- MÉTRICAS REALES DE RETENCIÓN (ÚNICA FUENTE DE VERDAD) ----------
+  function obtenerSetComprobantesLocales() {
+    const set = new Set();
+    for (const c of Object.values(estado.comprobantesAsociados || {})) {
+      if (!c || !Array.isArray(c.facturas)) continue;
+      c.facturas.forEach((num) => {
+        const clean = String(num || "").trim();
+        if (clean) set.add(clean);
+      });
+    }
+    return set;
+  }
+
+  function obtenerMontoRetencionFactura(f) {
+    if (!f) return 0;
+    const est = Number(f.monto_estimado) || 0;
+    const ret = Number(f.monto_retencion) || 0;
+    return est > 0 ? est : ret;
+  }
+
+  function tieneRetencionReal(f, setComprobantesLocales) {
+    if (!f) return false;
+    const estUpper = String(f.estado || "").trim().toUpperCase();
+    const tieneEstadoRet =
+      estUpper === "RETENCION CARGADA NO APLICADA" ||
+      estUpper === "RETENCION MONTADA" ||
+      estUpper === "RETENCION APLICADA";
+    const retNum = String(f.retencion || "").trim().toUpperCase();
+    const tieneNumRet = Boolean(retNum && retNum !== "S/C" && retNum !== "SIN RETENCION");
+    const tieneCompLocal = setComprobantesLocales
+      ? setComprobantesLocales.has(String(f.factura || "").trim())
+      : false;
+    return tieneEstadoRet || tieneNumRet || tieneCompLocal;
+  }
+
+  function distribuirPorcentajes(total, valores) {
+    if (!(total > 0)) return valores.map(() => 0);
+    const items = valores.map((v, idx) => {
+      const val = Math.max(0, Number(v) || 0);
+      if (val <= 0) return { idx, val: 0, pct: 0, rem: -1 };
+      const exact = (val / total) * 100;
+      const base = Math.floor(exact);
+      return { idx, val, pct: base, rem: exact - base };
+    });
+    const restante = 100 - items.reduce((s, it) => s + it.pct, 0);
+    if (restante > 0) {
+      const candidatos = items.filter((it) => it.val > 0).sort((a, b) => b.rem - a.rem || a.idx - b.idx);
+      for (let i = 0; i < restante && i < candidatos.length; i++) {
+        candidatos[i].pct += 1;
+      }
+    } else if (restante < 0) {
+      const candidatos = items.filter((it) => it.pct > 0).sort((a, b) => a.rem - b.rem || b.idx - a.idx);
+      for (let i = 0; i < Math.abs(restante) && i < candidatos.length; i++) {
+        candidatos[i].pct -= 1;
+      }
+    }
+    return items.map((it) => Math.max(0, Math.min(100, it.pct)));
+  }
+
+  function calcularMetricasRetencion(lista, setComprobantesLocales = null) {
+    const setLocal = setComprobantesLocales || obtenerSetComprobantesLocales();
+    let totalFacturado = 0;
+    let saldoFacturas = 0;
+    let retTotal = 0;
+    let retCobrada = 0;
+    let retPendienteAlDia = 0;
+    let retPendienteVencida = 0;
+    let facturasConRet = 0;
+    let facturasSinRet = 0;
+    let facturasSinRetVencidas = 0;
+
+    (lista || []).forEach((f) => {
+      const retFac = obtenerMontoRetencionFactura(f);
+      totalFacturado += Number(f.monto_dolar) || 0;
+      saldoFacturas += Number(f.saldo_usd) || 0;
+      retTotal += retFac;
+
+      // Solo cuenta como retención cobrada si tiene comprobante cargado en ERP/Sheet o montado en el portal.
+      // Los abonos parciales de efectivo sobre facturas SIN RETENCION no representan retenciones entregadas.
+      if (tieneRetencionReal(f, setLocal)) {
+        retCobrada += retFac;
+        facturasConRet++;
+      } else {
+        facturasSinRet++;
+        if (Number(f.dias_vencida) > 0) {
+          retPendienteVencida += retFac;
+          facturasSinRetVencidas++;
+        } else {
+          retPendienteAlDia += retFac;
+        }
+      }
+    });
+
+    const retPendiente = Math.max(0, retTotal - retCobrada);
+    const [pctCobrado, pctAlDia, pctVencido] = distribuirPorcentajes(retTotal, [
+      retCobrada,
+      retPendienteAlDia,
+      retPendienteVencida,
+    ]);
+
+    return {
+      totalFacturado,
+      saldoFacturas,
+      retTotal,
+      retCobrada,
+      retPendiente,
+      retPendienteAlDia,
+      retPendienteVencida,
+      facturasTotal: (lista || []).length,
+      facturasConRet,
+      facturasSinRet,
+      facturasSinRetVencidas,
+      pctCobrado,
+      pctAlDia,
+      pctVencido,
+    };
+  }
 
   // ---------- SEMÁFORO DE COBRANZA INTELIGENTE Y EQUITATIVO ----------
   function calcularSemaforo(total, cobrado, saldoVencido, saldoPendiente) {
@@ -2105,77 +2224,46 @@
     hero.hidden = false;
 
     // ALCANCE Y REACTIVIDAD:
-    // 1. Si hay facturas seleccionadas manualmente con checkboxes, el alcance se ciñe a ellas.
-    // 2. Si no, evalúa el universo filtrado activo (respetando asesor, analista, zona, vencimiento, montos y búsqueda).
-    const haySeleccionManual = estado.seleccionadas && estado.seleccionadas.size > 0;
-    const facturasHeroTotal = haySeleccionManual
-      ? estado.filtradas.filter((f) => estado.seleccionadas.has(f.factura))
-      : estado.filtradas;
+    // 1. Si hay facturas seleccionadas manualmente con checkboxes (en Sin Retención o Por Procesar), el alcance se ciñe a ellas.
+    // 2. Si no, evalúa el universo filtrado activo completo (Sin Retención + Retención Cargada No Aplicada),
+    //    respetando asesor, analista, zona, vencimiento, montos, comprobante y búsqueda.
+    const setLocal = obtenerSetComprobantesLocales();
+    const haySelSin = estado.seleccionadas && estado.seleccionadas.size > 0;
+    const haySelProc = estado.seleccionadasProc && estado.seleccionadasProc.size > 0;
+    const haySeleccionManual = haySelSin || haySelProc;
 
-    const totalFacturadoGlobal = facturasHeroTotal.reduce((s, f) => s + (Number(f.monto_dolar) || 0), 0);
-    const saldoTotalGlobal = facturasHeroTotal.reduce((s, f) => s + (Number(f.saldo_usd) || 0), 0);
-    const cobradoGlobal = Math.max(0, totalFacturadoGlobal - saldoTotalGlobal);
+    let facturasHeroTotal;
+    if (haySeleccionManual) {
+      const selMap = new Map();
+      if (haySelSin) {
+        estado.filtradas.forEach((f) => {
+          if (estado.seleccionadas.has(f.factura)) selMap.set(f.factura, f);
+        });
+      }
+      if (haySelProc) {
+        estado.filtradasProc.forEach((f) => {
+          if (estado.seleccionadasProc.has(f.factura)) selMap.set(f.factura, f);
+        });
+      }
+      facturasHeroTotal = [...selMap.values()];
+    } else {
+      facturasHeroTotal = filtrar(estado.facturas);
+    }
 
+    const mGlobal = calcularMetricasRetencion(facturasHeroTotal, setLocal);
     const facturasVencidas = facturasHeroTotal.filter((f) => Number(f.dias_vencida) > 0);
     const facturasAlDia = facturasHeroTotal.filter((f) => Number(f.dias_vencida) <= 0);
 
-    // =========================================================================
-    // BASE DE CÁLCULO PRINCIPAL: RETENCIÓN ESTIMADA 75%
-    // =========================================================================
-    // Objetivo / Base: Suma de retenciones estimadas del alcance (100% meta).
-    // Cobrado en retención: Suma de retención recuperada/procesada según abonos y comprobantes.
-    // Falta / Saldo: Retención Estimada - Cobrado en retención (mínimo 0).
-    // Avance: (Cobrado en retención / Retención Estimada) * 100
-    let retTotalGlobal = 0;
-    let retCobradaGlobal = 0;
-    let retVencidaGlobal = 0;
-    let retAlDiaGlobal = 0;
-
-    facturasHeroTotal.forEach((f) => {
-      const retFac = Number(f.monto_estimado) || 0;
-      const mDolar = Number(f.monto_dolar) || 0;
-      const sUsd = Number(f.saldo_usd) || 0;
-      retTotalGlobal += retFac;
-
-      // Verificamos si tiene comprobante montado o en proceso ERP
-      const tieneComp = (f.estado === "RETENCION CARGADA NO APLICADA") ||
-        Boolean(f.retencion && f.retencion !== "S/C") ||
-        (estado.comprobantesAsociados && Object.values(estado.comprobantesAsociados).some((c) => c.facturas && c.facturas.includes(String(f.factura).trim())));
-
-      // Si tiene comprobante = 100% de la retención cobrada.
-      // Si tuvo abono parcial en la factura = proporción exacta del abono aplicada a su retención individual.
-      const cobFac = Math.max(0, mDolar - sUsd);
-      const propCob = tieneComp ? 1 : (mDolar > 0 ? Math.min(1, Math.max(0, cobFac / mDolar)) : 0);
-
-      const rCob = retFac * propCob;
-      const rPend = Math.max(0, retFac - rCob);
-      retCobradaGlobal += rCob;
-
-      if (Number(f.dias_vencida) > 0) {
-        retVencidaGlobal += rPend;
-      } else {
-        retAlDiaGlobal += rPend;
-      }
-    });
-
-    // Saldo de retención pendiente por gestionar (mínimo 0)
-    const retSaldoGlobal = Math.max(0, retTotalGlobal - retCobradaGlobal);
-
-    // Semáforo evaluado sobre la gestión de retenciones (riesgo si la mora en retención es alta)
-    const sem = calcularSemaforo(retTotalGlobal, retCobradaGlobal, retVencidaGlobal, retSaldoGlobal);
+    // Semáforo evaluado sobre la gestión real de retenciones
+    const sem = calcularSemaforo(mGlobal.retTotal, mGlobal.retCobrada, mGlobal.retPendienteVencida, mGlobal.retPendiente);
     const semEl = $("vh-semaforo");
     if (semEl) {
       semEl.className = `badge-semaforo ${sem.clase}`;
       semEl.textContent = esGlobal ? `Cartera ${sem.label}` : `Asesor ${sem.label}`;
     }
 
-    // Porcentajes de distribución de la retención del 75%
-    let pctCobrado = retTotalGlobal > 0 ? Math.round((retCobradaGlobal / retTotalGlobal) * 100) : 0;
-    let pctAlDia = retTotalGlobal > 0 ? Math.round((retAlDiaGlobal / retTotalGlobal) * 100) : 0;
-    let pctVencido = Math.max(0, 100 - pctCobrado - pctAlDia);
-    if (retTotalGlobal === 0) {
-      pctCobrado = 0; pctAlDia = 0; pctVencido = 0;
-    }
+    // Porcentajes reales de distribución de la retención del 75%
+    const { pctCobrado, pctAlDia, pctVencido } = mGlobal;
 
     const bCob = $("vh-bar-cobrado"), bDia = $("vh-bar-aldia"), bVen = $("vh-bar-vencido");
     if (bCob) bCob.style.width = `${pctCobrado}%`;
@@ -2194,40 +2282,22 @@
 
     if (vista === "completa") {
       tituloAvance = "Avance & Proyección Cierre (Retención 75%)";
-      avancePct = retTotalGlobal > 0 ? Math.min(100, Math.round((retCobradaGlobal / retTotalGlobal) * 100)) : 0;
-      // Proyección basada en retención: lo cobrado (100%) + recuperación esperada de lo que está al día (85%) + recuperabilidad de mora (25%)
-      const retProyectada = retCobradaGlobal + (retAlDiaGlobal * 0.85) + (retVencidaGlobal * 0.25);
-      proyPct = retTotalGlobal > 0 ? Math.min(100, Math.round((retProyectada / retTotalGlobal) * 100)) : 0;
+      avancePct = mGlobal.pctCobrado;
+      // Proyección basada en retención real: lo cobrado (100%) + recuperación esperada de lo que está al día (85%) + recuperabilidad de mora (25%)
+      const retProyectada = mGlobal.retCobrada + (mGlobal.retPendienteAlDia * 0.85) + (mGlobal.retPendienteVencida * 0.25);
+      proyPct = mGlobal.retTotal > 0 ? Math.min(100, Math.round((retProyectada / mGlobal.retTotal) * 100)) : 0;
       $("vh-avance-txt").textContent = `${avancePct}% (Proy. Cierre ${proyPct}%)`;
     } else if (vista === "vencida") {
       tituloAvance = "Recuperación de Retención Vencida (Mora)";
-      let retVencTotal = 0;
-      let retVencCob = 0;
-      facturasVencidas.forEach((f) => {
-        const retFac = Number(f.monto_estimado) || 0;
-        const mDolar = Number(f.monto_dolar) || 0;
-        const sUsd = Number(f.saldo_usd) || 0;
-        retVencTotal += retFac;
-        const propCob = mDolar > 0 ? Math.min(1, Math.max(0, (mDolar - sUsd) / mDolar)) : 0;
-        retVencCob += retFac * propCob;
-      });
-      avancePct = retVencTotal > 0 ? Math.min(100, Math.round((retVencCob / retVencTotal) * 100)) : 0;
-      proyPct = retVencTotal > 0 ? Math.min(100, Math.round(((retVencCob + (retVencTotal - retVencCob) * 0.30) / retVencTotal) * 100)) : 0;
+      const mVenc = calcularMetricasRetencion(facturasVencidas, setLocal);
+      avancePct = mVenc.pctCobrado;
+      proyPct = mVenc.retTotal > 0 ? Math.min(100, Math.round(((mVenc.retCobrada + (mVenc.retPendiente * 0.30)) / mVenc.retTotal) * 100)) : 0;
       $("vh-avance-txt").textContent = `${avancePct}% recuperado (Proy. ${proyPct}%)`;
     } else if (vista === "aldia") {
       tituloAvance = "Avance de Retención al Día (Por Vencer)";
-      let retDiaTotal = 0;
-      let retDiaCob = 0;
-      facturasAlDia.forEach((f) => {
-        const retFac = Number(f.monto_estimado) || 0;
-        const mDolar = Number(f.monto_dolar) || 0;
-        const sUsd = Number(f.saldo_usd) || 0;
-        retDiaTotal += retFac;
-        const propCob = mDolar > 0 ? Math.min(1, Math.max(0, (mDolar - sUsd) / mDolar)) : 0;
-        retDiaCob += retFac * propCob;
-      });
-      avancePct = retDiaTotal > 0 ? Math.min(100, Math.round((retDiaCob / retDiaTotal) * 100)) : 0;
-      proyPct = retDiaTotal > 0 ? Math.min(100, Math.round(((retDiaCob + (retDiaTotal - retDiaCob) * 0.90) / retDiaTotal) * 100)) : 0;
+      const mDia = calcularMetricasRetencion(facturasAlDia, setLocal);
+      avancePct = mDia.pctCobrado;
+      proyPct = mDia.retTotal > 0 ? Math.min(100, Math.round(((mDia.retCobrada + (mDia.retPendiente * 0.90)) / mDia.retTotal) * 100)) : 0;
       $("vh-avance-txt").textContent = `${avancePct}% (Proy. Cierre ${proyPct}%)`;
     }
 
@@ -2235,29 +2305,30 @@
     const codDisplay = codObj?.codigo || (facturasHeroTotal[0]?.zona ? facturasHeroTotal[0].zona.replace(/^Z0*/, "") : (codVendedor || ""));
     $("vh-tag").textContent = esGlobal ? "Consolidado Ejecutivo Beval" : `Asesor Comercial Softland · ${codDisplay}`;
     $("vh-nombre").textContent = nombreVendedor;
+    const desgloseSub = `${ent(mGlobal.facturasTotal)} facturas (${ent(mGlobal.facturasSinRet)} pend. · ${ent(mGlobal.facturasConRet)} con ret.)`;
     $("vh-sub").textContent = haySeleccionManual
-      ? `${ent(facturasHeroTotal.length)} facturas seleccionadas manualmente`
+      ? `${ent(mGlobal.facturasTotal)} facturas seleccionadas (${ent(mGlobal.facturasConRet)} con ret.)`
       : (esGlobal
-          ? `${ent(facturasHeroTotal.length)} facturas en el alcance actual`
-          : `Zona ${facturasHeroTotal[0]?.zona || "N/A"} · ${ent(facturasHeroTotal.length)} facturas asignadas`);
+          ? desgloseSub
+          : `Zona ${facturasHeroTotal[0]?.zona || "N/A"} · ${desgloseSub}`);
 
     // Tarjeta 1: Total Facturado (Dato informativo bruto)
-    $("vh-facturado").textContent = `$${usd(totalFacturadoGlobal)}`;
+    $("vh-facturado").textContent = `$${usd(mGlobal.totalFacturado)}`;
     const subFacturado = $("vh-facturado-sub");
-    if (subFacturado) subFacturado.textContent = `Saldo facturas: $${usd(saldoTotalGlobal)}`;
+    if (subFacturado) subFacturado.textContent = `Saldo facturas: $${usd(mGlobal.saldoFacturas)}`;
 
-    // Tarjeta 2: Cobrado (derivado de la retención estimada)
-    $("vh-cobrado").textContent = `$${usd(retCobradaGlobal)}`;
+    // Tarjeta 2: Cobrado (retenciones reales con comprobante cargado en ERP o montado en el portal)
+    $("vh-cobrado").textContent = `$${usd(mGlobal.retCobrada)}`;
     const subCobrado = $("vh-cobrado-sub");
     if (subCobrado) subCobrado.textContent = `${pctCobrado}% del objetivo`;
 
-    // Tarjeta 3: Falta / Saldo (derivado de la retención estimada: Retención Estimada - Cobrado)
-    $("vh-saldo").textContent = `$${usd(retSaldoGlobal)}`;
+    // Tarjeta 3: Falta / Saldo (retención estimada pendiente sin comprobante)
+    $("vh-saldo").textContent = `$${usd(mGlobal.retPendiente)}`;
     const subSaldo = $("vh-saldo-sub");
     if (subSaldo) subSaldo.textContent = `Pendiente por gestionar`;
 
     // Tarjeta 4: Retención Estimada 75% (Objetivo / Base del 100%)
-    $("vh-retencion").textContent = `$${usd(retTotalGlobal)}`;
+    $("vh-retencion").textContent = `$${usd(mGlobal.retTotal)}`;
     const subRet = $("vh-retencion-sub");
     if (subRet) subRet.textContent = `Meta objetivo 100%`;
 
@@ -2528,6 +2599,7 @@
           else estado.seleccionadasProc.delete(f.factura);
         });
         pintarPorProcesar();
+        pintarHeroCard();
       };
     }
 
@@ -2553,6 +2625,7 @@
       const fac = e.target.dataset.factura;
       if (e.target.checked) estado.seleccionadasProc.add(fac);
       else estado.seleccionadasProc.delete(fac);
+      pintarHeroCard();
     }
   });
 
@@ -2689,6 +2762,7 @@
 
   // ---------- TABLA 3: VENDEDORES ----------
   function grupos(lista) {
+    const setLocal = obtenerSetComprobantesLocales();
     const m = new Map();
     lista.forEach((f) => {
       // Excluir cuentas no comerciales o internas de la lista de cobranza a asesores
@@ -2698,57 +2772,46 @@
       m.get(vKey).push(f);
     });
     return [...m.entries()].map(([vendNom, fs]) => {
-      const totalFact = fs.reduce((s, f) => s + (Number(f.monto_dolar) || 0), 0);
-      const saldoPend = fs.reduce((s, f) => s + (Number(f.saldo_usd) || 0), 0);
-      const cobrado = Math.max(0, totalFact - saldoPend);
-      const avancePct = totalFact > 0 ? Math.min(100, Math.round((cobrado / totalFact) * 100)) : 0;
+      const mRet = calcularMetricasRetencion(fs, setLocal);
       const fsVencidas = fs.filter((f) => f.dias_vencida > 0);
       const r = {
         facturas: fs.length,
-        estimado: fs.reduce((s, f) => s + (Number(f.monto_estimado) || 0), 0),
+        estimado: mRet.retTotal,
         vencidas: fsVencidas.length,
-        estimadoVencidas: fsVencidas.reduce((s, f) => s + (Number(f.monto_estimado) || 0), 0),
+        estimadoVencidas: fsVencidas.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0),
         saldoVencido: fsVencidas.reduce((s, f) => s + (Number(f.saldo_usd) || 0), 0),
         clientes: new Set(fs.map((f) => f.codigo_cliente)).size,
       };
-      return { cod: vendNom, vendNom, fs, r, avancePct, zona: fs[0]?.zona || "" };
+      return { cod: vendNom, vendNom, fs, r, avancePct: mRet.pctCobrado, zona: fs[0]?.zona || "" };
     }).sort((a, b) => b.r.estimado - a.r.estimado);
   }
 
   function pintarVendedores() {
     if (!esAdmin()) return;
+    const setLocal = obtenerSetComprobantesLocales();
     const listaGrupos = grupos(estado.filtradas);
+
+    // Universo completo filtrado (Sin Retención + Cargadas en ERP) agrupado por asesor para porcentaje y semáforo reales
+    const carteraPorAsesor = new Map();
+    filtrar(estado.facturas).forEach((f) => {
+      if (f.es_interno || f.vendedor === "TRANSPORTE" || f.vendedor === "PROVEEDORES") return;
+      const vKey = f.vendedor || "Sin registrar";
+      if (!carteraPorAsesor.has(vKey)) carteraPorAsesor.set(vKey, []);
+      carteraPorAsesor.get(vKey).push(f);
+    });
 
     let cntRiesgo = 0, cntPrecaucion = 0, cntEstable = 0;
 
     const listaConSemaforo = listaGrupos.map((g) => {
-      let retTotalG = 0, retCobG = 0, retVenG = 0;
-      g.fs.forEach((f) => {
-        const retFac = Number(f.monto_estimado) || 0;
-        const mDolar = Number(f.monto_dolar) || 0;
-        const sUsd = Number(f.saldo_usd) || 0;
-        retTotalG += retFac;
-
-        const tieneComp = (f.estado === "RETENCION CARGADA NO APLICADA") ||
-          Boolean(f.retencion && f.retencion !== "S/C") ||
-          (estado.comprobantesAsociados && Object.values(estado.comprobantesAsociados).some((c) => c.facturas && c.facturas.includes(String(f.factura).trim())));
-
-        const cobFac = Math.max(0, mDolar - sUsd);
-        const propCob = tieneComp ? 1 : (mDolar > 0 ? Math.min(1, Math.max(0, cobFac / mDolar)) : 0);
-        const rCob = retFac * propCob;
-        retCobG += rCob;
-        if (Number(f.dias_vencida) > 0) {
-          retVenG += (retFac - rCob);
-        }
-      });
-      const retPendG = Math.max(0, retTotalG - retCobG);
-      const sem = calcularSemaforo(retTotalG, retCobG, retVenG, retPendG);
+      const fsPortfolio = carteraPorAsesor.get(g.cod) || g.fs;
+      const m = calcularMetricasRetencion(fsPortfolio, setLocal);
+      const sem = calcularSemaforo(m.retTotal, m.retCobrada, m.retPendienteVencida, m.retPendiente);
 
       if (sem.nivel === "riesgo") cntRiesgo++;
       else if (sem.nivel === "precaucion") cntPrecaucion++;
       else cntEstable++;
 
-      return { ...g, sem };
+      return { ...g, avancePct: m.pctCobrado, sem };
     });
 
     const elR = $("count-sem-riesgo"), elP = $("count-sem-precaucion"), elE = $("count-sem-estable");
@@ -2841,7 +2904,9 @@
 
   // ---------- GESTIÓN Y REPORTES DE ANALISTAS DE COBRANZA ----------
   function obtenerResumenAnalistas() {
+    const setLocal = obtenerSetComprobantesLocales();
     const analistasMap = new Map();
+    const claveANombre = new Map();
     const nombresBase = [
       "Carolina Ache",
       "Lolimar Oropeza",
@@ -2852,76 +2917,47 @@
       "Luis Cardozo"
     ];
 
-    nombresBase.forEach((nom) => {
-      analistasMap.set(nom, {
-        nombre: nom,
-        zonas: new Set(),
-        vendedores: new Set(),
-        facturasTotal: 0,
-        facturasSinRet: 0,
-        vencidasSinRet: 0,
-        estimadoSinRet: 0,
-        estimadoVencidasSinRet: 0,
-        cobradoRet: 0,
-        facturasCobrado: 0
-      });
+    const crearRegistroAnalista = (nom) => ({
+      nombre: nom,
+      zonas: new Set(),
+      vendedores: new Set(),
+      facturas: [],
     });
 
-    const telsGuardados = cargarTelefonosAnalistas();
+    nombresBase.forEach((nom) => {
+      analistasMap.set(nom, crearRegistroAnalista(nom));
+      claveANombre.set(nom.toUpperCase(), nom);
+    });
 
     estado.facturas.forEach((f) => {
-      const aNom = (f.analista || "").trim();
-      if (!aNom || aNom.toUpperCase() === "SIN ANALISTA") return;
-      if (!analistasMap.has(aNom)) {
-        analistasMap.set(aNom, {
-          nombre: aNom,
-          zonas: new Set(),
-          vendedores: new Set(),
-          facturasTotal: 0,
-          facturasSinRet: 0,
-          vencidasSinRet: 0,
-          estimadoSinRet: 0,
-          estimadoVencidasSinRet: 0,
-          cobradoRet: 0,
-          facturasCobrado: 0
-        });
+      const aNomRaw = (f.analista || "").trim();
+      if (!aNomRaw || aNomRaw.toUpperCase() === "SIN ANALISTA") return;
+      const aKey = claveANombre.get(aNomRaw.toUpperCase()) || aNomRaw;
+      if (!analistasMap.has(aKey)) {
+        analistasMap.set(aKey, crearRegistroAnalista(aKey));
+        claveANombre.set(aKey.toUpperCase(), aKey);
       }
-      const a = analistasMap.get(aNom);
+      const a = analistasMap.get(aKey);
       if (f.zona) a.zonas.add(f.zona);
       if (f.vendedor) a.vendedores.add(f.vendedor);
-      a.facturasTotal++;
-
-      const est = Number(f.monto_estimado) || 0;
-      const esVencida = Number(f.dias_vencida) > 0;
-
-      if (f.estado === "SIN RETENCION") {
-        a.facturasSinRet++;
-        a.estimadoSinRet += est;
-        if (esVencida) {
-          a.vencidasSinRet++;
-          a.estimadoVencidasSinRet += est;
-        }
-      } else if (f.estado === "RETENCION MONTADA") {
-        a.cobradoRet += (Number(f.monto_retencion) || est);
-        a.facturasCobrado++;
-      }
+      a.facturas.push(f);
     });
 
     const lista = Array.from(analistasMap.values()).map((a) => {
+      const m = calcularMetricasRetencion(a.facturas, setLocal);
       const tel = obtenerTelefonoAnalista(a.nombre);
-      const totalRetObjetivo = a.estimadoSinRet + a.cobradoRet;
-      const pctCobrado = totalRetObjetivo > 0 ? Math.round((a.cobradoRet / totalRetObjetivo) * 100) : 0;
       return {
         nombre: a.nombre,
         zonas: Array.from(a.zonas).sort(),
         vendedores: Array.from(a.vendedores).sort(),
-        facturasTotal: a.facturasTotal,
-        facturasSinRet: a.facturasSinRet,
-        vencidasSinRet: a.vencidasSinRet,
-        estimadoSinRet: a.estimadoSinRet,
-        estimadoVencidasSinRet: a.estimadoVencidasSinRet,
-        cobradoRet: a.cobradoRet,
-        pctCobrado: pctCobrado,
+        facturasTotal: m.facturasTotal,
+        facturasSinRet: m.facturasSinRet,
+        vencidasSinRet: m.facturasSinRetVencidas,
+        estimadoSinRet: m.retPendiente,
+        estimadoVencidasSinRet: m.retPendienteVencida,
+        cobradoRet: m.retCobrada,
+        facturasCobrado: m.facturasConRet,
+        pctCobrado: m.pctCobrado,
         telefono: tel,
         enviadoHoy: estado.wsAnalistasEnviados?.has(a.nombre) || false
       };
@@ -4561,8 +4597,10 @@
     estado.comprobantesAsociados[numComp] = dataComp;
 
     actualizarBadgesComprobantes();
+    pintarHeroCard();
     pintarFacturas();
     pintarPorProcesar();
+    pintarVendedores();
     pintarComprobantesMontados();
     cerrarModalComprobante();
     aviso(`Comprobante #${numComp} guardado con éxito (${facs.length} factura(s) asociadas)`);
@@ -4741,8 +4779,10 @@
         eliminarComprobanteDeStorage(numC);
         delete estado.comprobantesAsociados[numC];
         actualizarBadgesComprobantes();
+        pintarHeroCard();
         pintarFacturas();
         pintarPorProcesar();
+        pintarVendedores();
         pintarComprobantesMontados();
         aviso(`Comprobante #${numC} eliminado`);
       }
