@@ -1,6 +1,8 @@
 (() => {
-  const C = window.APP_CONFIG;
-  const sb = supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
+  const C = window.APP_CONFIG || {};
+  const sb = C.SUPABASE_URL && C.SUPABASE_KEY && typeof supabase !== "undefined"
+    ? supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY)
+    : null;
   const $ = (id) => document.getElementById(id);
   const POR_PAGINA = 50;
   const STORAGE_KEY_WS = "beval_ws_enviados_v1";
@@ -370,13 +372,13 @@
     return false;
   }
 
-  function aviso(txt) {
+  function aviso(txt, duracion = 3200) {
     const a = $("aviso");
     if (!a) return;
     a.textContent = txt;
     a.hidden = false;
     clearTimeout(aviso.t);
-    aviso.t = setTimeout(() => { a.hidden = true; }, 3200);
+    aviso.t = setTimeout(() => { a.hidden = true; }, duracion);
   }
 
   // Normalización de texto para coincidencia inteligente de nombres
@@ -589,14 +591,16 @@
     }
 
     // 2. Revisar si hay sesión en Supabase Auth
-    try {
-      const { data } = await sb.auth.getSession();
-      if (data?.session) {
-        await entrar();
-        $("cargando").hidden = true;
-        return;
-      }
-    } catch {}
+    if (sb) {
+      try {
+        const { data } = await sb.auth.getSession();
+        if (data?.session) {
+          await entrar();
+          $("cargando").hidden = true;
+          return;
+        }
+      } catch {}
+    }
 
     // Precargar datos en segundo plano para tener el catálogo y las claves de Excel al instante
     cargarDatos().catch((e) => console.warn("Precarga inicial:", e));
@@ -712,16 +716,18 @@
     }
 
     // 3. Fallback a Supabase Auth estándar si existiese cuenta registrada
-    let usuarioSupa = userLower;
-    if (!usuarioSupa.includes("@")) usuarioSupa = `v${usuarioSupa}@${C.DOMINIO_VENDEDORES}`;
-    try {
-      const { error } = await sb.auth.signInWithPassword({ email: usuarioSupa, password: passInput });
-      if (!error) {
-        if (btn) btn.disabled = false;
-        await entrar();
-        return;
-      }
-    } catch {}
+    if (sb) {
+      let usuarioSupa = userLower;
+      if (!usuarioSupa.includes("@")) usuarioSupa = `v${usuarioSupa}@${C.DOMINIO_VENDEDORES}`;
+      try {
+        const { error } = await sb.auth.signInWithPassword({ email: usuarioSupa, password: passInput });
+        if (!error) {
+          if (btn) btn.disabled = false;
+          await entrar();
+          return;
+        }
+      } catch {}
+    }
 
     if (btn) btn.disabled = false;
     $("login-error").textContent = "Acceso incorrecto. Asesor: escribe tu primer nombre (ej. angel, ronny) y tu contraseña (tu primer nombre o beval).";
@@ -730,7 +736,9 @@
 
   $("btn-salir")?.addEventListener("click", async () => {
     limpiarSesionLocal();
-    try { await sb.auth.signOut(); } catch {}
+    if (sb) {
+      try { await sb.auth.signOut(); } catch {}
+    }
     location.reload();
   });
 
@@ -760,6 +768,10 @@
   });
 
   async function entrar() {
+    if (!sb) {
+      mostrarLogin();
+      return;
+    }
     const { data: u } = await sb.auth.getUser();
     const { data: perfil } = await sb.from("perfiles").select("*").eq("user_id", u.user.id).maybeSingle();
     if (!perfil) {
@@ -964,6 +976,7 @@
   // ---------- DATOS (SIEMPRE LEYENDO GOOGLE SHEETS) ----------
   async function todo(tabla, select = "*") {
     const filas = [];
+    if (!sb) return filas;
     for (let desde = 0; ; desde += 1000) {
       const { data, error } = await sb.from(tabla).select(select).range(desde, desde + 999);
       if (error) throw error;
@@ -978,7 +991,8 @@
 
     // 1. Siempre intentar leer directamente de Google Sheets
     try {
-      const urlCsv = (C.GOOGLE_SHEET_CSV_URL || "") + ((C.GOOGLE_SHEET_CSV_URL || "").includes("?") ? "&" : "?") + "t=" + Date.now();
+      if (!C.GOOGLE_SHEET_CSV_URL) throw new Error("Sin URL de Google Sheets configurada");
+      const urlCsv = C.GOOGLE_SHEET_CSV_URL + (C.GOOGLE_SHEET_CSV_URL.includes("?") ? "&" : "?") + "t=" + Date.now();
       const resp = await fetch(urlCsv, { cache: "no-store" });
       if (!resp.ok) throw new Error("HTTP " + resp.status);
       const csvTexto = await resp.text();
@@ -1023,7 +1037,7 @@
       }
 
       // Respaldo C: Base de datos Supabase
-      if (!facturasCargadas || facturasCargadas.length === 0) {
+      if ((!facturasCargadas || facturasCargadas.length === 0) && sb) {
         try {
           const [facturasSb, cargaSb] = await Promise.all([
             todo("facturas"),
@@ -1933,8 +1947,28 @@
   }
 
   let canalPapeleraRealtime = null;
+  let avisoErrorPapeleraMostrado = false;
+
+  function formatearErrorSupabasePapelera(error, accion = "sincronizar") {
+    const code = String(error?.code || "").trim();
+    const msg = String(error?.message || error?.details || error?.hint || "").trim();
+    if (code === "42P01" || code === "PGRST205" || /does not exist|schema cache|Could not find the table/i.test(msg)) {
+      return "Falta crear la tabla papelera_facturas en Supabase (SQL Editor)";
+    }
+    if (code === "42501" || /permission denied|row-level security/i.test(msg)) {
+      return "Sin permisos en Supabase: ejecuta el SQL de GRANT y RLS para papelera_facturas";
+    }
+    if (code === "42703" || code === "PGRST204" || /column .* does not exist/i.test(msg)) {
+      return `Estructura incompleta en papelera_facturas: ${msg}`;
+    }
+    const detalle = [code, msg].filter(Boolean).join(" - ");
+    return detalle
+      ? `Error Supabase al ${accion}: ${detalle}`
+      : `Error al ${accion} papelera con Supabase`;
+  }
 
   async function cargarPapeleraDesdeSupabase() {
+    if (!sb) return;
     try {
       const { data, error } = await sb
         .from("papelera_facturas")
@@ -1942,6 +1976,10 @@
 
       if (error) {
         console.error("Error cargando papelera de Supabase:", error);
+        if (!avisoErrorPapeleraMostrado && esAdmin()) {
+          avisoErrorPapeleraMostrado = true;
+          aviso(formatearErrorSupabasePapelera(error, "leer"), 6500);
+        }
         return;
       }
 
@@ -1973,7 +2011,7 @@
   }
 
   function suscribirPapeleraRealtime() {
-    if (canalPapeleraRealtime) return;
+    if (!sb || canalPapeleraRealtime) return;
     canalPapeleraRealtime = sb
       .channel("papelera-facturas-realtime")
       .on(
@@ -1993,25 +2031,55 @@
 
   async function moverAFacturasPapelera(numeros) {
     if (!esAdmin()) return;
-    const lista = (Array.isArray(numeros) ? numeros : [numeros])
+    const lista = [...new Set((Array.isArray(numeros) ? numeros : [numeros])
       .map((n) => String(n || "").trim())
-      .filter(Boolean);
+      .filter(Boolean))];
     if (lista.length === 0) return;
 
-    const movidoPor = estado.perfil?.nombre || "admin";
-    const filas = lista.map((id) => ({
-      factura_id: id,
-      movido_por: movidoPor,
-    }));
+    if (sb) {
+      const movidoPor = estado.perfil?.nombre || "admin";
+      const filas = lista.map((id) => ({
+        factura_id: id,
+        movido_por: movidoPor,
+      }));
 
-    const { error } = await sb
-      .from("papelera_facturas")
-      .upsert(filas, { onConflict: "factura_id" });
+      let { error } = await sb
+        .from("papelera_facturas")
+        .upsert(filas, { onConflict: "factura_id" });
 
-    if (error) {
-      console.error("No se pudo mover a la papelera:", error);
-      aviso("Error al sincronizar papelera con Supabase");
-      return;
+      if (error && (String(error.code) === "42703" || String(error.code) === "PGRST204" || /movido_por/i.test(error.message || ""))) {
+        const resSoloId = await sb
+          .from("papelera_facturas")
+          .upsert(lista.map((id) => ({ factura_id: id })), { onConflict: "factura_id" });
+        error = resSoloId.error;
+      }
+
+      if (error && (String(error.code) === "42P10" || String(error.code) === "42501")) {
+        const pendientes = lista.filter((id) => !estado.papelera.has(id));
+        if (pendientes.length === 0) {
+          error = null;
+        } else {
+          let resIns = await sb
+            .from("papelera_facturas")
+            .insert(pendientes.map((id) => ({ factura_id: id, movido_por: movidoPor })));
+          if (resIns.error && (String(resIns.error.code) === "42703" || String(resIns.error.code) === "PGRST204" || /movido_por/i.test(resIns.error.message || ""))) {
+            resIns = await sb
+              .from("papelera_facturas")
+              .insert(pendientes.map((id) => ({ factura_id: id })));
+          }
+          if (!resIns.error || String(resIns.error.code) === "23505") {
+            error = null;
+          } else {
+            error = resIns.error;
+          }
+        }
+      }
+
+      if (error) {
+        console.error("No se pudo mover a la papelera:", error);
+        aviso(formatearErrorSupabasePapelera(error, "enviar a papelera"), 6500);
+        return;
+      }
     }
 
     lista.forEach((n) => {
@@ -2034,20 +2102,22 @@
 
   async function restaurarDesdePapelera(numeros) {
     if (!esAdmin()) return;
-    const lista = (Array.isArray(numeros) ? numeros : [numeros])
+    const lista = [...new Set((Array.isArray(numeros) ? numeros : [numeros])
       .map((n) => String(n || "").trim())
-      .filter(Boolean);
+      .filter(Boolean))];
     if (lista.length === 0) return;
 
-    const { error } = await sb
-      .from("papelera_facturas")
-      .delete()
-      .in("factura_id", lista);
+    if (sb) {
+      const { error } = await sb
+        .from("papelera_facturas")
+        .delete()
+        .in("factura_id", lista);
 
-    if (error) {
-      console.error("No se pudo restaurar de la papelera:", error);
-      aviso("Error al sincronizar restauración con Supabase");
-      return;
+      if (error) {
+        console.error("No se pudo restaurar de la papelera:", error);
+        aviso(formatearErrorSupabasePapelera(error, "restaurar"), 6500);
+        return;
+      }
     }
 
     lista.forEach((n) => {
