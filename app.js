@@ -574,6 +574,7 @@
     document.body.classList.toggle("es-vendedor", !esAdmin());
     document.querySelectorAll(".solo-admin").forEach((el) => (el.hidden = !esAdmin()));
     await cargarDatos();
+    suscribirPapeleraRealtime();
     $("vista-login").hidden = true;
     $("vista-app").hidden = false;
   }
@@ -775,6 +776,7 @@
     document.body.classList.toggle("es-vendedor", !esAdmin());
     document.querySelectorAll(".solo-admin").forEach((el) => (el.hidden = !esAdmin()));
     await cargarDatos();
+    suscribirPapeleraRealtime();
     $("vista-login").hidden = true;
     $("vista-app").hidden = false;
   }
@@ -1179,6 +1181,7 @@
     inicializarComboboxVendedor();
     inicializarComboboxBuscar();
 
+    await cargarPapeleraDesdeSupabase();
     aplicarFiltros();
   }
 
@@ -1929,12 +1932,87 @@
     if (b) b.textContent = ent(total);
   }
 
-  function moverAFacturasPapelera(numeros) {
+  let canalPapeleraRealtime = null;
+
+  async function cargarPapeleraDesdeSupabase() {
+    try {
+      const { data, error } = await sb
+        .from("papelera_facturas")
+        .select("factura_id");
+
+      if (error) {
+        console.error("Error cargando papelera de Supabase:", error);
+        return;
+      }
+
+      const ids = (data || [])
+        .map((row) => String(row.factura_id || "").trim())
+        .filter(Boolean);
+
+      estado.papelera = new Set(ids);
+      guardarPapelera(estado.papelera);
+
+      ids.forEach((id) => {
+        estado.seleccionadas?.delete(id);
+        estado.seleccionadasProc?.delete(id);
+      });
+
+      if (estado.facturas && estado.facturas.length > 0) {
+        aplicarFiltros();
+        if (estado.tabActiva === "papelera") pintarPapelera();
+        if (!$("modal-masivo")?.hidden) {
+          actualizarModalMasivo();
+          actualizarModalAnalistas();
+        }
+      } else {
+        actualizarBadgePapelera();
+      }
+    } catch (err) {
+      console.error("Error inesperado cargando papelera:", err);
+    }
+  }
+
+  function suscribirPapeleraRealtime() {
+    if (canalPapeleraRealtime) return;
+    canalPapeleraRealtime = sb
+      .channel("papelera-facturas-realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "papelera_facturas" },
+        async (payload) => {
+          await cargarPapeleraDesdeSupabase();
+          if (payload?.eventType === "INSERT" && payload.new?.factura_id) {
+            aviso(`Factura #${payload.new.factura_id} movida a papelera`);
+          } else if (payload?.eventType === "DELETE") {
+            aviso("Papelera actualizada en tiempo real");
+          }
+        }
+      )
+      .subscribe();
+  }
+
+  async function moverAFacturasPapelera(numeros) {
     if (!esAdmin()) return;
     const lista = (Array.isArray(numeros) ? numeros : [numeros])
       .map((n) => String(n || "").trim())
       .filter(Boolean);
     if (lista.length === 0) return;
+
+    const movidoPor = estado.perfil?.nombre || "admin";
+    const filas = lista.map((id) => ({
+      factura_id: id,
+      movido_por: movidoPor,
+    }));
+
+    const { error } = await sb
+      .from("papelera_facturas")
+      .upsert(filas, { onConflict: "factura_id" });
+
+    if (error) {
+      console.error("No se pudo mover a la papelera:", error);
+      aviso("Error al sincronizar papelera con Supabase");
+      return;
+    }
 
     lista.forEach((n) => {
       estado.papelera.add(n);
@@ -1954,12 +2032,23 @@
       : `${ent(lista.length)} facturas movidas a Papelera`);
   }
 
-  function restaurarDesdePapelera(numeros) {
+  async function restaurarDesdePapelera(numeros) {
     if (!esAdmin()) return;
     const lista = (Array.isArray(numeros) ? numeros : [numeros])
       .map((n) => String(n || "").trim())
       .filter(Boolean);
     if (lista.length === 0) return;
+
+    const { error } = await sb
+      .from("papelera_facturas")
+      .delete()
+      .in("factura_id", lista);
+
+    if (error) {
+      console.error("No se pudo restaurar de la papelera:", error);
+      aviso("Error al sincronizar restauración con Supabase");
+      return;
+    }
 
     lista.forEach((n) => {
       estado.papelera.delete(n);
@@ -2776,10 +2865,9 @@
     );
     const texto = `*FACTURAS CON RETENCIÓN CARGADA EN ERP (PENDIENTES POR PROCESAR)*\n` +
       `Total: ${ent(lista.length)} facturas | Retenciones: $${usd(totalRet)} USD\n\n` +
-      lineas.slice(0, 100).join("\n") +
-      (lineas.length > 100 ? `\n\n... y ${lineas.length - 100} facturas más.` : "");
+      lineas.join("\n");
     await navigator.clipboard.writeText(texto);
-    aviso(`Copiada lista de ${ent(lista.length)} facturas por procesar`);
+    aviso(`Copiada lista completa de ${ent(lista.length)} facturas por procesar`);
   });
 
   // Exportar CSV de "Por Procesar"
@@ -3100,10 +3188,46 @@
     return telWs ? `https://wa.me/${telWs}?text=${enc}` : `https://wa.me/?text=${enc}`;
   }
 
-  function generarReporteAnalista(analistaNombre, listaPersonalizada = null) {
-    const sinRet = Array.isArray(listaPersonalizada)
+  function ordenarFacturasParaReporte(lista) {
+    return [...(lista || [])].sort((a, b) => {
+      const da = Number(a.dias_vencida) || 0;
+      const db = Number(b.dias_vencida) || 0;
+      if (db !== da) return db - da;
+      const fa = String(a.fecha_vence || "");
+      const fb = String(b.fecha_vence || "");
+      if (fa !== fb) return fa.localeCompare(fb);
+      return String(a.factura || "").localeCompare(String(b.factura || ""), "es", { numeric: true });
+    });
+  }
+
+  function construirTextoWhatsAppSeguro(encabezado, lineasDetalle, pie, maxEncodedChars = 7200) {
+    const completo = [encabezado, ...lineasDetalle, "", pie].filter((x) => x !== undefined).join("\n");
+    if (encodeURIComponent(completo).length <= maxEncodedChars) {
+      return { textoUrl: completo, completo, truncadoPorUrl: false, incluidas: lineasDetalle.length };
+    }
+    const avisoPie = `\n_(Mostrando las primeras __INC__ de ${lineasDetalle.length} facturas en texto por límite de enlace; TODAS las ${lineasDetalle.length} facturas están en la imagen adjunta.)_\n\n${pie}`;
+    const lineasIncluidas = [];
+    for (let i = 0; i < lineasDetalle.length; i++) {
+      const candidato = [encabezado, ...lineasIncluidas, lineasDetalle[i], avisoPie.replace("__INC__", String(i + 1))].join("\n");
+      if (encodeURIComponent(candidato).length > maxEncodedChars) break;
+      lineasIncluidas.push(lineasDetalle[i]);
+    }
+    const textoUrl = [encabezado, ...lineasIncluidas, avisoPie.replace("__INC__", String(lineasIncluidas.length))].join("\n");
+    return { textoUrl, completo, truncadoPorUrl: true, incluidas: lineasIncluidas.length };
+  }
+
+  function obtenerFacturasAnalistaReporte(analistaNombre, listaPersonalizada = null, soloVencidas = false) {
+    let sinRet = Array.isArray(listaPersonalizada)
       ? listaPersonalizada.filter((f) => f.estado === "SIN RETENCION" && (!analistaNombre || f.analista === analistaNombre))
       : obtenerFacturasActivas().filter((f) => f.estado === "SIN RETENCION" && f.analista === analistaNombre);
+    if (soloVencidas) {
+      sinRet = sinRet.filter((f) => Number(f.dias_vencida) > 0);
+    }
+    return ordenarFacturasParaReporte(sinRet);
+  }
+
+  function generarReporteAnalista(analistaNombre, listaPersonalizada = null, soloVencidas = false) {
+    const sinRet = obtenerFacturasAnalistaReporte(analistaNombre, listaPersonalizada, soloVencidas);
     const zonasMap = new Map();
     sinRet.forEach((f) => {
       const z = f.zona || "S/Z";
@@ -3135,41 +3259,42 @@
     const zonasOrdenadas = Array.from(zonasMap.values()).sort((a, b) => a.zona.localeCompare(b.zona));
     const fechaHoy = new Date().toLocaleDateString("es-VE");
 
-    let lineas = [];
-    lineas.push(`*COMERCIALIZADORA BEVAL, C.A.*`);
-    lineas.push(`*CONTROL DE RETENCIONES IVA 75%*`);
-    lineas.push(`Fecha de corte: ${fechaHoy}`);
-    lineas.push(``);
-    lineas.push(`Hola *${analistaNombre}*, te compartimos el resumen de retenciones pendientes (${zonasOrdenadas.length} zona(s)):`);
-    lineas.push(``);
-    lineas.push(`*RESUMEN DE ZONAS:*`);
-    lineas.push(`• Facturas pendientes por retención: ${totalFacturas}`);
-    lineas.push(`• Facturas vencidas: ${totalVencidas}`);
-    lineas.push(`• Retención 75% estimada por cobrar: $${usd(totalEstimado)} USD`);
+    let encabezado = [];
+    encabezado.push(`*COMERCIALIZADORA BEVAL, C.A.*`);
+    encabezado.push(soloVencidas
+      ? `*CONTROL DE RETENCIONES IVA 75% — SOLO FACTURAS VENCIDAS*`
+      : `*CONTROL DE RETENCIONES IVA 75% — CARTERA COMPLETA*`);
+    encabezado.push(`Fecha de corte: ${fechaHoy}`);
+    encabezado.push(``);
+    encabezado.push(`Hola *${analistaNombre}*, te compartimos el detalle de retenciones pendientes (${zonasOrdenadas.length} zona(s)):`);
+    encabezado.push(``);
+    encabezado.push(`*RESUMEN DE ZONAS:*`);
+    encabezado.push(`• Facturas pendientes por retención: ${totalFacturas}`);
+    encabezado.push(`• Facturas vencidas: ${totalVencidas}`);
+    encabezado.push(`• Retención 75% estimada por cobrar: $${usd(totalEstimado)} USD`);
     if (totalVencido > 0) {
-      lineas.push(`• Monto en mora vencida: $${usd(totalVencido)} USD`);
+      encabezado.push(`• Monto en mora vencida: $${usd(totalVencido)} USD`);
     }
-    lineas.push(``);
-    lineas.push(`*DESGLOSE POR ZONA Y ASESOR:*`);
+    encabezado.push(``);
+    encabezado.push(`*DESGLOSE POR ZONA Y ASESOR:*`);
     zonasOrdenadas.forEach((zm) => {
       const vendsStr = Array.from(zm.vendedores).join(", ") || "Asesor";
-      lineas.push(`• *${zm.zona}* (${vendsStr}): ${zm.facturas} facturas | Ret. $${usd(zm.estimado)} USD${zm.vencidas > 0 ? ` (${zm.vencidas} vencidas)` : ""}`);
+      encabezado.push(`• *${zm.zona}* (${vendsStr}): ${zm.facturas} facturas | Ret. $${usd(zm.estimado)} USD${zm.vencidas > 0 ? ` (${zm.vencidas} vencidas)` : ""}`);
     });
-    if (Array.isArray(listaPersonalizada) && totalFacturas > 0 && totalFacturas <= 25) {
-      lineas.push(``);
-      lineas.push(`*DETALLE DE FACTURAS:*`);
-      sinRet.forEach((f) => {
-        const dv = Number(f.dias_vencida) || 0;
-        const estTxt = dv > 0 ? `${dv}d vencida` : "Al día";
-        lineas.push(`• Fact. ${f.factura} | ${f.razon_social} | $${usd(obtenerMontoRetencionFactura(f))} USD (${estTxt})`);
-      });
-    }
-    lineas.push(``);
-    lineas.push(`*Gestión requerida:* Por favor coordinar con los asesores el seguimiento y la carga de comprobantes pendientes para asegurar el cumplimiento de la meta.`);
-    lineas.push(``);
-    lineas.push(`_Comercializadora Beval, C.A. - Departamento de Cobranzas_`);
+    encabezado.push(``);
+    encabezado.push(`*DETALLE DE FACTURAS (${totalFacturas}):*`);
 
-    return lineas.join("\n");
+    const lineasFacturas = sinRet.map((f) => {
+      const dv = Number(f.dias_vencida) || 0;
+      const estTxt = dv > 0 ? `${dv}d vencida` : "Al día";
+      return `• Fact. ${f.factura} | ${f.razon_social} | $${usd(obtenerMontoRetencionFactura(f))} USD (${estTxt})`;
+    });
+
+    const pie = `*Gestión requerida:* Por favor coordinar con los asesores el seguimiento y la carga de comprobantes pendientes para asegurar el cumplimiento de la meta.\n\n` +
+      `_Te adjunto la imagen oficial con todas las ${totalFacturas} factura(s)._\n` +
+      `_Comercializadora Beval, C.A. - Departamento de Cobranzas_`;
+
+    return construirTextoWhatsAppSeguro(encabezado.join("\n"), lineasFacturas, pie).completo;
   }
 
   function generarMacroReporteAnalistas() {
@@ -3198,24 +3323,50 @@
     return lineas.join("\n");
   }
 
-  async function enviarWhatsAppAnalista(analistaNombre, listaPersonalizada = null) {
-    const texto = generarReporteAnalista(analistaNombre, listaPersonalizada);
+  async function enviarWhatsAppAnalista(analistaNombre, listaPersonalizada = null, soloVencidas = false) {
+    const sinRet = obtenerFacturasAnalistaReporte(analistaNombre, listaPersonalizada, soloVencidas);
+    if (sinRet.length === 0) {
+      aviso(soloVencidas
+        ? `${analistaNombre} no tiene facturas vencidas pendientes en este alcance`
+        : `${analistaNombre} no tiene facturas pendientes en este alcance`);
+      return;
+    }
+
+    const texto = generarReporteAnalista(analistaNombre, listaPersonalizada, soloVencidas);
     const tel = obtenerTelefonoAnalista(analistaNombre);
 
-    try {
-      await navigator.clipboard.writeText(texto);
-    } catch {}
+    const { copiadaAlPortapapeles } = await copiarODescargarImagenCobranza(
+      `Analista_${analistaNombre}`,
+      sinRet,
+      soloVencidas,
+      { descargarSiempre: true }
+    );
 
-    const textoUrl = texto.length > 1800
-      ? `${texto.slice(0, 1750)}\n\n_(Reporte completo copiado al portapapeles, presiona Ctrl+V si deseas pegarlo íntegro)_`
-      : texto;
+    if (!copiadaAlPortapapeles) {
+      try {
+        await navigator.clipboard.writeText(texto);
+      } catch {}
+    }
+
+    const lineasTexto = texto.split("\n");
+    const idxDetalle = lineasTexto.findIndex((l) => l.startsWith("*DETALLE DE FACTURAS"));
+    const idxPie = lineasTexto.findIndex((l) => l.startsWith("*Gestión requerida:*"));
+    const encabezadoStr = idxDetalle >= 0 ? lineasTexto.slice(0, idxDetalle + 1).join("\n") : texto;
+    const detalleArr = idxDetalle >= 0 && idxPie > idxDetalle ? lineasTexto.slice(idxDetalle + 1, idxPie - 1) : [];
+    const pieStr = idxPie >= 0 ? lineasTexto.slice(idxPie).join("\n") : "";
+
+    const { textoUrl } = idxDetalle >= 0
+      ? construirTextoWhatsAppSeguro(encabezadoStr, detalleArr, pieStr)
+      : { textoUrl: texto };
+
     const url = construirUrlWhatsApp(tel, textoUrl);
-
     window.open(url, "_blank", "noopener");
     estado.wsAnalistasEnviados.add(analistaNombre);
     actualizarModalAnalistas();
     renderizarVistaAnalistas();
-    aviso(`Reporte de ${analistaNombre} abierto en WhatsApp`);
+    aviso(copiadaAlPortapapeles
+      ? `WhatsApp abierto para ${analistaNombre} (${sinRet.length} facturas). Imagen descargada y copiada (pega con Ctrl+V).`
+      : `WhatsApp abierto para ${analistaNombre} (${sinRet.length} facturas). Imagen PNG descargada.`);
   }
 
   function renderizarVistaAnalistas() {
@@ -3349,12 +3500,18 @@
 
   // ---------- GENERADOR DE IMAGEN / TARJETA VISUAL DE COBRANZA (CANVAS PNG) ----------
   async function generarImagenReporteCobranza(vendedorNom, listaFacturas, esSoloVencidas) {
-    const width = 840;
+    const listaFiltrada = esSoloVencidas
+      ? (listaFacturas || []).filter((f) => Number(f.dias_vencida) > 0)
+      : [...(listaFacturas || [])];
+    const filasOrdenadas = ordenarFacturasParaReporte(listaFiltrada);
+
+    const width = 880;
     const padding = 28;
     const rowHeight = 28;
-    const headerHeight = 150;
-    const totalRows = listaFacturas.length;
-    const height = Math.max(380, headerHeight + (totalRows * rowHeight) + 90);
+    const headerHeight = 148;
+    const tableHeaderHeight = 32;
+    const totalRows = filasOrdenadas.length;
+    const height = Math.max(380, headerHeight + tableHeaderHeight + (totalRows * rowHeight) + 92);
 
     const canvas = document.createElement("canvas");
     canvas.width = width;
@@ -3366,54 +3523,61 @@
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, width, height);
 
-    // Cabecera superior Beval Blue (#1d1d1b)
+    // Cabecera superior Beval (#1d1d1b)
     ctx.fillStyle = "#1d1d1b";
-    ctx.fillRect(0, 0, width, 125);
+    ctx.fillRect(0, 0, width, 128);
 
     // Línea de acento verde Beval (#ccdb2a)
     ctx.fillStyle = "#ccdb2a";
-    ctx.fillRect(0, 125, width, 5);
+    ctx.fillRect(0, 128, width, 5);
 
     // Título Principal
     ctx.fillStyle = "#ffffff";
     ctx.font = "bold 20px 'Inter', sans-serif, Arial";
-    ctx.fillText("DISTRIBUIDORA BEVAL, C.A.", padding, 38);
+    ctx.textAlign = "left";
+    ctx.fillText("DISTRIBUIDORA BEVAL, C.A.", padding, 36);
 
     // Subtítulo según modo
-    ctx.fillStyle = esSoloVencidas ? "#f87171" : "#a3b018";
+    ctx.fillStyle = esSoloVencidas ? "#f87171" : "#ccdb2a";
     ctx.font = "bold 13px 'Inter', sans-serif, Arial";
     const subTit = esSoloVencidas
       ? "REPORTE DE RETENCIONES DE IVA · SOLO FACTURAS VENCIDAS"
       : "ESTADO DE CUENTA DE RETENCIONES · CARTERA COMPLETA";
-    ctx.fillText(subTit, padding, 62);
+    ctx.fillText(subTit, padding, 60);
 
-    // Datos del Asesor y Fecha
+    // Datos del Asesor / Analista y Fecha
     ctx.fillStyle = "#e5e5e5";
     ctx.font = "13px 'Inter', sans-serif, Arial";
     const hoyStr = new Date().toLocaleDateString("es-VE", { year: "numeric", month: "short", day: "numeric" });
-    const zonaTxt = listaFacturas[0]?.zona ? `Zona: ${listaFacturas[0].zona}   |   ` : "";
-    ctx.fillText(`Asesor Comercial: ${vendedorNom}   |   ${zonaTxt}Fecha de Corte: ${hoyStr}`, padding, 88);
-    ctx.fillText(`Total Facturas: ${totalRows} documento(s) en seguimiento`, padding, 108);
+    const zonaTxt = filasOrdenadas[0]?.zona ? `Zona: ${filasOrdenadas[0].zona}   |   ` : "";
+    const cantVenc = filasOrdenadas.filter((f) => Number(f.dias_vencida) > 0).length;
+    const cantAlDia = totalRows - cantVenc;
+    const resumenDocs = esSoloVencidas
+      ? `Total Facturas Vencidas: ${totalRows} documento(s)`
+      : `Cartera Completa: ${totalRows} documento(s) (${cantVenc} vencidas · ${cantAlDia} al día)`;
+    ctx.fillText(`Responsable: ${vendedorNom}   |   ${zonaTxt}Fecha de Corte: ${hoyStr}`, padding, 86);
+    ctx.fillText(resumenDocs, padding, 108);
 
     // Cabecera de la tabla
-    const tableY = 145;
+    const tableY = 148;
     ctx.fillStyle = "#f4f4f4";
-    ctx.fillRect(padding, tableY, width - (padding * 2), 30);
+    ctx.fillRect(padding, tableY, width - (padding * 2), tableHeaderHeight);
 
     ctx.fillStyle = "#2a2a2a";
     ctx.font = "bold 11px 'Inter', sans-serif, Arial";
-    ctx.fillText("FACTURA", padding + 10, tableY + 19);
-    ctx.fillText("CLIENTE / RAZÓN SOCIAL", padding + 95, tableY + 19);
-    ctx.fillText("VENCE", padding + 460, tableY + 19);
-    ctx.fillText("DÍAS", padding + 550, tableY + 19);
-    ctx.fillText("ESTIMADO RET.", width - padding - 115, tableY + 19);
+    ctx.textAlign = "left";
+    ctx.fillText("FACTURA", padding + 10, tableY + 20);
+    ctx.fillText("CLIENTE / RAZÓN SOCIAL", padding + 100, tableY + 20);
+    ctx.fillText("VENCE", padding + 495, tableY + 20);
+    ctx.fillText("ESTADO / DÍAS", padding + 585, tableY + 20);
+    ctx.textAlign = "right";
+    ctx.fillText("ESTIMADO RET.", width - padding - 12, tableY + 20);
+    ctx.textAlign = "left";
 
-    // Filas de facturas
-    let curY = tableY + 30;
-    ctx.font = "11px 'Inter', sans-serif, Arial";
-
+    // Filas de todas y cada una de las facturas
+    let curY = tableY + tableHeaderHeight;
     for (let i = 0; i < totalRows; i++) {
-      const f = listaFacturas[i];
+      const f = filasOrdenadas[i];
       if (i % 2 === 1) {
         ctx.fillStyle = "#fafafa";
         ctx.fillRect(padding, curY, width - (padding * 2), rowHeight);
@@ -3426,35 +3590,37 @@
       // Factura
       ctx.fillStyle = "#171717";
       ctx.font = "bold 11px 'Inter', sans-serif, Arial";
+      ctx.textAlign = "left";
       ctx.fillText(String(f.factura || ""), padding + 10, curY + 18);
 
-      // Cliente (truncado suave si es muy largo)
+      // Cliente
       ctx.font = "11px 'Inter', sans-serif, Arial";
       ctx.fillStyle = "#404040";
-      const nomCliente = (f.razon_social || f.codigo_cliente || "").substring(0, 48);
-      ctx.fillText(nomCliente, padding + 95, curY + 18);
+      const nomCliente = String(f.razon_social || f.codigo_cliente || "").substring(0, 48);
+      ctx.fillText(nomCliente, padding + 100, curY + 18);
 
       // Vence
       ctx.fillStyle = "#6b6b6b";
-      ctx.fillText(fecha(f.fecha_vence) || "—", padding + 460, curY + 18);
+      ctx.fillText(fecha(f.fecha_vence) || "—", padding + 495, curY + 18);
 
       // Días Vencida
       const dias = Number(f.dias_vencida) || 0;
       if (dias > 0) {
         ctx.fillStyle = "#dc2626";
         ctx.font = "bold 11px 'Inter', sans-serif, Arial";
-        ctx.fillText(`${dias}d`, padding + 550, curY + 18);
+        ctx.fillText(`${dias}d vencida`, padding + 585, curY + 18);
       } else {
         ctx.fillStyle = "#16a34a";
         ctx.font = "11px 'Inter', sans-serif, Arial";
-        ctx.fillText("Al día", padding + 550, curY + 18);
+        ctx.fillText("Al día", padding + 585, curY + 18);
       }
 
       // Estimado
       ctx.fillStyle = "#15803d";
       ctx.font = "bold 11px 'Inter', sans-serif, Arial";
-      const estTxt = `$${usd(f.monto_estimado)}`;
-      ctx.fillText(estTxt, width - padding - 115, curY + 18);
+      ctx.textAlign = "right";
+      ctx.fillText(`$${usd(obtenerMontoRetencionFactura(f))}`, width - padding - 12, curY + 18);
+      ctx.textAlign = "left";
 
       curY += rowHeight;
     }
@@ -3462,16 +3628,19 @@
     // Pie con totales y marca Beval
     curY += 12;
     ctx.fillStyle = "#1d1d1b";
-    ctx.fillRect(padding, curY, width - (padding * 2), 44);
+    ctx.fillRect(padding, curY, width - (padding * 2), 46);
 
-    const totalEstimado = listaFacturas.reduce((s, f) => s + (Number(f.monto_estimado) || 0), 0);
+    const totalEstimado = filasOrdenadas.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
     ctx.fillStyle = "#ffffff";
     ctx.font = "bold 12px 'Inter', sans-serif, Arial";
-    ctx.fillText(`TOTAL: ${totalRows} FACTURAS`, padding + 16, curY + 27);
+    ctx.textAlign = "left";
+    ctx.fillText(`TOTAL: ${totalRows} FACTURA(S)`, padding + 16, curY + 28);
 
     ctx.fillStyle = "#ccdb2a";
     ctx.font = "bold 15px 'Inter', sans-serif, Arial";
-    ctx.fillText(`ESTIMADO TOTAL: $${usd(totalEstimado)} USD`, width - padding - 310, curY + 27);
+    ctx.textAlign = "right";
+    ctx.fillText(`ESTIMADO TOTAL: $${usd(totalEstimado)} USD`, width - padding - 16, curY + 28);
+    ctx.textAlign = "left";
 
     return new Promise((resolve) => {
       canvas.toBlob((blob) => resolve(blob), "image/png");
@@ -3479,56 +3648,66 @@
   }
 
   // ---------- MENSAJES & WHATSAPP ----------
-  function mensaje(cod, listaTotal, soloVencidas = false) {
+  function construirDetalleMensajeVendedor(cod, listaTotal, soloVencidas = false) {
     const zonaAsesor = listaTotal[0]?.zona || "";
     const v = buscarVendedor(cod, null, zonaAsesor);
     const nombreAsesor = v?.nombre || cod || "Asesor Comercial";
+    const baseOrdenada = ordenarFacturasParaReporte(
+      soloVencidas
+        ? (listaTotal || []).filter((f) => Number(f.dias_vencida) > 0)
+        : (listaTotal || [])
+    );
 
     if (soloVencidas) {
-      // Filtrar estricto: ÚNICAMENTE facturas vencidas (dias_vencida > 0)
-      const facturasVencidas = listaTotal.filter((f) => f.dias_vencida > 0);
-      const cantVencidas = facturasVencidas.length;
-      const totalEstimado = facturasVencidas.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
-
-      // Detalle exclusivo de vencidas: texto limpio sin emojis que se rompan en enlaces WhatsApp
-      const lineasDetalle = facturasVencidas.map((f) => {
+      const cantVencidas = baseOrdenada.length;
+      const totalEstimado = baseOrdenada.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
+      const lineasDetalle = baseOrdenada.map((f) => {
         const diasV = Number(f.dias_vencida) || 0;
         return `• Fact. ${f.factura} | ${f.razon_social} | Est. Ret: $${usd(obtenerMontoRetencionFactura(f))} USD (${diasV}d vencida)`;
       });
 
-      return `*DISTRIBUIDORA BEVAL, C.A.*\n` +
-        `*RECORDATORIO DE RETENCIÓN DE IVA — FACTURAS VENCIDAS*\n\n` +
+      const encabezado = `*DISTRIBUIDORA BEVAL, C.A.*\n` +
+        `*RECORDATORIO DE RETENCIÓN DE IVA — SOLO FACTURAS VENCIDAS*\n\n` +
         `Estimado(a) *${nombreAsesor}*${zonaAsesor ? ` (Zona ${zonaAsesor})` : ""}:\n\n` +
         `Presentas un total de *${cantVencidas} FACTURA(S) VENCIDA(S)* pendientes de entrega de comprobante de retención de IVA, por un monto estimado a recuperar de *$${usd(totalEstimado)} USD*.\n\n` +
-        `*DETALLE DE FACTURAS VENCIDAS:*\n` +
-        `${lineasDetalle.join("\n")}\n\n` +
-        `_Te adjunto la imagen oficial con el estado de cuenta de las facturas vencidas._\n` +
+        `*DETALLE DE TODAS LAS FACTURAS VENCIDAS (${cantVencidas}):*`;
+
+      const pie = `_Te adjunto la imagen oficial con las ${cantVencidas} factura(s) vencida(s)._\n` +
         `Por favor gestionar los comprobantes con tus clientes a la brevedad posible.\n` +
         `¡Muchas gracias por tu apoyo!`;
-    } else {
-      const cantFacturas = listaTotal.length;
-      const totalEstimado = listaTotal.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
-      const cantVencidasTotal = listaTotal.filter((f) => f.dias_vencida > 0).length;
 
-      const lineasDetalle = listaTotal.map((f) => {
+      return construirTextoWhatsAppSeguro(encabezado, lineasDetalle, pie);
+    } else {
+      const cantFacturas = baseOrdenada.length;
+      const totalEstimado = baseOrdenada.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
+      const cantVencidasTotal = baseOrdenada.filter((f) => Number(f.dias_vencida) > 0).length;
+      const cantAlDiaTotal = cantFacturas - cantVencidasTotal;
+
+      const lineasDetalle = baseOrdenada.map((f) => {
         const diasV = Number(f.dias_vencida) || 0;
         const estadoV = diasV > 0 ? ` — *VENCIDA (${diasV}d)*` : ` — Al día`;
         return `• Fact. ${f.factura} | ${f.razon_social} | Est. Ret: $${usd(obtenerMontoRetencionFactura(f))} USD${estadoV}`;
       });
 
-      return `*DISTRIBUIDORA BEVAL, C.A.*\n` +
+      const encabezado = `*DISTRIBUIDORA BEVAL, C.A.*\n` +
         `*ESTADO DE CUENTA DE RETENCIONES DE IVA — CARTERA COMPLETA*\n\n` +
         `Estimado(a) *${nombreAsesor}*${zonaAsesor ? ` (Zona ${zonaAsesor})` : ""}:\n\n` +
-        `Compartimos el resumen de tu cartera de retenciones de IVA pendientes:\n` +
-        `• Facturas pendientes: *${cantFacturas}*\n` +
-        `• De las cuales vencidas: *${cantVencidasTotal}*\n` +
+        `Compartimos el resumen completo de tu cartera de retenciones de IVA pendientes:\n` +
+        `• Facturas pendientes totales: *${cantFacturas}*\n` +
+        `• Vencidas: *${cantVencidasTotal}* | Al día: *${cantAlDiaTotal}*\n` +
         `• Monto estimado retención: *$${usd(totalEstimado)} USD*\n\n` +
-        `*DETALLE COMPLETO DE FACTURAS:*\n` +
-        `${lineasDetalle.join("\n")}\n\n` +
-        `_Te adjunto la imagen oficial con el estado de cuenta._\n` +
+        `*DETALLE DE TODAS LAS FACTURAS (${cantFacturas}):*`;
+
+      const pie = `_Te adjunto la imagen oficial con las ${cantFacturas} factura(s) de tu cartera._\n` +
         `Agradecemos tu oportuna gestión con cada cliente.\n` +
         `¡Éxito en la cobranza!`;
+
+      return construirTextoWhatsAppSeguro(encabezado, lineasDetalle, pie);
     }
+  }
+
+  function mensaje(cod, listaTotal, soloVencidas = false) {
+    return construirDetalleMensajeVendedor(cod, listaTotal, soloVencidas).completo;
   }
 
   function marcarWsEnviado(cod) {
@@ -3540,7 +3719,9 @@
     pintarVendedores();
   }
 
-  async function copiarODescargarImagenCobranza(nombreVend, lista, soloVencidas, forzarDescarga = false) {
+  async function copiarODescargarImagenCobranza(nombreVend, lista, soloVencidas, opciones = false) {
+    const forzarDescarga = typeof opciones === "boolean" ? opciones : Boolean(opciones?.forzarDescarga);
+    const descargarSiempre = typeof opciones === "object" ? Boolean(opciones?.descargarSiempre) : false;
     let copiadaAlPortapapeles = false;
     let descargada = false;
     try {
@@ -3556,12 +3737,12 @@
         }
       }
 
-      if (forzarDescarga || !copiadaAlPortapapeles) {
+      if (forzarDescarga || descargarSiempre || !copiadaAlPortapapeles) {
         const nombreLimpio = (nombreVend || "Asesor").replace(/[^a-zA-Z0-9_-]/g, "_");
         const urlImg = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = urlImg;
-        a.download = `Reporte_${nombreLimpio}_${soloVencidas ? "Vencidas" : "Todas"}.png`;
+        a.download = `Reporte_${nombreLimpio}_${soloVencidas ? "Vencidas" : "Cartera_Completa"}.png`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -3574,7 +3755,7 @@
     return { copiadaAlPortapapeles, descargada };
   }
 
-  // Envío individual de WhatsApp con mensaje limpio (respeta filtro/selección si se pasa listaPersonalizada)
+  // Envío individual de WhatsApp con imagen + todas y cada una de las facturas según el modo
   async function enviarWhatsAppVendedor(cod, soloVencidas = false, listaPersonalizada = null) {
     const baseVendedor = Array.isArray(listaPersonalizada)
       ? listaPersonalizada.filter((f) => f.estado === "SIN RETENCION")
@@ -3586,34 +3767,31 @@
 
     const zonaV = baseVendedor[0]?.zona || "";
     const v = buscarVendedor(cod, null, zonaV);
-    const lista = soloVencidas
-      ? baseVendedor.filter((f) => Number(f.dias_vencida) > 0)
-      : baseVendedor;
+    const lista = ordenarFacturasParaReporte(
+      soloVencidas
+        ? baseVendedor.filter((f) => Number(f.dias_vencida) > 0)
+        : baseVendedor
+    );
 
     if (lista.length === 0) {
       aviso(soloVencidas ? `${v.nombre || cod} no tiene facturas vencidas en este alcance` : `${v.nombre || cod} no tiene facturas pendientes en este alcance`);
       return;
     }
 
-    const textoMsg = mensaje(cod, lista, soloVencidas);
-    const totalEstimado = lista.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
+    const { textoUrl, completo } = construirDetalleMensajeVendedor(cod, lista, soloVencidas);
 
-    // 1. Copiar imagen al portapapeles (y solo descargar PNG si el navegador no soporta copiar imagen)
-    const { copiadaAlPortapapeles } = await copiarODescargarImagenCobranza(v.nombre || cod, lista, soloVencidas, false);
+    // 1. Generar imagen PNG con todas las facturas del modo seleccionado: copiar al portapapeles (Ctrl+V) y descargar archivo PNG
+    const { copiadaAlPortapapeles } = await copiarODescargarImagenCobranza(
+      v.nombre || cod,
+      lista,
+      soloVencidas,
+      { descargarSiempre: true }
+    );
     if (!copiadaAlPortapapeles) {
       try {
-        await navigator.clipboard.writeText(textoMsg);
+        await navigator.clipboard.writeText(completo);
       } catch (err) {}
     }
-
-    // 2. Evitar truncado de URL en listas largas (> 1800 chars) manteniendo resumen limpio en el link
-    const textoUrl = textoMsg.length > 1800
-      ? `*DISTRIBUIDORA BEVAL, C.A.*\n` +
-        `*${soloVencidas ? "RECORDATORIO DE RETENCIÓN — VENCIDAS" : "ESTADO DE CUENTA DE RETENCIONES"}*\n\n` +
-        `Estimado(a) *${v.nombre || cod}*${zonaV ? ` (Zona ${zonaV})` : ""}:\n` +
-        `Tienes *${lista.length} factura(s)* pendientes por un estimado de *$${usd(totalEstimado)} USD*.\n\n` +
-        `_Te adjunto la imagen oficial con el detalle completo._`
-      : textoMsg;
 
     let tel = (v?.telefono || "").replace(/\D/g, "");
     if (!tel && zonaV) {
@@ -3626,10 +3804,10 @@
 
     if (tel) {
       aviso(copiadaAlPortapapeles
-        ? `WhatsApp abierto para ${v.nombre || cod} (${lista.length} facturas). Pega la imagen con Ctrl+V si deseas adjuntarla.`
-        : `WhatsApp abierto para ${v.nombre || cod} (${lista.length} facturas). Imagen descargada.`);
+        ? `WhatsApp abierto para ${v.nombre || cod} (${lista.length} facturas). Imagen descargada y copiada (pega con Ctrl+V).`
+        : `WhatsApp abierto para ${v.nombre || cod} (${lista.length} facturas). Imagen PNG descargada.`);
     } else {
-      aviso(`WhatsApp abierto para elegir contacto de ${v.nombre || cod} (${lista.length} facturas).`);
+      aviso(`WhatsApp abierto para elegir contacto de ${v.nombre || cod} (${lista.length} facturas). Imagen PNG descargada.`);
     }
   }
 
@@ -3724,13 +3902,18 @@
     } else if (accion === "vend-png" && vendObjetivo) {
       const vObj = buscarVendedor(vendObjetivo, null, fZona || baseLista[0]?.zona);
       const soloV = $("f-estado")?.value === "vencidas";
-      await copiarODescargarImagenCobranza(vObj?.nombre || vendObjetivo, baseLista, soloV, true);
-      aviso("Imagen PNG descargada");
+      const listaPng = soloV ? baseLista.filter((f) => Number(f.dias_vencida) > 0) : baseLista;
+      if (listaPng.length === 0) {
+        aviso("No hay facturas en este alcance para generar la imagen");
+        return;
+      }
+      await copiarODescargarImagenCobranza(vObj?.nombre || vendObjetivo, listaPng, soloV, true);
+      aviso(`Imagen PNG descargada (${listaPng.length} facturas)`);
     } else if (accion === "ana-vencidas" && anaObjetivo) {
       const soloVenc = baseLista.filter((f) => Number(f.dias_vencida) > 0);
-      await enviarWhatsAppAnalista(anaObjetivo, soloVenc);
+      await enviarWhatsAppAnalista(anaObjetivo, soloVenc, true);
     } else if (accion === "ana-todas" && anaObjetivo) {
-      await enviarWhatsAppAnalista(anaObjetivo, baseLista);
+      await enviarWhatsAppAnalista(anaObjetivo, baseLista, false);
     }
   });
 
@@ -3936,7 +4119,7 @@
             ${enviado ? `<span class="badge" style="background: rgba(16,185,129,0.15); color: #10b981; font-weight: 700; font-size: 11px;">✓ Enviado</span>` : `<span class="badge" style="background: var(--sup-hundida); color: var(--tx-3); font-size: 11px;">Pendiente</span>`}
           </td>
           <td style="text-align: center;">
-            <button type="button" class="btn-mini-ws" data-masivo-enviar-cod="${esc(g.cod)}" title="Enviar mensaje por WhatsApp a este asesor">
+            <button type="button" class="btn-mini-ws" data-masivo-enviar-cod="${esc(g.cod)}" ${cantFact <= 0 ? 'disabled style="opacity:0.45;cursor:not-allowed;" title="Sin facturas en esta modalidad"' : 'title="Enviar mensaje e imagen por WhatsApp a este asesor"'}>
               💬 Enviar
             </button>
           </td>
@@ -3967,9 +4150,10 @@
     if (progTxt) progTxt.textContent = `${enviados} de ${total} asesores (${pct}%)`;
     if (progBar) progBar.style.width = `${pct}%`;
 
-    // Próximo asesor en cola: debe estar SELECCIONADO y no haber sido enviado hoy
+    // Próximo asesor en cola: debe estar SELECCIONADO, tener facturas en la modalidad activa y no haber sido enviado hoy
     const proximo = listaGrupos.find((g) => {
       if (!estado.masivoVendedoresSel.has(g.cod)) return false;
+      if (esModoVencidas && g.r.vencidas <= 0) return false;
       const v = buscarVendedor(g.cod, null, g.zona);
       return !estado.wsEnviados.has(g.cod) && (!v?.codigo || !estado.wsEnviados.has(v.codigo));
     });
