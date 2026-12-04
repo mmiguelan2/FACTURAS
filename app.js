@@ -1949,10 +1949,16 @@
   let canalPapeleraRealtime = null;
   let avisoErrorPapeleraMostrado = false;
 
+  function esErrorTablaPapeleraFaltante(error) {
+    const code = String(error?.code || "").trim();
+    const msg = String(error?.message || error?.details || error?.hint || "").trim();
+    return code === "42P01" || code === "PGRST205" || /does not exist|schema cache|Could not find the table/i.test(msg);
+  }
+
   function formatearErrorSupabasePapelera(error, accion = "sincronizar") {
     const code = String(error?.code || "").trim();
     const msg = String(error?.message || error?.details || error?.hint || "").trim();
-    if (code === "42P01" || code === "PGRST205" || /does not exist|schema cache|Could not find the table/i.test(msg)) {
+    if (esErrorTablaPapeleraFaltante(error)) {
       return "Falta crear la tabla papelera_facturas en Supabase (SQL Editor)";
     }
     if (code === "42501" || /permission denied|row-level security/i.test(msg)) {
@@ -1975,8 +1981,8 @@
         .select("factura_id");
 
       if (error) {
-        console.error("Error cargando papelera de Supabase:", error);
-        if (!avisoErrorPapeleraMostrado && esAdmin()) {
+        console.warn("Papelera Supabase aún no disponible:", error);
+        if (!esErrorTablaPapeleraFaltante(error) && !avisoErrorPapeleraMostrado && esAdmin()) {
           avisoErrorPapeleraMostrado = true;
           aviso(formatearErrorSupabasePapelera(error, "leer"), 6500);
         }
@@ -2036,6 +2042,7 @@
       .filter(Boolean))];
     if (lista.length === 0) return;
 
+    let soloLocal = false;
     if (sb) {
       const movidoPor = estado.perfil?.nombre || "admin";
       const filas = lista.map((id) => ({
@@ -2076,9 +2083,14 @@
       }
 
       if (error) {
-        console.error("No se pudo mover a la papelera:", error);
-        aviso(formatearErrorSupabasePapelera(error, "enviar a papelera"), 6500);
-        return;
+        if (esErrorTablaPapeleraFaltante(error)) {
+          soloLocal = true;
+          console.warn("Tabla papelera_facturas no existe en Supabase; guardando localmente:", error);
+        } else {
+          console.error("No se pudo mover a la papelera:", error);
+          aviso(formatearErrorSupabasePapelera(error, "enviar a papelera"), 6500);
+          return;
+        }
       }
     }
 
@@ -2095,9 +2107,15 @@
       actualizarModalMasivo();
       actualizarModalAnalistas();
     }
-    aviso(lista.length === 1
-      ? `Factura #${lista[0]} movida a Papelera`
-      : `${ent(lista.length)} facturas movidas a Papelera`);
+    if (soloLocal) {
+      aviso(lista.length === 1
+        ? `Factura #${lista[0]} movida en este equipo (crea papelera_facturas en Supabase para sincronizar)`
+        : `${ent(lista.length)} facturas movidas en este equipo (falta tabla en Supabase)`, 5500);
+    } else {
+      aviso(lista.length === 1
+        ? `Factura #${lista[0]} movida a Papelera`
+        : `${ent(lista.length)} facturas movidas a Papelera`);
+    }
   }
 
   async function restaurarDesdePapelera(numeros) {
@@ -2107,6 +2125,7 @@
       .filter(Boolean))];
     if (lista.length === 0) return;
 
+    let soloLocal = false;
     if (sb) {
       const { error } = await sb
         .from("papelera_facturas")
@@ -2114,9 +2133,14 @@
         .in("factura_id", lista);
 
       if (error) {
-        console.error("No se pudo restaurar de la papelera:", error);
-        aviso(formatearErrorSupabasePapelera(error, "restaurar"), 6500);
-        return;
+        if (esErrorTablaPapeleraFaltante(error)) {
+          soloLocal = true;
+          console.warn("Tabla papelera_facturas no existe en Supabase; restaurando localmente:", error);
+        } else {
+          console.error("No se pudo restaurar de la papelera:", error);
+          aviso(formatearErrorSupabasePapelera(error, "restaurar"), 6500);
+          return;
+        }
       }
     }
 
@@ -2131,9 +2155,13 @@
       actualizarModalMasivo();
       actualizarModalAnalistas();
     }
-    aviso(lista.length === 1
-      ? `Factura #${lista[0]} restaurada al sistema`
-      : `${ent(lista.length)} facturas restauradas al sistema`);
+    aviso(soloLocal
+      ? (lista.length === 1
+          ? `Factura #${lista[0]} restaurada localmente`
+          : `${ent(lista.length)} facturas restauradas localmente`)
+      : (lista.length === 1
+          ? `Factura #${lista[0]} restaurada al sistema`
+          : `${ent(lista.length)} facturas restauradas al sistema`));
   }
 
   function filtrar(lista) {
@@ -2472,7 +2500,7 @@
         nombreVendedor = objVend?.nombre || selVend;
       } else {
         esGlobal = true;
-        nombreVendedor = "Centro de Mando Comercial · Global Beval";
+        nombreVendedor = "Centro de Mando Comercial · Beval";
       }
     }
 
@@ -2558,7 +2586,7 @@
 
     const codObj = buscarVendedor(codVendedor);
     const codDisplay = codObj?.codigo || (facturasHeroTotal[0]?.zona ? facturasHeroTotal[0].zona.replace(/^Z0*/, "") : (codVendedor || ""));
-    $("vh-tag").textContent = esGlobal ? "Consolidado Ejecutivo Beval" : `Asesor Comercial Softland · ${codDisplay}`;
+    $("vh-tag").textContent = esGlobal ? "Consolidado Ejecutivo Beval" : `Asesor Comercial Beval · ${codDisplay}`;
     $("vh-nombre").textContent = nombreVendedor;
     const desgloseSub = `${ent(mGlobal.facturasTotal)} facturas (${ent(mGlobal.facturasSinRet)} pend. · ${ent(mGlobal.facturasConRet)} con ret.)`;
     $("vh-sub").textContent = haySeleccionManual
@@ -3330,7 +3358,7 @@
     const fechaHoy = new Date().toLocaleDateString("es-VE");
 
     let encabezado = [];
-    encabezado.push(`*COMERCIALIZADORA BEVAL, C.A.*`);
+    encabezado.push(`*BEVAL*`);
     encabezado.push(soloVencidas
       ? `*CONTROL DE RETENCIONES IVA 75% — SOLO FACTURAS VENCIDAS*`
       : `*CONTROL DE RETENCIONES IVA 75% — CARTERA COMPLETA*`);
@@ -3362,7 +3390,7 @@
 
     const pie = `*Gestión requerida:* Por favor coordinar con los asesores el seguimiento y la carga de comprobantes pendientes para asegurar el cumplimiento de la meta.\n\n` +
       `_Te adjunto la imagen oficial con todas las ${totalFacturas} factura(s)._\n` +
-      `_Comercializadora Beval, C.A. - Departamento de Cobranzas_`;
+      `_Beval - Departamento de Cobranzas_`;
 
     return construirTextoWhatsAppSeguro(encabezado.join("\n"), lineasFacturas, pie).completo;
   }
@@ -3375,7 +3403,7 @@
     const totalEstimado = lista.reduce((s, a) => s + a.estimadoSinRet, 0);
 
     let lineas = [];
-    lineas.push(`*COMERCIALIZADORA BEVAL, C.A.*`);
+    lineas.push(`*BEVAL*`);
     lineas.push(`*MACRO-REPORTE GERENCIAL: RETENCIONES IVA 75%*`);
     lineas.push(`Fecha de corte: ${fechaHoy}`);
     lineas.push(``);
@@ -3389,7 +3417,7 @@
       lineas.push(`• *${a.nombre}* (${a.zonas.length} zonas): ${a.facturasSinRet} facturas | Ret. $${usd(a.estimadoSinRet)} USD | ${a.vencidasSinRet} vencidas | Cobrado: ${a.pctCobrado}%`);
     });
     lineas.push(``);
-    lineas.push(`_Comercializadora Beval, C.A. - Gerencia de Cobranzas y Finanzas_`);
+    lineas.push(`_Beval - Gerencia de Cobranzas y Finanzas_`);
     return lineas.join("\n");
   }
 
@@ -3605,7 +3633,7 @@
     ctx.fillStyle = "#ffffff";
     ctx.font = "bold 20px 'Inter', sans-serif, Arial";
     ctx.textAlign = "left";
-    ctx.fillText("DISTRIBUIDORA BEVAL, C.A.", padding, 36);
+    ctx.fillText("BEVAL", padding, 36);
 
     // Subtítulo según modo
     ctx.fillStyle = esSoloVencidas ? "#f87171" : "#ccdb2a";
@@ -3736,7 +3764,7 @@
         return `• Fact. ${f.factura} | ${f.razon_social} | Est. Ret: $${usd(obtenerMontoRetencionFactura(f))} USD (${diasV}d vencida)`;
       });
 
-      const encabezado = `*DISTRIBUIDORA BEVAL, C.A.*\n` +
+      const encabezado = `*BEVAL*\n` +
         `*RECORDATORIO DE RETENCIÓN DE IVA — SOLO FACTURAS VENCIDAS*\n\n` +
         `Estimado(a) *${nombreAsesor}*${zonaAsesor ? ` (Zona ${zonaAsesor})` : ""}:\n\n` +
         `Presentas un total de *${cantVencidas} FACTURA(S) VENCIDA(S)* pendientes de entrega de comprobante de retención de IVA, por un monto estimado a recuperar de *$${usd(totalEstimado)} USD*.\n\n` +
@@ -3759,7 +3787,7 @@
         return `• Fact. ${f.factura} | ${f.razon_social} | Est. Ret: $${usd(obtenerMontoRetencionFactura(f))} USD${estadoV}`;
       });
 
-      const encabezado = `*DISTRIBUIDORA BEVAL, C.A.*\n` +
+      const encabezado = `*BEVAL*\n` +
         `*ESTADO DE CUENTA DE RETENCIONES DE IVA — CARTERA COMPLETA*\n\n` +
         `Estimado(a) *${nombreAsesor}*${zonaAsesor ? ` (Zona ${zonaAsesor})` : ""}:\n\n` +
         `Compartimos el resumen completo de tu cartera de retenciones de IVA pendientes:\n` +
@@ -5605,7 +5633,7 @@
     const v = asesorEditandoCred.v;
     const urlApp = window.location.href.split("?")[0].split("#")[0];
 
-    const texto = `*DISTRIBUIDORA BEVAL, C.A.*
+    const texto = `*BEVAL*
 Hola *${v.nombre || asesorEditandoCred.cod}*, aquí tienes tus datos de acceso al sistema de cobranzas y retenciones:
 
 *Enlace:* ${urlApp}
