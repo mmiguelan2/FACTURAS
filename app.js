@@ -226,6 +226,115 @@
     }
   };
 
+  let canalCredencialesRealtime = null;
+
+  async function cargarCredencialesDesdeSupabase() {
+    if (!sb) return false;
+    try {
+      const { data, error } = await sb
+        .from("credenciales_vendedores")
+        .select("asesor_key, usuario, clave, nombre, zona");
+      if (error) {
+        return false;
+      }
+      if (Array.isArray(data) && data.length > 0) {
+        const g = cargarCredencialesCustom();
+        data.forEach((row) => {
+          const k = String(row.asesor_key || "").trim().toUpperCase();
+          const u = String(row.usuario || "").trim();
+          const c = String(row.clave || "").trim();
+          if (!k || !u || !c) return;
+          const item = {
+            usuario: u,
+            clave: c,
+            nombre: row.nombre || k,
+            zona: row.zona || "",
+            fecha: new Date().toISOString()
+          };
+          g[k] = item;
+          if (row.nombre && String(row.nombre).trim().toUpperCase() !== k) {
+            g[String(row.nombre).trim().toUpperCase()] = item;
+          }
+          if (row.zona && String(row.zona).trim().toUpperCase() !== k) {
+            g[String(row.zona).trim().toUpperCase()] = item;
+          }
+        });
+        try {
+          localStorage.setItem(STORAGE_KEY_CREDENCIALES, JSON.stringify(g));
+        } catch {}
+        if ($("vista-app") && !$("vista-app").hidden) {
+          pintarVendedores();
+          if (!$("modal-todos-accesos")?.hidden) pintarTablaTodosAccesos();
+        }
+      } else if (Array.isArray(data) && $("vista-app") && !$("vista-app").hidden) {
+        pintarVendedores();
+        if (!$("modal-todos-accesos")?.hidden) pintarTablaTodosAccesos();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function guardarCredencialEnSupabase(nomOcod, usuario, clave, asesorNom, zona) {
+    if (!sb) return { ok: false, tablaFaltante: false };
+    const k = String(asesorNom || nomOcod || "").trim().toUpperCase();
+    const fila = {
+      asesor_key: k,
+      usuario: String(usuario || "").trim(),
+      clave: String(clave || "").trim(),
+      nombre: asesorNom || nomOcod || k,
+      zona: zona || "",
+      actualizado_por: estado.perfil?.nombre || "admin"
+    };
+    try {
+      const { error } = await sb
+        .from("credenciales_vendedores")
+        .upsert([fila], { onConflict: "asesor_key" });
+      if (error) {
+        const msg = String(error.message || "");
+        const code = String(error.code || "");
+        const tablaFaltante = code === "42P01" || code === "PGRST205" || /does not exist|schema cache|Could not find the table/i.test(msg);
+        return { ok: false, tablaFaltante, error };
+      }
+      return { ok: true, tablaFaltante: false };
+    } catch (err) {
+      return { ok: false, tablaFaltante: false, error: err };
+    }
+  }
+
+  async function eliminarCredencialEnSupabase(nomOcod, asesorNom, zona) {
+    if (!sb) return { ok: false };
+    const keys = [...new Set([nomOcod, asesorNom, zona].map((x) => String(x || "").trim().toUpperCase()).filter(Boolean))];
+    if (keys.length === 0) return { ok: true };
+    try {
+      const { error } = await sb
+        .from("credenciales_vendedores")
+        .delete()
+        .in("asesor_key", keys);
+      return { ok: !error, error };
+    } catch (err) {
+      return { ok: false, error: err };
+    }
+  }
+
+  function suscribirCredencialesRealtime() {
+    if (!sb || canalCredencialesRealtime) return;
+    canalCredencialesRealtime = sb
+      .channel("credenciales-vendedores-realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "credenciales_vendedores" },
+        async (payload) => {
+          if (payload?.eventType === "DELETE" && payload.old?.asesor_key) {
+            eliminarCredencialCustom(payload.old.asesor_key, payload.old.nombre);
+          }
+          await cargarCredencialesDesdeSupabase();
+        }
+      )
+      .subscribe();
+  }
+
   const obtenerCredencialVendedor = (nomOcod, zonaOpcional) => {
     const k = String(nomOcod || "").trim().toUpperCase();
     const v = buscarVendedor(nomOcod, null, zonaOpcional);
@@ -577,6 +686,7 @@
     document.querySelectorAll(".solo-admin").forEach((el) => (el.hidden = !esAdmin()));
     await cargarDatos();
     suscribirPapeleraRealtime();
+    suscribirCredencialesRealtime();
     $("vista-login").hidden = true;
     $("vista-app").hidden = false;
   }
@@ -642,6 +752,9 @@
     }
 
     // 2. Acceso Asesor Comercial (usuario personalizado, primer nombre, código, zona o correo)
+    if (sb) {
+      await cargarCredencialesDesdeSupabase().catch(() => {});
+    }
     const credsCustom = cargarCredencialesCustom();
     let asesorEncontrado = null;
     let claveEsperadaCustom = null;
@@ -649,7 +762,7 @@
     // 2.0 Revisar si userInput coincide con algún nombre de usuario personalizado guardado
     for (const [vKey, c] of Object.entries(credsCustom)) {
       if (c && c.usuario && c.usuario.trim().toLowerCase() === userLower) {
-        asesorEncontrado = buscarVendedor(vKey);
+        asesorEncontrado = buscarVendedor(vKey) || (c.nombre ? buscarVendedor(c.nombre, null, c.zona) : null);
         claveEsperadaCustom = c.clave;
         break;
       }
@@ -789,6 +902,7 @@
     document.querySelectorAll(".solo-admin").forEach((el) => (el.hidden = !esAdmin()));
     await cargarDatos();
     suscribirPapeleraRealtime();
+    suscribirCredencialesRealtime();
     $("vista-login").hidden = true;
     $("vista-app").hidden = false;
   }
@@ -1195,7 +1309,10 @@
     inicializarComboboxVendedor();
     inicializarComboboxBuscar();
 
-    await cargarPapeleraDesdeSupabase();
+    await Promise.all([
+      cargarPapeleraDesdeSupabase(),
+      cargarCredencialesDesdeSupabase(),
+    ]);
     aplicarFiltros();
   }
 
@@ -3355,49 +3472,43 @@
     const totalEstimado = sinRet.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
     const totalVencido = sinRet.filter((f) => Number(f.dias_vencida) > 0).reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
     const zonasOrdenadas = Array.from(zonasMap.values()).sort((a, b) => a.zona.localeCompare(b.zona));
-    const fechaHoy = new Date().toLocaleDateString("es-VE");
+    const fechaHoy = new Date().toLocaleDateString("es-VE", { day: "2-digit", month: "2-digit", year: "numeric" });
+    const cantZonas = zonasOrdenadas.length;
+    const etiquetaZonas = cantZonas === 1 ? "1 zona asignada" : `${cantZonas} zonas asignadas`;
 
-    let encabezado = [];
-    encabezado.push(`*BEVAL*`);
-    encabezado.push(soloVencidas
+    const lineas = [];
+    lineas.push(`*BEVAL*`);
+    lineas.push(soloVencidas
       ? `*CONTROL DE RETENCIONES IVA 75% — SOLO FACTURAS VENCIDAS*`
-      : `*CONTROL DE RETENCIONES IVA 75% — CARTERA COMPLETA*`);
-    encabezado.push(`Fecha de corte: ${fechaHoy}`);
-    encabezado.push(``);
-    encabezado.push(`Hola *${analistaNombre}*, te compartimos el detalle de retenciones pendientes (${zonasOrdenadas.length} zona(s)):`);
-    encabezado.push(``);
-    encabezado.push(`*RESUMEN DE ZONAS:*`);
-    encabezado.push(`• Facturas pendientes por retención: ${totalFacturas}`);
-    encabezado.push(`• Facturas vencidas: ${totalVencidas}`);
-    encabezado.push(`• Retención 75% estimada por cobrar: $${usd(totalEstimado)} USD`);
+      : `*CONTROL DE RETENCIONES IVA 75%*`);
+    lineas.push(`📅 Fecha: ${fechaHoy}`);
+    lineas.push(``);
+    lineas.push(`Hola *${analistaNombre}*, te compartimos el resumen de retenciones pendientes en tus *${etiquetaZonas}*:`);
+    lineas.push(``);
+    lineas.push(`📊 *RESUMEN DE TUS ZONAS:*`);
+    lineas.push(`• Facturas pendientes por retención: ${totalFacturas}`);
+    lineas.push(`• Facturas vencidas: ${totalVencidas}`);
+    lineas.push(`• Retención 75% estimada por cobrar: $${usd(totalEstimado)} USD`);
     if (totalVencido > 0) {
-      encabezado.push(`• Monto en mora vencida: $${usd(totalVencido)} USD`);
+      lineas.push(`• Monto en mora vencida: $${usd(totalVencido)} USD`);
     }
-    encabezado.push(``);
-    encabezado.push(`*DESGLOSE POR ZONA Y ASESOR:*`);
+    lineas.push(``);
+    lineas.push(`📍 *DESGLOSE POR ZONA Y ASESOR:*`);
     zonasOrdenadas.forEach((zm) => {
       const vendsStr = Array.from(zm.vendedores).join(", ") || "Asesor";
-      encabezado.push(`• *${zm.zona}* (${vendsStr}): ${zm.facturas} facturas | Ret. $${usd(zm.estimado)} USD${zm.vencidas > 0 ? ` (${zm.vencidas} vencidas)` : ""}`);
+      lineas.push(`• *${zm.zona}* (${vendsStr}): ${zm.facturas} facturas · Ret. $${usd(zm.estimado)} USD${zm.vencidas > 0 ? ` (${zm.vencidas} vencidas)` : ""}`);
     });
-    encabezado.push(``);
-    encabezado.push(`*DETALLE DE FACTURAS (${totalFacturas}):*`);
+    lineas.push(``);
+    lineas.push(`⚠️ *Gestión requerida:* Por favor coordinar con los asesores el seguimiento y la carga de comprobantes pendientes para asegurar el cumplimiento de la meta.`);
+    lineas.push(``);
+    lineas.push(`_Beval - Departamento de Cobranzas_`);
 
-    const lineasFacturas = sinRet.map((f) => {
-      const dv = Number(f.dias_vencida) || 0;
-      const estTxt = dv > 0 ? `${dv}d vencida` : "Al día";
-      return `• Fact. ${f.factura} | ${f.razon_social} | $${usd(obtenerMontoRetencionFactura(f))} USD (${estTxt})`;
-    });
-
-    const pie = `*Gestión requerida:* Por favor coordinar con los asesores el seguimiento y la carga de comprobantes pendientes para asegurar el cumplimiento de la meta.\n\n` +
-      `_Te adjunto la imagen oficial con todas las ${totalFacturas} factura(s)._\n` +
-      `_Beval - Departamento de Cobranzas_`;
-
-    return construirTextoWhatsAppSeguro(encabezado.join("\n"), lineasFacturas, pie).completo;
+    return lineas.join("\n");
   }
 
   function generarMacroReporteAnalistas() {
     const lista = obtenerResumenAnalistas();
-    const fechaHoy = new Date().toLocaleDateString("es-VE");
+    const fechaHoy = new Date().toLocaleDateString("es-VE", { day: "2-digit", month: "2-digit", year: "numeric" });
     const totalFacturas = lista.reduce((s, a) => s + a.facturasSinRet, 0);
     const totalVencidas = lista.reduce((s, a) => s + a.vencidasSinRet, 0);
     const totalEstimado = lista.reduce((s, a) => s + a.estimadoSinRet, 0);
@@ -3405,7 +3516,7 @@
     let lineas = [];
     lineas.push(`*BEVAL*`);
     lineas.push(`*MACRO-REPORTE GERENCIAL: RETENCIONES IVA 75%*`);
-    lineas.push(`Fecha de corte: ${fechaHoy}`);
+    lineas.push(`📅 Fecha: ${fechaHoy}`);
     lineas.push(``);
     lineas.push(`*TOTALES GENERALES:*`);
     lineas.push(`• Facturas pendientes por retención: ${totalFacturas}`);
@@ -3414,7 +3525,7 @@
     lineas.push(``);
     lineas.push(`*CONSOLIDADO POR ANALISTA DE COBRANZAS:*`);
     lista.forEach((a) => {
-      lineas.push(`• *${a.nombre}* (${a.zonas.length} zonas): ${a.facturasSinRet} facturas | Ret. $${usd(a.estimadoSinRet)} USD | ${a.vencidasSinRet} vencidas | Cobrado: ${a.pctCobrado}%`);
+      lineas.push(`• *${a.nombre}* (${a.zonas.length} zonas): ${a.facturasSinRet} facturas · Ret. $${usd(a.estimadoSinRet)} USD · ${a.vencidasSinRet} vencidas · Cobrado: ${a.pctCobrado}%`);
     });
     lineas.push(``);
     lineas.push(`_Beval - Gerencia de Cobranzas y Finanzas_`);
@@ -5595,7 +5706,7 @@
   });
 
   // Guardar credencial
-  $("mc-btn-guardar")?.addEventListener("click", () => {
+  $("mc-btn-guardar")?.addEventListener("click", async () => {
     if (!asesorEditandoCred) return;
     const u = ($("mc-input-usuario").value || "").trim();
     const c = ($("mc-input-clave").value || "").trim();
@@ -5605,19 +5716,36 @@
       return;
     }
 
-    guardarCredencialCustom(asesorEditandoCred.cod, u, c, asesorEditandoCred.v.nombre, asesorEditandoCred.zona);
+    const { cod, v, zona } = asesorEditandoCred;
+    const nombreAsesor = v?.nombre || cod;
+    guardarCredencialCustom(cod, u, c, nombreAsesor, zona);
+
+    const btnGuardar = $("mc-btn-guardar");
+    if (btnGuardar) btnGuardar.disabled = true;
+    const resSupa = await guardarCredencialEnSupabase(cod, u, c, nombreAsesor, zona);
+    if (btnGuardar) btnGuardar.disabled = false;
+
     cerrarModalCredencial();
     pintarVendedores();
     if (!$("modal-todos-accesos")?.hidden) pintarTablaTodosAccesos();
-    aviso(`Acceso guardado para ${asesorEditandoCred.v.nombre || asesorEditandoCred.cod}: Usuario "${u}" | Clave "${c}"`);
+
+    if (resSupa.ok) {
+      aviso(`Acceso guardado para ${nombreAsesor}: Usuario "${u}" | Clave "${c}"`);
+    } else if (resSupa.tablaFaltante) {
+      aviso(`Guardado en este equipo para ${nombreAsesor} (crea credenciales_vendedores en Supabase para guardar globalmente)`, 5500);
+    } else {
+      aviso(`Acceso guardado en este equipo para ${nombreAsesor}: Usuario "${u}" | Clave "${c}"`);
+    }
   });
 
   // Restablecer por defecto
-  $("mc-btn-restablecer")?.addEventListener("click", () => {
+  $("mc-btn-restablecer")?.addEventListener("click", async () => {
     if (!asesorEditandoCred) return;
-    const nom = asesorEditandoCred.v.nombre || asesorEditandoCred.cod;
+    const { cod, v, zona } = asesorEditandoCred;
+    const nom = v?.nombre || cod;
     if (confirm(`¿Restablecer el acceso por defecto para ${nom}?\n\nVolverá al primer nombre como usuario y contraseña.`)) {
-      eliminarCredencialCustom(asesorEditandoCred.cod, asesorEditandoCred.v.nombre);
+      eliminarCredencialCustom(cod, v?.nombre);
+      await eliminarCredencialEnSupabase(cod, v?.nombre, zona);
       cerrarModalCredencial();
       pintarVendedores();
       if (!$("modal-todos-accesos")?.hidden) pintarTablaTodosAccesos();
