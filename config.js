@@ -39,7 +39,8 @@ window.APP_CONFIG = {
     { "nombre": "EDGAR GRATEROL", "telefono": "0414-6357315" },
     { "nombre": "JUAN JIMENEZ", "telefono": "0424-8102649" },
     { "nombre": "JUAN CARDENAS", "telefono": "0414-5234590" },
-    { "nombre": "FRANK PEREZ", "telefono": "0412-4114731" }
+    { "nombre": "FRANK PEREZ", "telefono": "0412-4114731" },
+    { "nombre": "LUIS FELIPE ALVAREZ", "telefono": "" }
   ],
   MENSAJE: [
     "Buen día, {VENDEDOR}.",
