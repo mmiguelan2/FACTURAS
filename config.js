@@ -52,7 +52,7 @@ window.APP_CONFIG = {
     { "codigo": "11", "nombre": "ANGEL MOLERO", "telefono": "0414-0602570", "zona": "Z011" },
     { "codigo": "75", "nombre": "ANGEL MOLERO", "telefono": "0414-0602570", "zona": "Z075" },
     { "codigo": "776", "nombre": "ANN CORDERO", "telefono": "0412-9735068", "zona": "Z082" },
-    { "codigo": "275", "nombre": "BRAYAN ENMANUEL VELIZ SANTAELLA", "telefono": "0412-8989380", "zona": "Z313" },
+    { "codigo": "275", "nombre": "BRAYAN ENMANUEL VELIZ SANTAELLA", "telefono": "0412-2365039", "zona": "Z313", "activo": false, "destinoEgreso": "analista", "analistaAsignado": "CAROLINA ACHE", "motivoEgreso": "Egresado · Pendientes asignados a Carolina Ache" },
     { "codigo": "250", "nombre": "CARLOS ALBERTO VEGAS PADILLA", "telefono": "0414-5172999", "zona": "Z168" },
     { "codigo": "277", "nombre": "CARLOS MIGUEL DÍAZ CARDENAS", "telefono": "0424-4402920", "zona": "Z074" },
     { "codigo": "179", "nombre": "CESAR JESÚS MONTOYA CARVAJAL", "telefono": "0424-2913637", "zona": "Z211" },

@@ -446,6 +446,12 @@
             </div>
           </div>
           <div class="acciones-botones">
+            <button class="btn btn-bot-cola" id="btn-abrir-ejecutor-bot" title="Ver a quién se le enviará, revisar mensajes completos y ejecutar el Bot automático desde esta página">
+              Ejecutor Bot en Página
+            </button>
+            <button class="btn btn-secundario" id="btn-abrir-excel-vendedores" title="Subir Excel de Ingresos y Egresos para actualizar asesores activos, reemplazos y egresados">
+              Ingresos / Egresos (Excel)
+            </button>
             <button class="btn btn-secundario" id="btn-gestionar-credenciales" title="Ver y editar usuarios y contraseñas de todos los asesores">
               Gestionar Accesos y Claves
             </button>
@@ -679,6 +685,8 @@
         </div>
 
         <div class="modal-pie-acciones">
+          <button type="button" class="btn btn-bot-cola" id="btn-abrir-ejecutor-bot-masivo" title="Abrir ejecutor automático del Bot dentro de la página con vista previa de destinatarios y mensajes">Ejecutor Bot en Página</button>
+          <button type="button" class="btn" id="btn-exportar-cola-bot-vend" title="Descargar cola JSON para envío automático con el Bot .BAT en tu WhatsApp Web abierto">Exportar Cola Bot .BAT (.json)</button>
           <button type="button" class="btn" id="btn-copiar-todos-ws">Copiar mensajes de asesores seleccionados</button>
           <button type="button" class="btn" id="btn-reset-ws-modal" title="Reiniciar marcas de envío del día">Reiniciar estados WS hoy</button>
         </div>
@@ -739,6 +747,8 @@
         </div>
 
         <div class="modal-pie-acciones">
+          <button type="button" class="btn btn-bot-cola" id="btn-abrir-ejecutor-bot-analistas" title="Abrir ejecutor automático del Bot dentro de la página para Analistas">Ejecutor Bot en Página</button>
+          <button type="button" class="btn" id="btn-exportar-cola-bot-analistas" title="Descargar cola JSON para envío automático con el Bot .BAT en tu WhatsApp Web abierto">Exportar Cola Bot .BAT (.json)</button>
           <button type="button" class="btn" id="btn-copiar-reportes-analistas-sel">Copiar reportes de analistas seleccionados</button>
         </div>
       </div>
@@ -972,12 +982,223 @@
   </div>
 </div>
 
+<!-- Modal Actualizador de Vendedores (Ingresos y Egresos por Excel) -->
+<div id="modal-excel-vendedores" class="modal-backdrop" hidden>
+  <div class="modal-caja" style="max-width: 960px; max-height: 92vh; display: flex; flex-direction: column;">
+    <div class="modal-header">
+      <div class="modal-titulos">
+        <div class="badge-modal">Directorio Comercial &bull; Ingresos y Egresos</div>
+        <h3>Actualizador de Asesores desde Excel</h3>
+        <p>Sube tu plantilla Excel (.xlsx / .csv) para registrar nuevos ingresos, marcar egresados o reasignar zonas al analista/reemplazo.</p>
+      </div>
+      <button type="button" class="btn-cerrar-modal" id="btn-cerrar-excel-vend" title="Cerrar ventana [ESC]" aria-label="Cerrar ventana">
+        <svg class="ico-cerrar-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5" class="rin-aro" stroke-width="1.6" stroke-dasharray="3 2"></circle>
+          <circle cx="12" cy="12" r="6" class="tuerca-nucleo" stroke-width="1.2" opacity="0.35"></circle>
+          <line x1="8.5" y1="8.5" x2="15.5" y2="15.5" stroke-width="2.4"></line>
+          <line x1="15.5" y1="8.5" x2="8.5" y2="15.5" stroke-width="2.4"></line>
+        </svg>
+      </button>
+    </div>
+    <div class="modal-cuerpo" style="padding: 16px 24px; overflow-y: auto; flex: 1;">
+      <div class="excel-sync-banner" id="excel-vend-sync-banner">
+        <span id="excel-vend-sync-estado">Verificando estado de sincronización...</span>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-sm btn-secundario" id="btn-copiar-sql-directorio" hidden>Copiar SQL Supabase</button>
+          <button type="button" class="btn btn-sm btn-secundario" id="btn-conectar-nube-vend" hidden>Probar / Conectar Nube</button>
+          <button type="button" class="btn btn-sm" id="btn-descargar-config-vend" title="Descargar config.js actualizado con los ingresos y egresos aplicados">Descargar config.js</button>
+        </div>
+      </div>
+
+      <div class="excel-acciones-top">
+        <label class="excel-dropzone" id="drop-excel-vend" for="input-excel-vendedores">
+          <input type="file" id="input-excel-vendedores" accept=".xlsx,.xls,.csv" hidden />
+          <strong>Seleccionar o arrastrar Excel (.xlsx / .xls / .csv)</strong>
+          <span>Columnas sugeridas: Codigo, Zona, Nombre, Telefono, Estado (ACTIVO / EGRESADO), Destino_Egreso (ANALISTA / REEMPLAZO / OMITIR), Reemplazo_Nombre, Reemplazo_Telefono, Analista_Asignado</span>
+        </label>
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <button type="button" class="btn primario" id="btn-descargar-plantilla-vend">Descargar Plantilla Excel (.xlsx)</button>
+          <button type="button" class="btn btn-secundario" id="btn-nuevo-ingreso-manual">+ Registrar Ingreso Manual</button>
+        </div>
+      </div>
+
+      <div id="preview-excel-vend-wrap" class="excel-preview-wrap" hidden>
+        <div class="excel-preview-bar">
+          <span id="preview-excel-vend-resumen">0 filas listas para aplicar</span>
+          <div style="display: flex; gap: 8px;">
+            <button type="button" class="btn btn-sm" id="btn-descartar-preview-vend">Descartar</button>
+            <button type="button" class="btn btn-sm primario" id="btn-aplicar-excel-vend">Aplicar Cambios y Guardar</button>
+          </div>
+        </div>
+        <div class="masivo-tabla-scroll-wrap" style="max-height: 220px;">
+          <table class="tabla-credenciales" id="tabla-preview-excel-vend">
+            <thead>
+              <tr>
+                <th>Movimiento</th>
+                <th>Zona</th>
+                <th>Asesor</th>
+                <th>Teléfono</th>
+                <th>Destino si Egresado</th>
+                <th>Observación</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div style="margin-top: 16px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap;">
+          <strong style="font-size: 13px;">Directorio Actual (<span id="dir-vend-conteo">0</span>)</strong>
+          <input type="text" id="filtro-dir-vend" class="input-moderno" placeholder="Filtrar por asesor, zona o estado..." style="max-width: 290px;" />
+        </div>
+        <div class="masivo-tabla-scroll-wrap" style="max-height: 260px;">
+          <table class="tabla-credenciales" id="tabla-directorio-actual-vend">
+            <thead>
+              <tr>
+                <th style="width: 65px;">Zona</th>
+                <th>Asesor Comercial</th>
+                <th style="width: 110px;">Estado</th>
+                <th>Envío WhatsApp / Destino</th>
+                <th style="width: 190px; text-align: center;">Acción rápida</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Ejecutor del Bot WhatsApp dentro de la Pagina -->
+<div id="modal-ejecutor-bot" class="modal-backdrop" hidden>
+  <div class="modal-caja" style="max-width: 1020px; max-height: 92vh; display: flex; flex-direction: column;">
+    <div class="modal-header">
+      <div class="modal-titulos">
+        <div class="badge-modal">Automatización WhatsApp Web &bull; +58 412-0241478</div>
+        <h3>Ejecutor del Bot en Página</h3>
+        <p>Revisa exactamente a quién se enviará cada mensaje, previsualiza el texto completo y ejecuta el envío automático usando tu sesión de WhatsApp Web abierta.</p>
+      </div>
+      <button type="button" class="btn-cerrar-modal" id="btn-cerrar-ejecutor-bot" title="Cerrar ventana [ESC]" aria-label="Cerrar ventana">
+        <svg class="ico-cerrar-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5" class="rin-aro" stroke-width="1.6" stroke-dasharray="3 2"></circle>
+          <circle cx="12" cy="12" r="6" class="tuerca-nucleo" stroke-width="1.2" opacity="0.35"></circle>
+          <line x1="8.5" y1="8.5" x2="15.5" y2="15.5" stroke-width="2.4"></line>
+          <line x1="15.5" y1="8.5" x2="8.5" y2="15.5" stroke-width="2.4"></line>
+        </svg>
+      </button>
+    </div>
+
+    <div class="modal-cuerpo" style="padding: 16px 24px; overflow-y: auto; flex: 1;">
+      <div class="bot-bridge-banner" id="bot-bridge-banner">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <span class="bot-status-pill offline" id="bot-bridge-pill">Puente local desconectado</span>
+          <span id="bot-bridge-detalle" style="font-size: 12px; color: var(--tx-2);">
+            Ejecuta <code>0 - CONECTAR BOT EN PAGINA WEB.bat</code> en tu PC para activar el envío automático desde aquí.
+          </span>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-sm btn-secundario" id="btn-bot-reconectar">Reconectar</button>
+          <button type="button" class="btn btn-sm" id="btn-bot-abrir-wa" disabled title="Abre la ventana de Chrome del Bot con WhatsApp Web">Abrir WhatsApp Web (Bot)</button>
+        </div>
+      </div>
+
+      <div class="bot-controles-grid">
+        <div class="bot-grupo-pills">
+          <span class="modo-label">A quién enviar:</span>
+          <div class="modo-pills-wrap">
+            <button type="button" class="btn-modo-pill activa" data-bot-tipo="asesores">Asesores Comerciales</button>
+            <button type="button" class="btn-modo-pill" data-bot-tipo="analistas">Analistas de Cobranza</button>
+          </div>
+        </div>
+        <div class="bot-grupo-pills" id="bot-grupo-modalidad">
+          <span class="modo-label">Modalidad:</span>
+          <div class="modo-pills-wrap">
+            <button type="button" class="btn-modo-pill activa" data-bot-modo="vencidas">Solo Vencidas</button>
+            <button type="button" class="btn-modo-pill" data-bot-modo="todas">Cartera Completa</button>
+          </div>
+        </div>
+        <div class="bot-grupo-pills">
+          <span class="modo-label">Acción del Bot:</span>
+          <div class="modo-pills-wrap">
+            <button type="button" class="btn-modo-pill activa" data-bot-dry="false">Envío Automático Real</button>
+            <button type="button" class="btn-modo-pill" data-bot-dry="true">Vista Previa (no envía)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="masivo-control-bar" style="margin-bottom: 10px;">
+        <div class="masivo-master-check">
+          <label class="custom-checkbox-lbl">
+            <input type="checkbox" id="chk-bot-todos" checked />
+            <span class="chk-custom-box"></span>
+            <span class="chk-lbl-txt"><strong>Marcar todos los válidos</strong> (<span id="bot-total-validos">0</span>)</span>
+          </label>
+          <span class="badge-sel-conteo" id="bot-conteo-sel">0 seleccionados</span>
+        </div>
+        <div class="masivo-busqueda-rapida">
+          <input type="text" id="bot-filtro-txt" class="input-moderno" placeholder="Filtrar destinatario o zona..." />
+          <label style="font-size: 11.5px; color: var(--tx-2); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;">
+            <input type="checkbox" id="chk-bot-omitir-enviados" /> Omitir enviados hoy
+          </label>
+        </div>
+      </div>
+
+      <div class="masivo-tabla-scroll-wrap" style="max-height: 255px;">
+        <table class="tabla-credenciales" id="tabla-ejecutor-bot">
+          <thead>
+            <tr>
+              <th style="width: 36px; text-align: center;">Sel</th>
+              <th style="width: 70px;">Zona</th>
+              <th>Destinatario (quién recibe)</th>
+              <th style="width: 120px;">Teléfono WhatsApp</th>
+              <th class="num" style="width: 90px;">Facturas</th>
+              <th style="width: 115px; text-align: center;">Mensaje</th>
+              <th style="width: 155px; text-align: center;">Estado Bot</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-ejecutor-bot"></tbody>
+        </table>
+      </div>
+
+      <div id="bot-msg-preview-box" class="bot-msg-preview-box" hidden>
+        <div class="bot-msg-preview-head">
+          <strong id="bot-preview-titulo">Vista previa del mensaje</strong>
+          <div style="display: flex; gap: 8px;">
+            <button type="button" class="btn btn-sm" id="btn-bot-copiar-preview">Copiar mensaje</button>
+            <button type="button" class="btn btn-sm" id="btn-bot-cerrar-preview">Cerrar vista previa</button>
+          </div>
+        </div>
+        <pre id="bot-preview-texto"></pre>
+      </div>
+
+      <div class="masivo-progreso-card" style="margin-top: 12px;">
+        <div class="masivo-progreso-info">
+          <span id="bot-progreso-lbl">Cola lista para iniciar</span>
+          <strong id="bot-progreso-cnt">0 de 0 completados</strong>
+        </div>
+        <div class="progreso-barra-wrap">
+          <div id="bot-progreso-bar" class="progreso-barra-fill" style="width: 0%;"></div>
+        </div>
+      </div>
+
+      <div class="modal-pie-acciones" style="margin-top: 14px;">
+        <button type="button" class="btn primario" id="btn-ejecutor-iniciar">▶ Iniciar Bot Ahora</button>
+        <button type="button" class="btn" id="btn-ejecutor-detener" hidden style="color: #dc2626; border-color: rgba(239,68,68,.35);">⏹ Detener Bot</button>
+        <button type="button" class="btn" id="btn-ejecutor-exportar-json" title="Descargar la cola JSON seleccionada para usar con 2 - BOT ENVIAR WHATSAPP.bat">Descargar Cola .json</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="cargando" class="cargando">Cargando…</div>
 <div id="aviso" class="aviso" hidden></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="config.js?v=beval2"></script>
 <script src="app.js?v=beval2"></script>
 <script src="ui.js?v=5"></script>

@@ -10,6 +10,95 @@
   const STORAGE_KEY_SESION = "beval_sesion_local_v1";
   const STORAGE_KEY_PAPELERA = "beval_papelera_facturas_v1";
   const STORAGE_KEY_WA_CANAL = "beval_wa_canal_v1";
+  const STORAGE_KEY_DIRECTORIO = "beval_directorio_vendedores_v1";
+
+  const SQL_DIRECTORIO_VENDEDORES = [
+    "CREATE TABLE IF NOT EXISTS public.directorio_vendedores (",
+    "  clave TEXT PRIMARY KEY,",
+    "  codigo TEXT DEFAULT '',",
+    "  zona TEXT DEFAULT '',",
+    "  nombre TEXT NOT NULL,",
+    "  telefono TEXT DEFAULT '',",
+    "  activo BOOLEAN NOT NULL DEFAULT TRUE,",
+    "  destino_egreso TEXT DEFAULT 'analista',",
+    "  reemplazo_nombre TEXT DEFAULT '',",
+    "  reemplazo_telefono TEXT DEFAULT '',",
+    "  analista_asignado TEXT DEFAULT '',",
+    "  observacion TEXT DEFAULT '',",
+    "  actualizado_en TIMESTAMPTZ DEFAULT NOW()",
+    ");",
+    "ALTER TABLE public.directorio_vendedores ENABLE ROW LEVEL SECURITY;",
+    "CREATE POLICY \"Acceso publico directorio_vendedores\" ON public.directorio_vendedores FOR ALL USING (true) WITH CHECK (true);"
+  ].join("\n");
+
+  const claveDirectorio = (txt) => {
+    return String(txt || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[.,\-_()]/g, " ")
+      .toUpperCase()
+      .replace(/\s+/g, " ")
+      .trim();
+  };
+
+  const normalizarRegistroDirectorio = (raw = {}) => {
+    const nombre = String(raw.nombre || raw.asesor || raw.vendedor || "").trim();
+    const codigo = String(raw.codigo || raw.cod || "").trim();
+    const zonaRaw = String(raw.zona || "").trim().toUpperCase();
+    const zona = zonaRaw ? (zonaRaw.startsWith("Z") || !/^\d+$/.test(zonaRaw) ? zonaRaw : `Z${zonaRaw.padStart(3, "0")}`) : "";
+    const clave = claveDirectorio(raw.clave || nombre || codigo || zona);
+    const estTxt = String(raw.estado ?? "").trim().toUpperCase();
+    let activo = true;
+    if (raw.activo === false || raw.egresado === true) activo = false;
+    else if (["FALSE", "0", "NO", "INACTIVO", "EGRESADO", "EGRESO", "BAJA", "RETIRADO"].includes(estTxt)) activo = false;
+
+    const destTxt = String(raw.destino_egreso ?? raw.destinoEgreso ?? "analista").trim().toLowerCase();
+    let destinoEgreso = "analista";
+    if (destTxt.includes("reemplazo") || destTxt.includes("nuevo")) destinoEgreso = "reemplazo";
+    else if (destTxt.includes("omit") || destTxt.includes("no ") || destTxt === "ninguno") destinoEgreso = "omitir";
+
+    return {
+      clave,
+      codigo,
+      zona,
+      nombre: nombre || clave,
+      telefono: String(raw.telefono || "").trim(),
+      activo,
+      destinoEgreso,
+      reemplazoNombre: String(raw.reemplazo_nombre ?? raw.reemplazoNombre ?? "").trim(),
+      reemplazoTelefono: String(raw.reemplazo_telefono ?? raw.reemplazoTelefono ?? "").trim(),
+      analistaAsignado: String(raw.analista_asignado ?? raw.analistaAsignado ?? "").trim(),
+      motivoEgreso: String(raw.observacion ?? raw.motivoEgreso ?? "").trim(),
+    };
+  };
+
+  const cargarDirectorioOverrides = () => {
+    const mapa = new Map();
+    const registrar = (raw) => {
+      const reg = normalizarRegistroDirectorio(raw);
+      if (reg.clave) mapa.set(reg.clave, reg);
+    };
+    (C.VENDEDORES_DEFAULT || []).forEach((v) => {
+      if (v && (v.activo === false || v.egresado || v.destinoEgreso || v.reemplazoNombre)) {
+        registrar(v);
+      }
+    });
+    try {
+      const g = localStorage.getItem(STORAGE_KEY_DIRECTORIO);
+      const arr = g ? JSON.parse(g) : [];
+      if (Array.isArray(arr)) arr.forEach(registrar);
+    } catch {}
+    return mapa;
+  };
+
+  const guardarDirectorioOverrides = (mapa) => {
+    try {
+      const arr = mapa instanceof Map ? [...mapa.values()] : (Array.isArray(mapa) ? mapa : []);
+      localStorage.setItem(STORAGE_KEY_DIRECTORIO, JSON.stringify(arr));
+    } catch (e) {
+      console.warn("No se pudo guardar directorio en localStorage", e);
+    }
+  };
 
   const cargarCanalWa = () => {
     try {
@@ -308,6 +397,8 @@
     papelera: cargarPapelera(),
     papeleraNubeActiva: false,
     seleccionadasPapelera: new Set(),
+    directorioOverrides: cargarDirectorioOverrides(),
+    directorioNubeActiva: false,
     canalWa: cargarCanalWa(),
 
     tabActiva: "facturas",
@@ -400,9 +491,47 @@
     return txt.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[.,\-_()]/g, " ").toUpperCase().replace(/\s+/g, " ").trim();
   }
 
+  function obtenerOverrideDirectorio(nomOcodigo, zonaOpcional) {
+    if (!estado.directorioOverrides || estado.directorioOverrides.size === 0) return null;
+    const sClean = claveDirectorio(nomOcodigo);
+    if (sClean && estado.directorioOverrides.has(sClean)) return estado.directorioOverrides.get(sClean);
+    const zNorm = String(zonaOpcional || "").replace(/^Z0*/, "").toUpperCase();
+    const codNorm = String(nomOcodigo || "").replace(/^Z0*/, "").toUpperCase();
+    for (const ov of estado.directorioOverrides.values()) {
+      const ovCod = String(ov.codigo || "").replace(/^Z0*/, "").toUpperCase();
+      const ovZona = String(ov.zona || "").replace(/^Z0*/, "").toUpperCase();
+      if (sClean && ov.clave === sClean) return ov;
+      if (codNorm && /^\d+$/.test(codNorm) && (ovCod === codNorm || ovZona === codNorm)) return ov;
+      if (zNorm && /^\d+$/.test(zNorm) && ovZona === zNorm) return ov;
+    }
+    return null;
+  }
+
+  function combinarConOverride(base, nomOcodigo, telCustom, zonaOpcional) {
+    const ov = obtenerOverrideDirectorio(base?.nombre || nomOcodigo, zonaOpcional || base?.zona);
+    const activo = ov ? ov.activo !== false : (base?.activo !== false);
+    const destinoEgreso = ov?.destinoEgreso || base?.destinoEgreso || "analista";
+    const telBase = ov?.telefono || base?.telefono || "";
+    const telefono = (activo || destinoEgreso !== "omitir") ? (telCustom || telBase) : "";
+    return {
+      ...base,
+      codigo: ov?.codigo || base?.codigo || "",
+      nombre: base?.nombre || ov?.nombre || nomOcodigo || "",
+      zona: ov?.zona || base?.zona || zonaOpcional || "",
+      telefono,
+      activo,
+      egresado: !activo,
+      destinoEgreso,
+      reemplazoNombre: ov?.reemplazoNombre || base?.reemplazoNombre || "",
+      reemplazoTelefono: ov?.reemplazoTelefono || base?.reemplazoTelefono || "",
+      analistaAsignado: ov?.analistaAsignado || base?.analistaAsignado || "",
+      motivoEgreso: ov?.motivoEgreso || base?.motivoEgreso || "",
+    };
+  }
+
   // Buscador inteligente de asesor (por nombre completo, parcial, zona, código o primer nombre)
   function buscarVendedor(nomOcodigo, dbList, zonaOpcional) {
-    if (!nomOcodigo && !zonaOpcional) return { codigo: "", nombre: "", telefono: "" };
+    if (!nomOcodigo && !zonaOpcional) return { codigo: "", nombre: "", telefono: "", activo: true };
     const k = String(nomOcodigo || "").trim().toUpperCase();
     
     // 0. Si tiene teléfono guardado manualmente en localStorage
@@ -410,12 +539,13 @@
     const telCustom = telsCustom[k];
 
     const list = dbList || (estado.vendedores && estado.vendedores.size > 0 ? [...estado.vendedores.values()] : (C.VENDEDORES_DEFAULT || []));
+    const ovDirecto = obtenerOverrideDirectorio(nomOcodigo, zonaOpcional);
 
-    // 1. Si ya está en Map por clave exacta y TIENE TELÉFONO
+    // 1. Si ya está en Map por clave exacta y TIENE TELÉFONO (o tiene override activo/egresado)
     if (estado.vendedores && estado.vendedores.has(k)) {
       const v = estado.vendedores.get(k);
-      if (v.telefono || telCustom) {
-        return { ...v, telefono: telCustom || v.telefono || "" };
+      if (v.telefono || telCustom || ovDirecto || v.activo === false) {
+        return combinarConOverride(v, nomOcodigo, telCustom, zonaOpcional);
       }
     }
 
@@ -425,8 +555,8 @@
       for (const v of list) {
         const vZona = String(v.zona || "").replace(/^Z0*/, "").toUpperCase();
         const vCod = String(v.codigo || "").replace(/^Z0*/, "").toUpperCase();
-        if ((vZona === zNorm || vCod === zNorm) && (v.telefono || telCustom)) {
-          return { ...v, telefono: telCustom || v.telefono || "" };
+        if ((vZona === zNorm || vCod === zNorm) && (v.telefono || telCustom || v.activo === false)) {
+          return combinarConOverride(v, nomOcodigo, telCustom, zonaOpcional);
         }
       }
     }
@@ -437,7 +567,7 @@
     // 3. Coincidencia exacta limpia
     for (const v of list) {
       if (normalizarTexto(v.nombre) === sClean) {
-        return { ...v, telefono: telCustom || v.telefono || "" };
+        return combinarConOverride(v, nomOcodigo, telCustom, zonaOpcional);
       }
     }
 
@@ -448,7 +578,7 @@
         const codLimpio = String(v.codigo || "").replace(/^Z0*/, "").trim();
         const zonaLimpia = String(v.zona || "").replace(/^Z0*/, "").trim();
         if (codLimpio === numZona || zonaLimpia === numZona) {
-          return { ...v, telefono: telCustom || v.telefono || "" };
+          return combinarConOverride(v, nomOcodigo, telCustom, zonaOpcional);
         }
       }
     }
@@ -459,13 +589,13 @@
       for (const v of list) {
         const vParts = normalizarTexto(v.nombre).split(" ");
         if (vParts[0] === pNom && (v.telefono || telCustom)) {
-          return { ...v, telefono: telCustom || v.telefono || "" };
+          return combinarConOverride(v, nomOcodigo, telCustom, zonaOpcional);
         }
       }
       for (const v of list) {
         const vParts = normalizarTexto(v.nombre).split(" ");
         if (vParts[0] === pNom) {
-          return { ...v, telefono: telCustom || v.telefono || "" };
+          return combinarConOverride(v, nomOcodigo, telCustom, zonaOpcional);
         }
       }
     }
@@ -476,7 +606,7 @@
       if (vWords.length >= 2 && sWords.length >= 2) {
         const matchAll = sWords.every((w) => vWords.some((vw) => vw.includes(w) || w.includes(vw)));
         if (matchAll) {
-          return { ...v, telefono: telCustom || v.telefono || "" };
+          return combinarConOverride(v, nomOcodigo, telCustom, zonaOpcional);
         }
       }
     }
@@ -487,7 +617,7 @@
       const sParts = sClean.split(" ");
       if (vParts.length >= 2 && sParts.length >= 2) {
         if (vParts[0] === sParts[0] && (vParts[1] === sParts[1] || vParts[vParts.length - 1] === sParts[sParts.length - 1])) {
-          return { ...v, telefono: telCustom || v.telefono || "" };
+          return combinarConOverride(v, nomOcodigo, telCustom, zonaOpcional);
         }
       }
     }
@@ -508,25 +638,23 @@
           }
         }
       }
-      return { ...v, telefono: telFinal };
+      return combinarConOverride({ ...v, telefono: telFinal }, nomOcodigo, telCustom, zonaOpcional);
     }
 
     // 9. Respaldo directo en C.VENDEDORES_DEFAULT
     let telDirecto = telCustom || "";
-    if (!telDirecto && Array.isArray(C.VENDEDORES_DEFAULT)) {
+    if (Array.isArray(C.VENDEDORES_DEFAULT)) {
       const zNorm = String(zonaOpcional || "").replace(/^Z0*/, "").toUpperCase();
       for (const defV of C.VENDEDORES_DEFAULT) {
-        if (!defV.telefono) continue;
         const defNom = normalizarTexto(defV.nombre).toUpperCase();
         const defZona = String(defV.zona || "").replace(/^Z0*/, "").toUpperCase();
         if (defNom === sClean || (zNorm && defZona === zNorm) || defNom.includes(sClean) || sClean.includes(defNom)) {
-          telDirecto = defV.telefono;
-          return { codigo: defV.codigo || numZona || k, nombre: nomOcodigo, telefono: telDirecto, zona: defV.zona || zonaOpcional || "" };
+          return combinarConOverride({ ...defV, nombre: nomOcodigo || defV.nombre }, nomOcodigo, telCustom, zonaOpcional);
         }
       }
     }
 
-    return { codigo: numZona || k, nombre: nomOcodigo, telefono: telDirecto || "" };
+    return combinarConOverride({ codigo: numZona || k, nombre: nomOcodigo, telefono: telDirecto || "", zona: zonaOpcional || "" }, nomOcodigo, telCustom, zonaOpcional);
   }
 
   // ---------- TEMA OSCURO / CLARO ----------
@@ -1106,8 +1234,9 @@
     estado.facturas = facturasCargadas;
     $("ultima-carga").textContent = textoCarga;
 
-    // 1b. Sincronizar Papelera compartida desde Supabase (para que admin y vendedores vean exactamente la misma cartera)
+    // 1b. Sincronizar Papelera y Directorio de Vendedores (Ingresos/Egresos)
     await cargarPapeleraRemota();
+    await cargarDirectorioRemoto();
 
     // 2. Cargar tabla de vendedores (teléfonos y códigos) para WhatsApp con blindaje total
     let vendedoresSb = [...(C.VENDEDORES_DEFAULT || [])];
@@ -1168,7 +1297,14 @@
           nombre: nom,
           telefono: telFinal,
           zona: f.zona || match.zona || yaExistente?.zona || "",
-          correo: f.correo_vendedor || match.correo || yaExistente?.correo || ""
+          correo: f.correo_vendedor || match.correo || yaExistente?.correo || "",
+          activo: match.activo !== false,
+          egresado: match.activo === false,
+          destinoEgreso: match.destinoEgreso || "analista",
+          reemplazoNombre: match.reemplazoNombre || "",
+          reemplazoTelefono: match.reemplazoTelefono || "",
+          analistaAsignado: match.analistaAsignado || "",
+          motivoEgreso: match.motivoEgreso || ""
         };
         estado.vendedores.set(nomKey, objVend);
         if (objVend.codigo && !estado.vendedores.has(objVend.codigo)) {
@@ -1978,6 +2114,74 @@
     } catch (err) {
       estado.papeleraNubeActiva = false;
       console.warn("No se pudo restaurar en Supabase:", err?.message || err);
+      return false;
+    }
+  }
+
+  // ---------- DIRECTORIO DINÁMICO DE INGRESOS Y EGRESOS (LOCAL + SUPABASE) ----------
+  const STORAGE_KEY_DIRECTORIO_NUBE_OK = "beval_directorio_nube_ok";
+
+  function puedeConsultarDirectorioNube(forzar = false) {
+    if (forzar || C.DIRECTORIO_NUBE_ACTIVO === true) return true;
+    try { return localStorage.getItem(STORAGE_KEY_DIRECTORIO_NUBE_OK) === "1"; } catch { return false; }
+  }
+
+  async function cargarDirectorioRemoto(forzar = false) {
+    if (!puedeConsultarDirectorioNube(forzar)) {
+      estado.directorioNubeActiva = false;
+      return false;
+    }
+    try {
+      const filas = await todo("directorio_vendedores", "*");
+      const mapa = cargarDirectorioOverrides();
+      (filas || []).forEach((r) => {
+        const reg = normalizarRegistroDirectorio(r);
+        if (reg.clave) mapa.set(reg.clave, reg);
+      });
+      estado.directorioOverrides = mapa;
+      guardarDirectorioOverrides(mapa);
+      estado.directorioNubeActiva = true;
+      try { localStorage.setItem(STORAGE_KEY_DIRECTORIO_NUBE_OK, "1"); } catch {}
+      return true;
+    } catch (err) {
+      estado.directorioNubeActiva = false;
+      if (forzar) {
+        console.warn("Tabla directorio_vendedores no disponible aún en Supabase:", err?.message || err);
+      }
+      return false;
+    }
+  }
+
+  async function sincronizarDirectorioRemoto(registros) {
+    if (!esAdmin() || !Array.isArray(registros) || registros.length === 0) return false;
+    if (!puedeConsultarDirectorioNube(false)) return false;
+    try {
+      const filas = registros.map((r) => {
+        const reg = normalizarRegistroDirectorio(r);
+        return {
+          clave: reg.clave,
+          codigo: reg.codigo,
+          zona: reg.zona,
+          nombre: reg.nombre,
+          telefono: reg.telefono,
+          activo: reg.activo,
+          destino_egreso: reg.destinoEgreso,
+          reemplazo_nombre: reg.reemplazoNombre,
+          reemplazo_telefono: reg.reemplazoTelefono,
+          analista_asignado: reg.analistaAsignado,
+          observacion: reg.motivoEgreso,
+          actualizado_en: new Date().toISOString(),
+        };
+      });
+      for (let i = 0; i < filas.length; i += 200) {
+        const { error } = await sb.from("directorio_vendedores").upsert(filas.slice(i, i + 200), { onConflict: "clave" });
+        if (error) throw error;
+      }
+      estado.directorioNubeActiva = true;
+      return true;
+    } catch (err) {
+      estado.directorioNubeActiva = false;
+      console.warn("No se pudo sincronizar directorio_vendedores en Supabase:", err?.message || err);
       return false;
     }
   }
@@ -3049,10 +3253,16 @@
         </div>`;
 
       const nombreLimpio = v.nombre || cod;
-      const tieneTel = !!v.telefono;
-      const telBtnHtml = tieneTel
-        ? `<button type="button" class="btn-editar-tel" data-editar-tel="${esc(cod)}" title="Clic para editar número de WhatsApp">${esc(v.telefono)} </button>`
-        : `<button type="button" class="btn-editar-tel sin-tel" data-editar-tel="${esc(cod)}" title="Clic para registrar número de WhatsApp">Sin tel. [+ Tel]</button>`;
+      const destWs = resolverDestinoWhatsAppVendedor(v, fs, cod);
+      const badgeEgresoHtml = destWs.esEgresado
+        ? `<span class="badge-egresado ${destWs.puedeEnviar ? "derivado" : ""}" title="${esc(destWs.motivoBloqueo || destWs.notaEgreso || "Asesor egresado")}">${esc(destWs.etiquetaCorta)}</span>`
+        : "";
+      const tieneTel = !!destWs.telefono;
+      const telBtnHtml = destWs.esEgresado && !destWs.puedeEnviar
+        ? `<span style="font-size:11px; color: var(--rojo); font-weight:600;">Envío bloqueado</span>`
+        : (tieneTel
+          ? `<button type="button" class="btn-editar-tel" data-editar-tel="${esc(cod)}" title="Clic para editar número de WhatsApp">${esc(destWs.telefono)}</button>`
+          : `<button type="button" class="btn-editar-tel sin-tel" data-editar-tel="${esc(cod)}" title="Clic para registrar número de WhatsApp">Sin tel. [+ Tel]</button>`);
 
       const cred = obtenerCredencialVendedor(cod, zona);
       const credBtnHtml = `
@@ -3067,16 +3277,18 @@
         <div style="display: flex; flex-direction: column;">
           <strong style="color: var(--texto);">${esc(nombreLimpio)}</strong>
           <small style="color: var(--suave); font-size: 11px;">Código: ${esc(codIdent)}</small>
+          ${badgeEgresoHtml}
           ${telBtnHtml}
           ${credBtnHtml}
         </div>`;
 
+      const disAttr = destWs.puedeEnviar ? "" : "disabled title=\"Asesor egresado (envío omitido)\"";
       const waButtonsHtml = `
         <div class="acciones-wa-grupo">
-          <button type="button" class="btn btn-wa-pill btn-wa-vencidas" data-wa="${esc(cod)}" data-modo="vencidas" title="Enviar WhatsApp solo de facturas vencidas (${r.vencidas}) y generar imagen">
+          <button type="button" class="btn btn-wa-pill btn-wa-vencidas" data-wa="${esc(cod)}" data-modo="vencidas" ${disAttr}>
             Vencidas (${r.vencidas})
           </button>
-          <button type="button" class="btn btn-wa-pill btn-wa-todas" data-wa="${esc(cod)}" data-modo="todas" title="Enviar WhatsApp de cartera completa (${r.facturas}) y generar imagen">
+          <button type="button" class="btn btn-wa-pill btn-wa-todas" data-wa="${esc(cod)}" data-modo="todas" ${disAttr}>
             Todas (${r.facturas})
           </button>
         </div>`;
@@ -3588,10 +3800,77 @@
   }
 
   // ---------- MENSAJES & WHATSAPP ----------
+  function resolverDestinoWhatsAppVendedor(v, listaFacturas = [], fallbackCod = "") {
+    const nombreOrig = v?.nombre || fallbackCod || "Asesor Comercial";
+    const zonaV = v?.zona || listaFacturas?.[0]?.zona || "";
+    if (!v || v.activo !== false) {
+      let tel = String(v?.telefono || "").trim();
+      if (!tel && zonaV) {
+        const zMatch = (C.VENDEDORES_DEFAULT || []).find((d) => String(d.zona || "").toUpperCase() === zonaV.toUpperCase() && d.activo !== false && d.telefono);
+        if (zMatch) tel = zMatch.telefono;
+      }
+      return {
+        esEgresado: false,
+        puedeEnviar: true,
+        telefono: tel,
+        saludoAsesor: nombreOrig,
+        destinatarioLabel: nombreOrig,
+        notaEgreso: "",
+        etiquetaCorta: "",
+        motivoBloqueo: ""
+      };
+    }
+
+    const destino = v.destinoEgreso || "analista";
+    if (destino === "omitir") {
+      return {
+        esEgresado: true,
+        puedeEnviar: false,
+        telefono: "",
+        saludoAsesor: nombreOrig,
+        destinatarioLabel: `${nombreOrig} (Egresado)`,
+        notaEgreso: `Asesor egresado (${nombreOrig}) marcado sin envío WhatsApp.`,
+        etiquetaCorta: "EGRESADO · Omitido",
+        motivoBloqueo: `${nombreOrig} ya no trabaja en la empresa y está configurado como Omitir envío.`
+      };
+    }
+
+    if (destino === "reemplazo") {
+      const telReemp = String(v.reemplazoTelefono || v.telefono || "").trim();
+      const nomReemp = v.reemplazoNombre || "Asesor Asignado";
+      return {
+        esEgresado: true,
+        puedeEnviar: Boolean(telReemp),
+        telefono: telReemp,
+        saludoAsesor: nomReemp,
+        destinatarioLabel: `${nomReemp} (Reemplazo de ${nombreOrig})`,
+        notaEgreso: `Nota: Cartera de *${nombreOrig}* (egresado) asignada a tu gestión.`,
+        etiquetaCorta: `EGRESADO → Reemplazo: ${nomReemp}`,
+        motivoBloqueo: telReemp ? "" : "El reemplazo asignado no tiene teléfono registrado."
+      };
+    }
+
+    const analistaNom = v.analistaAsignado || listaFacturas?.[0]?.analista || "";
+    const telAna = (analistaNom ? obtenerTelefonoAnalista(analistaNom) : "") || String(v.telefono || "").trim();
+    const labelAna = analistaNom ? `${analistaNom} (Analista de Zona)` : "Analista de Cobranzas";
+    return {
+      esEgresado: true,
+      puedeEnviar: true,
+      telefono: telAna,
+      saludoAsesor: labelAna,
+      destinatarioLabel: `${analistaNom || "Analista"} (ex-asesor ${nombreOrig})`,
+      notaEgreso: `Nota: El asesor *${nombreOrig}* egresó de la empresa; te corresponde el seguimiento de su Zona ${zonaV || "asignada"}.`,
+      etiquetaCorta: `EGRESADO → Analista: ${analistaNom || "Zona"}`,
+      motivoBloqueo: ""
+    };
+  }
+
   function mensaje(cod, listaTotal, soloVencidas = false) {
     const zonaAsesor = listaTotal[0]?.zona || "";
     const v = buscarVendedor(cod, null, zonaAsesor);
-    const nombreAsesor = v?.nombre || cod || "Asesor Comercial";
+    const dest = resolverDestinoWhatsAppVendedor(v, listaTotal, cod);
+    const nombreAsesor = dest.saludoAsesor || v?.nombre || cod || "Asesor Comercial";
+    const bloqueEgreso = dest.notaEgreso ? `\n_${dest.notaEgreso}_\n` : "";
     const empresa = (C.EMPRESA || "BEVAL").toUpperCase();
     const corp = (C.WHATSAPP_CORPORATIVO || "").trim();
     const firma = `\n\nAtentamente,\n*${empresa}* · Dpto. de Cobranzas${corp ? ` | ${corp}` : ""}`;
@@ -3610,7 +3889,8 @@
 
       return `*${empresa}*\n` +
         `*RECORDATORIO DE RETENCIÓN DE IVA — FACTURAS VENCIDAS*\n\n` +
-        `Estimado(a) *${nombreAsesor}*${zonaAsesor ? ` (Zona ${zonaAsesor})` : ""}:\n\n` +
+        `Estimado(a) *${nombreAsesor}*${zonaAsesor ? ` (Zona ${zonaAsesor})` : ""}:` +
+        `${bloqueEgreso}\n` +
         `Reciba un cordial saludo. Presenta un total de *${cantVencidas} factura(s) vencida(s)* pendientes por entrega de comprobante de retención de IVA, por un monto estimado de *$${usd(totalEstimado)} USD*.\n\n` +
         `*DETALLE DE FACTURAS VENCIDAS (${cantVencidas}):*\n` +
         `${lineasDetalle.join("\n")}\n\n` +
@@ -3629,7 +3909,8 @@
 
       return `*${empresa}*\n` +
         `*ESTADO DE CUENTA DE RETENCIONES DE IVA — CARTERA COMPLETA*\n\n` +
-        `Estimado(a) *${nombreAsesor}*${zonaAsesor ? ` (Zona ${zonaAsesor})` : ""}:\n\n` +
+        `Estimado(a) *${nombreAsesor}*${zonaAsesor ? ` (Zona ${zonaAsesor})` : ""}:` +
+        `${bloqueEgreso}\n` +
         `Reciba un cordial saludo. Compartimos el resumen completo de su cartera de retenciones de IVA pendientes:\n` +
         `• Facturas pendientes: *${cantFacturas}*\n` +
         `• De las cuales vencidas: *${cantVencidasTotal}*\n` +
@@ -3705,32 +3986,34 @@
       return;
     }
 
+    const dest = resolverDestinoWhatsAppVendedor(v, lista, cod);
+    if (!dest.puedeEnviar) {
+      aviso(dest.motivoBloqueo || `${v.nombre || cod} es egresado y no se le enviarán mensajes.`);
+      return;
+    }
+
     const textoMsg = mensaje(cod, lista, soloVencidas);
 
     // 1. Copiar imagen al portapapeles (y solo descargar PNG si el navegador no soporta copiar imagen)
-    const { copiadaAlPortapapeles } = await copiarODescargarImagenCobranza(v.nombre || cod, lista, soloVencidas, false);
+    const { copiadaAlPortapapeles } = await copiarODescargarImagenCobranza(dest.destinatarioLabel || v.nombre || cod, lista, soloVencidas, false);
     if (!copiadaAlPortapapeles) {
       try {
         await navigator.clipboard.writeText(textoMsg);
       } catch (err) {}
     }
 
-    // 2. Enviar el mensaje completo con TODAS las facturas en la URL (sin recortar el listado)
-    let tel = (v?.telefono || "").replace(/\D/g, "");
-    if (!tel && zonaV) {
-      const fallbackV = buscarVendedor(zonaV, null, zonaV);
-      tel = (fallbackV?.telefono || "").replace(/\D/g, "");
-    }
+    // 2. Enviar el mensaje completo con TODAS las facturas en la URL (respetando destino si es egresado)
+    const tel = String(dest.telefono || "").replace(/\D/g, "");
     const url = construirUrlWhatsApp(tel, textoMsg);
     window.open(url, "_blank", "noopener");
     marcarWsEnviado(cod);
 
     if (tel) {
       aviso(copiadaAlPortapapeles
-        ? `WhatsApp abierto para ${v.nombre || cod} con las ${lista.length} facturas. Pega la imagen con Ctrl+V si deseas adjuntarla.`
-        : `WhatsApp abierto para ${v.nombre || cod} con las ${lista.length} facturas. Imagen descargada.`);
+        ? `WhatsApp abierto para ${dest.destinatarioLabel} con las ${lista.length} facturas. Pega la imagen con Ctrl+V si deseas adjuntarla.`
+        : `WhatsApp abierto para ${dest.destinatarioLabel} con las ${lista.length} facturas. Imagen descargada.`);
     } else {
-      aviso(`WhatsApp abierto para elegir contacto de ${v.nombre || cod} (${lista.length} facturas).`);
+      aviso(`WhatsApp abierto para elegir contacto de ${dest.destinatarioLabel} (${lista.length} facturas).`);
     }
   }
 
@@ -3777,11 +4060,14 @@
 
     if (vendObjetivo) {
       const vObj = buscarVendedor(vendObjetivo, null, fZona || baseLista[0]?.zona);
-      const telTxt = vObj?.telefono ? ` · ${esc(vObj.telefono)}` : "";
-      partesInfo.push(`<strong>${esc(vObj?.nombre || vendObjetivo)}</strong>${telTxt}`);
+      const destObj = resolverDestinoWhatsAppVendedor(vObj, baseLista, vendObjetivo);
+      const telTxt = destObj.telefono ? ` · ${esc(destObj.telefono)}` : "";
+      const egresoTag = destObj.esEgresado ? ` <span class="badge-egresado ${destObj.puedeEnviar ? "derivado" : ""}" style="margin:0 4px;">${esc(destObj.etiquetaCorta)}</span>` : "";
+      partesInfo.push(`<strong>${esc(vObj?.nombre || vendObjetivo)}</strong>${egresoTag}${telTxt}`);
+      const disRapido = destObj.puedeEnviar ? "" : "disabled";
       botones.push(
-        `<button type="button" class="btn btn-wa-pill btn-wa-vencidas" data-rapido-ws="vend-vencidas" ${vencCount === 0 ? "disabled" : ""} title="Enviar por WhatsApp solo las facturas vencidas del filtro actual">Asesor · Vencidas (${ent(vencCount)})</button>`,
-        `<button type="button" class="btn btn-wa-pill btn-wa-todas" data-rapido-ws="vend-todas" ${totalCount === 0 ? "disabled" : ""} title="Enviar por WhatsApp las facturas visibles del filtro actual">Asesor · Todas (${ent(totalCount)})</button>`,
+        `<button type="button" class="btn btn-wa-pill btn-wa-vencidas" data-rapido-ws="vend-vencidas" ${vencCount === 0 || disRapido ? "disabled" : ""} title="Enviar por WhatsApp solo las facturas vencidas del filtro actual">Asesor · Vencidas (${ent(vencCount)})</button>`,
+        `<button type="button" class="btn btn-wa-pill btn-wa-todas" data-rapido-ws="vend-todas" ${totalCount === 0 || disRapido ? "disabled" : ""} title="Enviar por WhatsApp las facturas visibles del filtro actual">Asesor · Todas (${ent(totalCount)})</button>`,
         `<button type="button" class="btn btn-sm" data-rapido-ws="vend-png" ${totalCount === 0 ? "disabled" : ""} title="Descargar imagen PNG de este listado">Imagen PNG</button>`
       );
     }
@@ -4012,9 +4298,13 @@
       if (!codsValidos.has(c)) estado.masivoVendedoresSel.delete(c);
     }
 
-    // Inicializar masivoVendedoresSel si es la primera vez que se abre
+    // Inicializar masivoVendedoresSel si es la primera vez que se abre (omitiendo egresados bloqueados)
     if (estado.masivoVendedoresSel.size === 0 && !estado._masivoVendDesmarcadoManual) {
-      listaGrupos.forEach((g) => estado.masivoVendedoresSel.add(g.cod));
+      listaGrupos.forEach((g) => {
+        const vTmp = buscarVendedor(g.cod, null, g.zona);
+        const destTmp = resolverDestinoWhatsAppVendedor(vTmp, g.fs, g.cod);
+        if (destTmp.puedeEnviar) estado.masivoVendedoresSel.add(g.cod);
+      });
     }
 
     const tbody = $("tbody-masivo-vendedores");
@@ -4025,26 +4315,30 @@
     if (tbody) {
       tbody.innerHTML = listaFiltrada.map((g) => {
         const v = buscarVendedor(g.cod, null, g.zona);
+        const destWs = resolverDestinoWhatsAppVendedor(v, g.fs, g.cod);
         const estaSel = estado.masivoVendedoresSel.has(g.cod);
         const enviado = estado.wsEnviados.has(g.cod) || (v?.codigo && estado.wsEnviados.has(v.codigo));
         const cantFact = esModoVencidas ? g.r.vencidas : g.r.facturas;
         const montoEst = esModoVencidas ? g.r.estimadoVencidas : g.r.estimado;
-        const tel = v?.telefono || "";
+        const tel = destWs.telefono || "";
+        const badgeEg = destWs.esEgresado
+          ? `<div><span class="badge-egresado ${destWs.puedeEnviar ? "derivado" : ""}">${esc(destWs.etiquetaCorta)}</span></div>`
+          : "";
 
         return `<tr class="${estaSel ? "" : "fila-desmarcada"}">
           <td style="text-align: center;">
             <input type="checkbox" class="chk-masivo-vend-item" data-cod="${esc(g.cod)}" ${estaSel ? "checked" : ""} style="accent-color: var(--lima-honda); cursor: pointer;" />
           </td>
           <td><span class="chip-zona-analista">${esc(g.zona || "—")}</span></td>
-          <td style="font-weight: 700; color: var(--tx);">${esc(v?.nombre || g.cod)}</td>
+          <td style="font-weight: 700; color: var(--tx);">${esc(v?.nombre || g.cod)}${badgeEg}</td>
           <td class="num">${ent(cantFact)}</td>
           <td class="num celda-estimado">$${usd(montoEst)}</td>
-          <td style="font-size: 11px; color: ${tel ? "var(--tx-2)" : "var(--aviso)"};">${tel ? esc(tel) : "Sin teléfono"}</td>
+          <td style="font-size: 11px; color: ${tel ? "var(--tx-2)" : "var(--aviso)"};">${destWs.esEgresado && !destWs.puedeEnviar ? "Omitido" : (tel ? esc(tel) : "Sin teléfono")}</td>
           <td style="text-align: center;">
             ${enviado ? `<span class="badge" style="background: rgba(16,185,129,0.15); color: #10b981; font-weight: 700; font-size: 11px;">✓ Enviado</span>` : `<span class="badge" style="background: var(--sup-hundida); color: var(--tx-3); font-size: 11px;">Pendiente</span>`}
           </td>
           <td style="text-align: center;">
-            <button type="button" class="btn-mini-ws" data-masivo-enviar-cod="${esc(g.cod)}" title="Enviar mensaje por WhatsApp a este asesor">
+            <button type="button" class="btn-mini-ws" data-masivo-enviar-cod="${esc(g.cod)}" ${destWs.puedeEnviar ? "" : "disabled"} title="${destWs.puedeEnviar ? "Enviar mensaje por WhatsApp a este asesor" : "Egresado sin envío"}">
               💬 Enviar
             </button>
           </td>
@@ -4075,29 +4369,32 @@
     if (progTxt) progTxt.textContent = `${enviados} de ${total} asesores (${pct}%)`;
     if (progBar) progBar.style.width = `${pct}%`;
 
-    // Próximo asesor en cola: debe estar SELECCIONADO y no haber sido enviado hoy
+    // Próximo asesor en cola: debe estar SELECCIONADO, habilitado para envío y no enviado hoy
     const proximo = listaGrupos.find((g) => {
       if (!estado.masivoVendedoresSel.has(g.cod)) return false;
       const v = buscarVendedor(g.cod, null, g.zona);
+      const destWs = resolverDestinoWhatsAppVendedor(v, g.fs, g.cod);
+      if (!destWs.puedeEnviar) return false;
       return !estado.wsEnviados.has(g.cod) && (!v?.codigo || !estado.wsEnviados.has(v.codigo));
     });
 
     const btnSiguiente = $("btn-enviar-siguiente");
     if (proximo) {
       const v = buscarVendedor(proximo.cod, null, proximo.zona);
-      const tel = v.telefono;
+      const destWs = resolverDestinoWhatsAppVendedor(v, proximo.fs, proximo.cod);
+      const tel = destWs.telefono;
       const cantFact = esModoVencidas ? proximo.r.vencidas : proximo.r.facturas;
       const montoEst = esModoVencidas ? proximo.r.estimadoVencidas : proximo.r.estimado;
       const modoLabel = esModoVencidas ? "vencidas" : "totales";
 
-      $("masivo-proximo-nombre").textContent = v.nombre || proximo.cod;
+      $("masivo-proximo-nombre").textContent = destWs.destinatarioLabel || v.nombre || proximo.cod;
       $("masivo-proximo-detalles").textContent = `Zona ${proximo.zona || "—"} · ${ent(cantFact)} facturas ${modoLabel} · $${usd(montoEst)} USD ${tel ? `· ${tel}` : "· ℹ️ Se abrirá WhatsApp para seleccionar contacto"}`;
       if (btnSiguiente) {
         btnSiguiente.disabled = false;
         btnSiguiente.dataset.codProximo = proximo.cod;
         btnSiguiente.innerHTML = tel
-          ? `<span>▶ Enviar a WhatsApp de ${esc(v.nombre || proximo.cod)} (${cantFact} ${modoLabel})</span>`
-          : `<span>▶ Abrir WhatsApp para ${esc(v.nombre || proximo.cod)} (${cantFact} ${modoLabel})</span>`;
+          ? `<span>▶ Enviar a WhatsApp de ${esc(destWs.destinatarioLabel || v.nombre || proximo.cod)} (${cantFact} ${modoLabel})</span>`
+          : `<span>▶ Abrir WhatsApp para ${esc(destWs.destinatarioLabel || v.nombre || proximo.cod)} (${cantFact} ${modoLabel})</span>`;
       }
     } else {
       if (selCount === 0) {
@@ -4287,6 +4584,119 @@
     if (!nom) return;
     await enviarWhatsAppAnalista(nom);
   });
+
+  function construirCatalogoColaBot(tipo = "asesores", modo = "vencidas") {
+    const esModoVencidas = modo !== "todas";
+    if (tipo === "analistas") {
+      return obtenerResumenAnalistas().map((a) => {
+        const telWa = normalizarTelefonoWs(a.telefono);
+        const cantFact = a.facturasSinRet;
+        let motivoOmitido = "";
+        if (!telWa) motivoOmitido = "Sin teléfono";
+        else if (cantFact <= 0) motivoOmitido = "0 facturas pendientes";
+        const enviadoHoy = estado.wsAnalistasEnviados?.has(a.nombre) || false;
+        return {
+          id: a.nombre,
+          zona: a.zonas.join(", ") || "—",
+          destinatario: a.nombre,
+          etiqueta_egreso: "",
+          es_egresado: false,
+          rol: "Analista de Cobranzas",
+          telefono_raw: a.telefono || "",
+          telefono_wa: telWa,
+          cant_facturas: cantFact,
+          enviado_hoy: enviadoHoy,
+          valido: !motivoOmitido,
+          motivo_omitido: motivoOmitido,
+          mensaje: cantFact > 0 ? generarReporteAnalista(a.nombre) : "",
+        };
+      });
+    }
+
+    const sinRet = obtenerFacturasActivas().filter((f) => f.estado === "SIN RETENCION");
+    return grupos(sinRet).map(({ cod, fs, zona }) => {
+      const facturasEnvio = esModoVencidas ? fs.filter((f) => Number(f.dias_vencida) > 0) : fs;
+      const v = buscarVendedor(cod, null, zona);
+      const dest = resolverDestinoWhatsAppVendedor(v, facturasEnvio, cod);
+      const telWa = dest.puedeEnviar ? normalizarTelefonoWs(dest.telefono) : "";
+      let motivoOmitido = "";
+      if (facturasEnvio.length === 0) motivoOmitido = "0 facturas en alcance";
+      else if (!dest.puedeEnviar) motivoOmitido = dest.motivoBloqueo || "Egresado omitido";
+      else if (!telWa) motivoOmitido = "Sin teléfono";
+      const enviadoHoy = estado.wsEnviados.has(cod) || (v?.codigo && estado.wsEnviados.has(v.codigo));
+
+      return {
+        id: cod,
+        zona: zona || v.zona || "—",
+        destinatario: dest.destinatarioLabel || v.nombre || cod,
+        etiqueta_egreso: dest.esEgresado ? dest.etiquetaCorta : "",
+        es_egresado: Boolean(dest.esEgresado),
+        rol: dest.esEgresado ? "Reasignado por egreso" : "Asesor Comercial",
+        telefono_raw: dest.telefono || "",
+        telefono_wa: telWa,
+        cant_facturas: facturasEnvio.length,
+        enviado_hoy: enviadoHoy,
+        valido: !motivoOmitido,
+        motivo_omitido: motivoOmitido,
+        mensaje: facturasEnvio.length > 0 ? mensaje(cod, facturasEnvio, esModoVencidas) : "",
+      };
+    });
+  }
+
+  function descargarPayloadColaBot(itemsValidos, tipo = "asesores", modo = "vencidas", omitidos = []) {
+    if (!itemsValidos || itemsValidos.length === 0) {
+      aviso("No hay envíos válidos con teléfono para exportar al Bot .BAT");
+      return;
+    }
+    const payload = {
+      generado_en: new Date().toISOString(),
+      empresa: (C.EMPRESA || "BEVAL").toUpperCase(),
+      emisor_corporativo: (C.WHATSAPP_CORPORATIVO || "").trim(),
+      tipo,
+      modo: tipo === "analistas" ? "consolidado" : (modo !== "todas" ? "vencidas" : "todas"),
+      total: itemsValidos.length,
+      omitidos,
+      envios: itemsValidos.map((it) => ({
+        id: it.id,
+        zona: it.zona,
+        destinatario: it.destinatario,
+        rol: it.rol,
+        es_egresado: it.es_egresado,
+        telefono_raw: it.telefono_raw,
+        telefono_wa: it.telefono_wa,
+        mensaje: it.mensaje,
+      })),
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `cola_whatsapp_beval_${tipo}_${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+
+    const extra = omitidos.length > 0 ? ` (${omitidos.length} omitidos sin teléfono o egresados)` : "";
+    aviso(`Cola del Bot .BAT exportada: ${itemsValidos.length} envíos listos${extra}`);
+  }
+
+  function exportarColaBotWhatsApp(tipo = "asesores") {
+    const modo = tipo === "analistas" ? "consolidado" : (estado.modoMasivo !== "todas" ? "vencidas" : "todas");
+    const selSet = tipo === "analistas" ? estado.masivoAnalistasSel : estado.masivoVendedoresSel;
+    if (!selSet || selSet.size === 0) {
+      aviso(tipo === "analistas" ? "No hay analistas de cobranza seleccionados" : "No hay asesores comerciales seleccionados");
+      return;
+    }
+    const todos = construirCatalogoColaBot(tipo, modo).filter((it) => selSet.has(it.id));
+    const validos = todos.filter((it) => it.valido);
+    const omitidos = todos.filter((it) => !it.valido).map((it) => `${it.destinatario} (${it.motivo_omitido})`);
+    descargarPayloadColaBot(validos, tipo, modo, omitidos);
+  }
+
+  $("btn-exportar-cola-bot-vend")?.addEventListener("click", () => exportarColaBotWhatsApp("asesores"));
+  $("btn-exportar-cola-bot-analistas")?.addEventListener("click", () => exportarColaBotWhatsApp("analistas"));
 
   // Botón: Copiar todos los mensajes de asesores seleccionados
   $("btn-copiar-todos-ws")?.addEventListener("click", async () => {
@@ -5568,6 +5978,828 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     a.click();
     URL.revokeObjectURL(url);
     aviso("Archivo CSV con los accesos descargado");
+  });
+
+  // ------------------------------------------
+  // ACTUALIZADOR DE VENDEDORES (INGRESOS Y EGRESOS EXCEL + SUPABASE)
+  // ------------------------------------------
+  let previewExcelVendedores = [];
+
+  function obtenerCatalogoCompletoDirectorio() {
+    const mapa = new Map();
+    const agregar = (raw) => {
+      const reg = normalizarRegistroDirectorio(raw);
+      if (!reg.clave) return;
+      const prev = mapa.get(reg.clave) || {};
+      mapa.set(reg.clave, {
+        ...prev,
+        ...reg,
+        codigo: reg.codigo || prev.codigo || "",
+        zona: reg.zona || prev.zona || "",
+        telefono: reg.telefono || prev.telefono || "",
+        analistaAsignado: reg.analistaAsignado || prev.analistaAsignado || "",
+      });
+    };
+    (C.VENDEDORES_DEFAULT || []).forEach(agregar);
+    if (estado.vendedores) {
+      for (const v of estado.vendedores.values()) agregar(v);
+    }
+    if (estado.directorioOverrides) {
+      for (const ov of estado.directorioOverrides.values()) agregar(ov);
+    }
+    const facAnalistaPorZona = new Map();
+    (estado.facturas || []).forEach((f) => {
+      if (f.zona && f.analista) facAnalistaPorZona.set(String(f.zona).toUpperCase(), f.analista);
+    });
+    return [...mapa.values()]
+      .map((reg) => ({
+        ...reg,
+        analistaAsignado: reg.analistaAsignado || facAnalistaPorZona.get(String(reg.zona || "").toUpperCase()) || ""
+      }))
+      .sort((a, b) => (a.zona || a.nombre).localeCompare(b.zona || b.nombre, "es", { numeric: true }));
+  }
+
+  function actualizarEstadoNubeDirectorioUI() {
+    const st = $("excel-vend-sync-estado");
+    const btnSql = $("btn-copiar-sql-directorio");
+    const btnCon = $("btn-conectar-nube-vend");
+    if (st) {
+      st.textContent = estado.directorioNubeActiva
+        ? "Sincronizado en la nube (Supabase · tabla directorio_vendedores): visible para todo el equipo."
+        : "Guardado en este navegador (si creas 'directorio_vendedores' en Supabase o subes el config.js descargado se sincroniza a todo el equipo).";
+    }
+    if (btnSql) btnSql.hidden = Boolean(estado.directorioNubeActiva);
+    if (btnCon) btnCon.hidden = Boolean(estado.directorioNubeActiva);
+  }
+
+  function pintarTablaDirectorioActual() {
+    const tbody = $("tabla-directorio-actual-vend")?.querySelector("tbody");
+    const filtro = claveDirectorio($("filtro-dir-vend")?.value || "");
+    const lista = obtenerCatalogoCompletoDirectorio().filter((r) => {
+      if (!filtro) return true;
+      return claveDirectorio(`${r.zona} ${r.codigo} ${r.nombre} ${r.telefono} ${r.activo ? "ACTIVO" : "EGRESADO"}`).includes(filtro);
+    });
+    if ($("dir-vend-conteo")) $("dir-vend-conteo").textContent = ent(lista.length);
+    if (!tbody) return;
+
+    tbody.innerHTML = lista.map((r) => {
+      const dest = resolverDestinoWhatsAppVendedor(r, r.analistaAsignado ? [{ analista: r.analistaAsignado, zona: r.zona }] : [], r.nombre);
+      const badge = r.activo !== false
+        ? `<span class="badge-estado-activo">Activo</span>`
+        : `<span class="badge-estado-egresado">Egresado</span>`;
+      const destHtml = r.activo !== false
+        ? `<span style="font-size:12px;">${esc(r.telefono || "Sin teléfono")}</span>`
+        : `<span style="font-size:11.5px; color:#b45309; font-weight:600;">${esc(dest.etiquetaCorta)}${dest.telefono ? ` (${esc(dest.telefono)})` : ""}</span>`;
+      const btnAcc = r.activo !== false
+        ? `<button type="button" class="btn btn-sm" data-dir-toggle-egreso="${esc(r.clave)}" style="font-size:11px;">Marcar Egreso</button>`
+        : `<button type="button" class="btn btn-sm btn-secundario" data-dir-reactivar="${esc(r.clave)}" style="font-size:11px;">Reactivar</button>`;
+
+      return `<tr>
+        <td style="font-weight:700; color:var(--suave);">${esc(r.zona || r.codigo || "—")}</td>
+        <td><strong>${esc(r.nombre)}</strong><br><small style="color:var(--suave); font-size:11px;">Cód: ${esc(r.codigo || "—")}</small></td>
+        <td>${badge}</td>
+        <td>${destHtml}</td>
+        <td style="text-align:center;">${btnAcc}</td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="5" style="text-align:center; padding:18px; color:var(--suave);">Sin resultados.</td></tr>`;
+  }
+
+  function pintarPreviewExcelVendedores() {
+    const wrap = $("preview-excel-vend-wrap");
+    const tbody = $("tabla-preview-excel-vend")?.querySelector("tbody");
+    const resEl = $("preview-excel-vend-resumen");
+    if (!wrap || !tbody) return;
+
+    if (previewExcelVendedores.length === 0) {
+      wrap.hidden = true;
+      tbody.innerHTML = "";
+      return;
+    }
+
+    const existentes = new Set(obtenerCatalogoCompletoDirectorio().map((x) => x.clave));
+    let cantIng = 0, cantEgr = 0, cantAct = 0;
+
+    tbody.innerHTML = previewExcelVendedores.map((r) => {
+      let movLabel = "Actualización";
+      let badgeCls = "badge-estado-activo";
+      if (r.activo === false) {
+        cantEgr++;
+        movLabel = "Egreso";
+        badgeCls = "badge-estado-egresado";
+      } else if (!existentes.has(r.clave)) {
+        cantIng++;
+        movLabel = "Nuevo Ingreso";
+      } else {
+        cantAct++;
+      }
+
+      const destDesc = r.activo === false
+        ? (r.destinoEgreso === "reemplazo"
+            ? `Reemplazo: ${r.reemplazoNombre || "N/D"} (${r.reemplazoTelefono || r.telefono || "S/T"})`
+            : r.destinoEgreso === "omitir"
+              ? "Omitir envío"
+              : `Analista: ${r.analistaAsignado || "Según zona"}`)
+        : "Envío directo al asesor";
+
+      return `<tr>
+        <td><span class="${badgeCls}">${esc(movLabel)}</span></td>
+        <td>${esc(r.zona || r.codigo || "—")}</td>
+        <td><strong>${esc(r.nombre)}</strong></td>
+        <td>${esc(r.telefono || "—")}</td>
+        <td>${esc(destDesc)}</td>
+        <td style="font-size:11px; color:var(--tx-2);">${esc(r.motivoEgreso || "—")}</td>
+      </tr>`;
+    }).join("");
+
+    if (resEl) {
+      resEl.textContent = `${previewExcelVendedores.length} registros listos: ${cantIng} ingreso(s), ${cantEgr} egreso(s), ${cantAct} actualización(es).`;
+    }
+    wrap.hidden = false;
+  }
+
+  function mapearFilaExcelVendedor(rawObj) {
+    const normObj = {};
+    Object.entries(rawObj || {}).forEach(([k, val]) => {
+      const ck = claveDirectorio(k).replace(/\s+/g, "_");
+      normObj[ck] = val;
+    });
+    const pick = (...keys) => {
+      for (const k of keys) {
+        if (normObj[k] !== undefined && normObj[k] !== null && String(normObj[k]).trim() !== "") {
+          return String(normObj[k]).trim();
+        }
+      }
+      return "";
+    };
+    const nombre = pick("NOMBRE", "ASESOR", "ASESOR_COMERCIAL", "VENDEDOR", "NOMBRE_COMPLETO");
+    const codigo = pick("CODIGO", "COD", "CODIGO_VENDEDOR", "ID");
+    const zona = pick("ZONA", "ZONA_ASIGNADA");
+    if (!nombre && !codigo && !zona) return null;
+
+    return normalizarRegistroDirectorio({
+      codigo,
+      zona,
+      nombre: nombre || codigo || zona,
+      telefono: pick("TELEFONO", "WHATSAPP", "CELULAR", "TEL", "NUMERO"),
+      estado: pick("ESTADO", "ESTATUS", "MOVIMIENTO", "TIPO", "ACTIVO", "SITUACION") || "ACTIVO",
+      destino_egreso: pick("DESTINO_EGRESO", "DESTINO", "REASIGNAR_A", "DERIVAR_A") || "ANALISTA",
+      reemplazo_nombre: pick("REEMPLAZO_NOMBRE", "REEMPLAZO", "NOMBRE_REEMPLAZO", "NUEVO_ASESOR"),
+      reemplazo_telefono: pick("REEMPLAZO_TELEFONO", "TEL_REEMPLAZO", "TELEFONO_REEMPLAZO", "WHATSAPP_REEMPLAZO"),
+      analista_asignado: pick("ANALISTA_ASIGNADO", "ANALISTA", "ANALISTA_ZONA"),
+      observacion: pick("OBSERVACION", "MOTIVO", "MOTIVO_EGRESO", "NOTA", "COMENTARIO"),
+    });
+  }
+
+  function parsearCsvSimple(texto) {
+    const lineas = String(texto || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n").filter((l) => l.trim());
+    if (lineas.length < 2) return [];
+    const sep = (lineas[0].match(/;/g) || []).length > (lineas[0].match(/,/g) || []).length ? ";" : ",";
+    const splitLinea = (ln) => {
+      const out = [];
+      let cur = "", enCom = false;
+      for (let i = 0; i < ln.length; i++) {
+        const ch = ln[i];
+        if (ch === '"') {
+          if (enCom && ln[i + 1] === '"') { cur += '"'; i++; }
+          else enCom = !enCom;
+        } else if (ch === sep && !enCom) {
+          out.push(cur); cur = "";
+        } else cur += ch;
+      }
+      out.push(cur);
+      return out.map((s) => s.trim());
+    };
+    const cab = splitLinea(lineas[0]);
+    return lineas.slice(1).map((ln) => {
+      const vals = splitLinea(ln);
+      const obj = {};
+      cab.forEach((h, i) => { obj[h] = vals[i] ?? ""; });
+      return obj;
+    });
+  }
+
+  async function procesarArchivoExcelVendedores(file) {
+    if (!file) return;
+    try {
+      let filasRaw = [];
+      if (window.XLSX && !/\.csv$/i.test(file.name)) {
+        const buf = await file.arrayBuffer();
+        const wb = window.XLSX.read(buf, { type: "array" });
+        const primeraHoja = wb.SheetNames[0];
+        if (primeraHoja) {
+          filasRaw = window.XLSX.utils.sheet_to_json(wb.Sheets[primeraHoja], { defval: "" });
+        }
+      } else if (window.XLSX && /\.csv$/i.test(file.name)) {
+        const txt = await file.text();
+        filasRaw = parsearCsvSimple(txt);
+      } else {
+        const txt = await file.text();
+        filasRaw = parsearCsvSimple(txt);
+      }
+
+      previewExcelVendedores = filasRaw.map(mapearFilaExcelVendedor).filter(Boolean);
+      if (previewExcelVendedores.length === 0) {
+        aviso("No se encontraron filas válidas en el archivo. Usa la plantilla Excel sugerida.");
+        return;
+      }
+      pintarPreviewExcelVendedores();
+      aviso(`${previewExcelVendedores.length} registros leídos de ${file.name}. Revisa y presiona Aplicar Cambios.`);
+    } catch (err) {
+      console.error("Error leyendo Excel de vendedores:", err);
+      aviso("No se pudo leer el archivo Excel/CSV: " + (err?.message || err));
+    }
+  }
+
+  async function aplicarRegistrosDirectorio(registros) {
+    if (!Array.isArray(registros) || registros.length === 0) return;
+    registros.forEach((raw) => {
+      const reg = normalizarRegistroDirectorio(raw);
+      if (!reg.clave) return;
+      estado.directorioOverrides.set(reg.clave, reg);
+      if (reg.activo === false && reg.destinoEgreso === "omitir") {
+        guardarTelefonoCustom(reg.nombre, "");
+      } else if (reg.telefono && reg.activo !== false) {
+        guardarTelefonoCustom(reg.nombre, reg.telefono);
+      }
+      if (estado.vendedores) {
+        const prev = estado.vendedores.get(reg.clave) || estado.vendedores.get(reg.nombre.toUpperCase()) || {};
+        const merged = { ...prev, ...reg };
+        estado.vendedores.set(reg.nombre.toUpperCase(), merged);
+        if (reg.codigo) estado.vendedores.set(String(reg.codigo), merged);
+      }
+    });
+    guardarDirectorioOverrides(estado.directorioOverrides);
+
+    const sincronizadoNube = await sincronizarDirectorioRemoto(registros);
+
+    pintarVendedores();
+    actualizarBarraEnvioRapido();
+    actualizarModalMasivo();
+    pintarTablaDirectorioActual();
+    actualizarEstadoNubeDirectorioUI();
+    aviso(
+      sincronizadoNube
+        ? `${registros.length} cambio(s) aplicados y sincronizados en Supabase para todo el equipo.`
+        : `${registros.length} cambio(s) aplicados en el navegador. Descarga config.js o activa Supabase para compartirlos.`
+    );
+  }
+
+  function abrirModalExcelVendedores() {
+    if (!esAdmin()) return;
+    actualizarEstadoNubeDirectorioUI();
+    pintarPreviewExcelVendedores();
+    pintarTablaDirectorioActual();
+    $("modal-excel-vendedores").hidden = false;
+  }
+
+  function cerrarModalExcelVendedores() {
+    $("modal-excel-vendedores").hidden = true;
+  }
+
+  $("btn-abrir-excel-vendedores")?.addEventListener("click", abrirModalExcelVendedores);
+  $("btn-cerrar-excel-vend")?.addEventListener("click", cerrarModalExcelVendedores);
+  $("modal-excel-vendedores")?.addEventListener("click", (e) => {
+    if (e.target.id === "modal-excel-vendedores") cerrarModalExcelVendedores();
+  });
+
+  $("filtro-dir-vend")?.addEventListener("input", pintarTablaDirectorioActual);
+
+  $("input-excel-vendedores")?.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) procesarArchivoExcelVendedores(file);
+    e.target.value = "";
+  });
+
+  const dropExcel = $("drop-excel-vend");
+  if (dropExcel) {
+    dropExcel.addEventListener("dragover", (e) => { e.preventDefault(); dropExcel.classList.add("arrastrando"); });
+    dropExcel.addEventListener("dragleave", () => dropExcel.classList.remove("arrastrando"));
+    dropExcel.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropExcel.classList.remove("arrastrando");
+      const file = e.dataTransfer?.files?.[0];
+      if (file) procesarArchivoExcelVendedores(file);
+    });
+  }
+
+  $("btn-aplicar-excel-vend")?.addEventListener("click", async () => {
+    if (previewExcelVendedores.length === 0) return;
+    const lista = [...previewExcelVendedores];
+    previewExcelVendedores = [];
+    pintarPreviewExcelVendedores();
+    await aplicarRegistrosDirectorio(lista);
+  });
+
+  $("btn-descartar-preview-vend")?.addEventListener("click", () => {
+    previewExcelVendedores = [];
+    pintarPreviewExcelVendedores();
+  });
+
+  $("btn-descargar-plantilla-vend")?.addEventListener("click", () => {
+    const filas = obtenerCatalogoCompletoDirectorio().map((r) => ({
+      Codigo: r.codigo || "",
+      Zona: r.zona || "",
+      Nombre: r.nombre || "",
+      Telefono: r.telefono || "",
+      Estado: r.activo === false ? "EGRESADO" : "ACTIVO",
+      Destino_Egreso: r.activo === false ? String(r.destinoEgreso || "ANALISTA").toUpperCase() : "ANALISTA",
+      Reemplazo_Nombre: r.reemplazoNombre || "",
+      Reemplazo_Telefono: r.reemplazoTelefono || "",
+      Analista_Asignado: r.analistaAsignado || "",
+      Observacion: r.motivoEgreso || ""
+    }));
+    if (window.XLSX) {
+      const ws = window.XLSX.utils.json_to_sheet(filas);
+      const wb = window.XLSX.utils.book_new();
+      window.XLSX.utils.book_append_sheet(wb, ws, "Ingresos_y_Egresos");
+      window.XLSX.writeFile(wb, `plantilla_ingresos_egresos_beval_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      aviso("Plantilla Excel (.xlsx) descargada");
+    } else {
+      const cab = Object.keys(filas[0] || { Codigo: "", Zona: "", Nombre: "", Telefono: "", Estado: "" });
+      const csv = [cab.join(";"), ...filas.map((f) => cab.map((c) => `"${String(f[c] ?? "").replace(/"/g, '""')}"`).join(";"))].join("\r\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `plantilla_ingresos_egresos_beval_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      aviso("Plantilla CSV descargada");
+    }
+  });
+
+  $("btn-nuevo-ingreso-manual")?.addEventListener("click", async () => {
+    const nombre = prompt("Nombre completo del nuevo asesor comercial:");
+    if (!nombre || !nombre.trim()) return;
+    const zona = prompt("Zona asignada (ej: Z313):", "") || "";
+    const codigo = prompt("Código de vendedor (ej: 313):", zona.replace(/^Z0*/i, "")) || "";
+    const telefono = prompt("Número de WhatsApp (ej: 0414-1234567):", "") || "";
+    const reg = normalizarRegistroDirectorio({
+      nombre,
+      zona,
+      codigo,
+      telefono,
+      estado: "ACTIVO",
+      observacion: "Ingreso manual"
+    });
+    await aplicarRegistrosDirectorio([reg]);
+  });
+
+  $("tabla-directorio-actual-vend")?.addEventListener("click", async (e) => {
+    const btnEg = e.target.closest("[data-dir-toggle-egreso]");
+    if (btnEg) {
+      const cl = btnEg.dataset.dirToggleEgreso;
+      const base = obtenerCatalogoCompletoDirectorio().find((x) => x.clave === cl);
+      if (!base) return;
+      const modo = prompt(
+        `Marcar egreso para ${base.nombre} (${base.zona || base.codigo}):\n\nEscribe:\n1 = Enviar sus pendientes a su Analista de zona\n2 = Reasignar a otro asesor (reemplazo)\n3 = Omitir envío de WhatsApp`,
+        "1"
+      );
+      if (!modo) return;
+      let destinoEgreso = "analista", reemplazoNombre = "", reemplazoTelefono = "", telFinal = base.telefono;
+      if (modo.trim() === "2") {
+        destinoEgreso = "reemplazo";
+        reemplazoNombre = prompt("Nombre del asesor reemplazo:", "") || "";
+        reemplazoTelefono = prompt("Teléfono WhatsApp del reemplazo (ej: 0414-0000000):", "") || "";
+        telFinal = reemplazoTelefono;
+      } else if (modo.trim() === "3") {
+        destinoEgreso = "omitir";
+        telFinal = "";
+      } else {
+        telFinal = base.analistaAsignado ? obtenerTelefonoAnalista(base.analistaAsignado) : "";
+      }
+      await aplicarRegistrosDirectorio([{
+        ...base,
+        telefono: telFinal,
+        activo: false,
+        destino_egreso: destinoEgreso,
+        reemplazo_nombre: reemplazoNombre,
+        reemplazo_telefono: reemplazoTelefono,
+        observacion: `Egreso manual (${destinoEgreso})`
+      }]);
+      return;
+    }
+
+    const btnRe = e.target.closest("[data-dir-reactivar]");
+    if (btnRe) {
+      const cl = btnRe.dataset.dirReactivar;
+      const base = obtenerCatalogoCompletoDirectorio().find((x) => x.clave === cl);
+      if (!base) return;
+      const tel = prompt(`Reactivar a ${base.nombre}.\nTeléfono WhatsApp:`, base.telefono || "") || base.telefono;
+      await aplicarRegistrosDirectorio([{
+        ...base,
+        telefono: tel,
+        activo: true,
+        destino_egreso: "analista",
+        observacion: "Reactivado"
+      }]);
+    }
+  });
+
+  $("btn-copiar-sql-directorio")?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(SQL_DIRECTORIO_VENDEDORES);
+      aviso("SQL copiado. Pégalo en Supabase SQL Editor para sincronizar Ingresos y Egresos en la nube.");
+    } catch {
+      prompt("Copia este SQL y ejecútalo en Supabase:", SQL_DIRECTORIO_VENDEDORES);
+    }
+  });
+
+  $("btn-conectar-nube-vend")?.addEventListener("click", async () => {
+    const ok = await cargarDirectorioRemoto(true);
+    if (ok) {
+      const locales = [...estado.directorioOverrides.values()];
+      if (locales.length > 0) await sincronizarDirectorioRemoto(locales);
+      pintarVendedores();
+      pintarTablaDirectorioActual();
+      actualizarEstadoNubeDirectorioUI();
+      aviso("Tabla directorio_vendedores conectada y sincronizada en Supabase.");
+    } else {
+      actualizarEstadoNubeDirectorioUI();
+      aviso("Aún no existe la tabla 'directorio_vendedores' en Supabase. Copia el SQL y ejecútalo allá primero.");
+    }
+  });
+
+  $("btn-descargar-config-vend")?.addEventListener("click", () => {
+    const lista = obtenerCatalogoCompletoDirectorio().map((r) => {
+      const obj = { codigo: r.codigo || "", nombre: r.nombre, telefono: r.telefono || "", zona: r.zona || "" };
+      if (r.activo === false) {
+        obj.activo = false;
+        obj.destinoEgreso = r.destinoEgreso || "analista";
+        if (r.analistaAsignado) obj.analistaAsignado = r.analistaAsignado;
+        if (r.reemplazoNombre) obj.reemplazoNombre = r.reemplazoNombre;
+        if (r.reemplazoTelefono) obj.reemplazoTelefono = r.reemplazoTelefono;
+        if (r.motivoEgreso) obj.motivoEgreso = r.motivoEgreso;
+      }
+      return obj;
+    });
+    const cloneCfg = { ...C, DIRECTORIO_NUBE_ACTIVO: Boolean(estado.directorioNubeActiva), VENDEDORES_DEFAULT: lista };
+    const contenido = `// Datos públicos del proyecto Supabase y Google Sheets maestro\nwindow.APP_CONFIG = ${JSON.stringify(cloneCfg, null, 2)};\n`;
+    const blob = new Blob([contenido], { type: "application/javascript;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "config.js";
+    a.click();
+    URL.revokeObjectURL(url);
+    aviso("config.js actualizado descargado");
+  });
+
+  // ------------------------------------------
+  // EJECUTOR DEL BOT WHATSAPP DENTRO DE LA PÁGINA
+  // ------------------------------------------
+  const BOT_BRIDGE_URL = "http://127.0.0.1:8765";
+  const botUi = {
+    tipo: "asesores",
+    modo: "vencidas",
+    dryRun: false,
+    sel: new Set(),
+    inicializado: false,
+    filtro: "",
+    omitirEnviados: false,
+    bridgeOnline: false,
+    bridgeEstado: null,
+    pollTimer: null,
+    itemsActuales: [],
+  };
+
+  function inicializarSeleccionBot() {
+    const lista = construirCatalogoColaBot(botUi.tipo, botUi.modo);
+    botUi.sel.clear();
+    lista.forEach((it) => {
+      if (it.valido && (!botUi.omitirEnviados || !it.enviado_hoy)) {
+        botUi.sel.add(it.id);
+      }
+    });
+    botUi.inicializado = true;
+  }
+
+  function actualizarUIBridgeBot(data) {
+    botUi.bridgeEstado = data || null;
+    botUi.bridgeOnline = Boolean(data && data.ok);
+
+    const pill = $("bot-bridge-pill");
+    const det = $("bot-bridge-detalle");
+    const btnWa = $("btn-bot-abrir-wa");
+    const btnIni = $("btn-ejecutor-iniciar");
+    const btnDet = $("btn-ejecutor-detener");
+    const progLbl = $("bot-progreso-lbl");
+    const progCnt = $("bot-progreso-cnt");
+    const progBar = $("bot-progreso-bar");
+
+    if (!botUi.bridgeOnline) {
+      if (pill) { pill.className = "bot-status-pill offline"; pill.textContent = "Puente local desconectado"; }
+      if (det) det.innerHTML = 'Ejecuta <code>0 - CONECTAR BOT EN PAGINA WEB.bat</code> en tu PC para activar el envío automático desde aquí.';
+      if (btnWa) btnWa.disabled = true;
+      if (btnIni) { btnIni.disabled = false; btnIni.textContent = "▶ Iniciar Bot Ahora"; }
+      if (btnDet) btnDet.hidden = true;
+      return;
+    }
+
+    if (btnWa) btnWa.disabled = false;
+    const waOk = data.whatsapp_puerto_abierto;
+    if (data.corriendo) {
+      if (pill) { pill.className = "bot-status-pill running"; pill.textContent = "Bot enviando..."; }
+      if (det) det.textContent = `Procesando: ${data.actual || "..."} (${data.procesados} de ${data.total})`;
+      if (btnIni) btnIni.disabled = true;
+      if (btnDet) btnDet.hidden = false;
+    } else {
+      if (pill) { pill.className = "bot-status-pill online"; pill.textContent = waOk ? "Bot Conectado · WhatsApp Web Abierto" : "Bot Conectado · Abrir WhatsApp Web"; }
+      if (det) det.textContent = data.ultimo_error
+        ? `Último aviso: ${data.ultimo_error}`
+        : (waOk ? "Listo para enviar usando tu sesión abierta de WhatsApp Web." : "Presiona 'Abrir WhatsApp Web (Bot)' o inicia el bot directamente.");
+      if (btnIni) { btnIni.disabled = false; btnIni.textContent = botUi.dryRun ? "▶ Iniciar Vista Previa Bot" : "▶ Iniciar Bot Ahora"; }
+      if (btnDet) btnDet.hidden = true;
+    }
+
+    const total = data.total || 0;
+    const proc = data.procesados || 0;
+    const pct = total > 0 ? Math.round((proc / total) * 100) : 0;
+    if (progCnt) progCnt.textContent = `${proc} de ${total} (${data.enviados || 0} ok · ${data.omitidos || 0} omit. · ${data.errores || 0} err.)`;
+    if (progBar) progBar.style.width = `${pct}%`;
+    if (progLbl) progLbl.textContent = data.corriendo ? `Ejecutando (${pct}%)...` : (total > 0 ? "Ejecución finalizada" : "Cola lista para iniciar");
+
+    // Marcar automáticamente en la app los envíos completados en modo real
+    if (Array.isArray(data.items) && !data.dry_run) {
+      let huboCambio = false;
+      data.items.forEach((it) => {
+        if (it.estado === "ENVIADO" && it.id) {
+          if (botUi.tipo === "analistas") {
+            if (!estado.wsAnalistasEnviados.has(it.id)) {
+              estado.wsAnalistasEnviados.add(it.id);
+              huboCambio = true;
+            }
+          } else if (!estado.wsEnviados.has(it.id)) {
+            estado.wsEnviados.add(it.id);
+            huboCambio = true;
+          }
+        }
+      });
+      if (huboCambio) {
+        guardarWsEnviados(estado.wsEnviados);
+        pintarVendedores();
+        renderizarVistaAnalistas();
+      }
+    }
+  }
+
+  async function consultarEstadoBridgeBot(silencioso = true) {
+    try {
+      const resp = await fetch(`${BOT_BRIDGE_URL}/estado`, { method: "GET" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      actualizarUIBridgeBot(data);
+      pintarTablaEjecutorBot();
+      if (!data.corriendo && botUi.pollTimer) {
+        clearInterval(botUi.pollTimer);
+        botUi.pollTimer = null;
+      }
+      return data;
+    } catch {
+      actualizarUIBridgeBot(null);
+      if (botUi.pollTimer) {
+        clearInterval(botUi.pollTimer);
+        botUi.pollTimer = null;
+      }
+      if (!silencioso) {
+        aviso("No se detectó 0 - CONECTAR BOT EN PAGINA WEB.bat abierto en tu PC (puerto 8765).");
+      }
+      return null;
+    }
+  }
+
+  function pintarTablaEjecutorBot() {
+    const modoModalidad = $("bot-grupo-modalidad");
+    if (modoModalidad) modoModalidad.hidden = botUi.tipo === "analistas";
+
+    document.querySelectorAll("[data-bot-tipo]").forEach((b) => b.classList.toggle("activa", b.dataset.botTipo === botUi.tipo));
+    document.querySelectorAll("[data-bot-modo]").forEach((b) => b.classList.toggle("activa", b.dataset.botModo === botUi.modo));
+    document.querySelectorAll("[data-bot-dry]").forEach((b) => b.classList.toggle("activa", b.dataset.botDry === String(botUi.dryRun)));
+
+    const catalogo = construirCatalogoColaBot(botUi.tipo, botUi.modo);
+    botUi.itemsActuales = catalogo;
+
+    const validos = catalogo.filter((it) => it.valido && (!botUi.omitirEnviados || !it.enviado_hoy));
+    const filtroClean = claveDirectorio(botUi.filtro);
+    const visibles = catalogo.filter((it) => {
+      if (botUi.omitirEnviados && it.enviado_hoy) return false;
+      if (!filtroClean) return true;
+      return claveDirectorio(`${it.zona} ${it.destinatario} ${it.telefono_raw}`).includes(filtroClean);
+    });
+
+    const bridgePorId = new Map();
+    if (botUi.bridgeEstado && Array.isArray(botUi.bridgeEstado.items)) {
+      botUi.bridgeEstado.items.forEach((bi) => bridgePorId.set(bi.id, bi));
+    }
+
+    const tbody = $("tbody-ejecutor-bot");
+    if (tbody) {
+      tbody.innerHTML = visibles.map((it) => {
+        const checked = it.valido && botUi.sel.has(it.id);
+        const bi = bridgePorId.get(it.id);
+        let estadoCls = "pendiente";
+        let estadoTxt = it.valido ? (it.enviado_hoy ? "Enviado hoy" : "En espera") : it.motivo_omitido;
+        if (bi) {
+          estadoCls = String(bi.estado || "pendiente").toLowerCase();
+          estadoTxt = bi.estado === "VISTA_PREVIA" ? "Vista previa OK" : (bi.detalle ? `${bi.estado}` : bi.estado);
+        }
+        const badgeEg = it.etiqueta_egreso ? `<div><span class="badge-egresado derivado">${esc(it.etiqueta_egreso)}</span></div>` : "";
+        return `<tr class="${checked ? "" : "fila-desmarcada"}">
+          <td style="text-align:center;">
+            <input type="checkbox" class="chk-bot-item" data-bot-id="${esc(it.id)}" ${checked ? "checked" : ""} ${it.valido ? "" : "disabled"} style="accent-color: var(--lima-honda); cursor:pointer;" />
+          </td>
+          <td><span class="chip-zona-analista">${esc(it.zona)}</span></td>
+          <td><strong>${esc(it.destinatario)}</strong>${badgeEg}</td>
+          <td style="font-size:12px;">${esc(it.telefono_raw || "Sin teléfono")}</td>
+          <td class="num">${ent(it.cant_facturas)}</td>
+          <td style="text-align:center;">
+            <button type="button" class="btn btn-sm" data-bot-preview="${esc(it.id)}" ${it.mensaje ? "" : "disabled"} style="font-size:11px;">Ver mensaje</button>
+          </td>
+          <td style="text-align:center;">
+            <span class="badge-bot-estado ${esc(estadoCls)}" title="${esc(bi?.detalle || estadoTxt)}">${esc(estadoTxt)}</span>
+          </td>
+        </tr>`;
+      }).join("") || `<tr><td colspan="7" style="text-align:center; padding:18px; color:var(--suave);">No hay destinatarios con este filtro.</td></tr>`;
+    }
+
+    const visValidos = visibles.filter((it) => it.valido);
+    const visSel = visValidos.filter((it) => botUi.sel.has(it.id)).length;
+    const totalSel = validos.filter((it) => botUi.sel.has(it.id)).length;
+    if ($("bot-total-validos")) $("bot-total-validos").textContent = ent(validos.length);
+    if ($("bot-conteo-sel")) $("bot-conteo-sel").textContent = `${ent(totalSel)} seleccionados`;
+    const chkTodos = $("chk-bot-todos");
+    if (chkTodos) {
+      chkTodos.checked = visValidos.length > 0 && visSel === visValidos.length;
+      chkTodos.indeterminate = visSel > 0 && visSel < visValidos.length;
+    }
+  }
+
+  async function abrirModalEjecutorBot(tipoInicial = null) {
+    if (!esAdmin()) return;
+    if (tipoInicial === "asesores" || tipoInicial === "analistas") botUi.tipo = tipoInicial;
+    botUi.modo = estado.modoMasivo === "todas" ? "todas" : "vencidas";
+    inicializarSeleccionBot();
+    if ($("bot-msg-preview-box")) $("bot-msg-preview-box").hidden = true;
+    pintarTablaEjecutorBot();
+    $("modal-ejecutor-bot").hidden = false;
+    await consultarEstadoBridgeBot(true);
+  }
+
+  function cerrarModalEjecutorBot() {
+    $("modal-ejecutor-bot").hidden = true;
+    if (botUi.pollTimer && !botUi.bridgeEstado?.corriendo) {
+      clearInterval(botUi.pollTimer);
+      botUi.pollTimer = null;
+    }
+  }
+
+  $("btn-abrir-ejecutor-bot")?.addEventListener("click", () => abrirModalEjecutorBot("asesores"));
+  $("btn-abrir-ejecutor-bot-masivo")?.addEventListener("click", () => {
+    cerrarModalMasivo();
+    abrirModalEjecutorBot("asesores");
+  });
+  $("btn-abrir-ejecutor-bot-analistas")?.addEventListener("click", () => {
+    cerrarModalMasivo();
+    abrirModalEjecutorBot("analistas");
+  });
+  $("btn-cerrar-ejecutor-bot")?.addEventListener("click", cerrarModalEjecutorBot);
+  $("modal-ejecutor-bot")?.addEventListener("click", (e) => {
+    if (e.target.id === "modal-ejecutor-bot") cerrarModalEjecutorBot();
+  });
+
+  document.addEventListener("click", (e) => {
+    const bt = e.target.closest("[data-bot-tipo]");
+    if (bt) {
+      botUi.tipo = bt.dataset.botTipo;
+      inicializarSeleccionBot();
+      pintarTablaEjecutorBot();
+      return;
+    }
+    const bm = e.target.closest("[data-bot-modo]");
+    if (bm) {
+      botUi.modo = bm.dataset.botModo;
+      inicializarSeleccionBot();
+      pintarTablaEjecutorBot();
+      return;
+    }
+    const bd = e.target.closest("[data-bot-dry]");
+    if (bd) {
+      botUi.dryRun = bd.dataset.botDry === "true";
+      pintarTablaEjecutorBot();
+      if (botUi.bridgeOnline) actualizarUIBridgeBot(botUi.bridgeEstado);
+    }
+  });
+
+  $("bot-filtro-txt")?.addEventListener("input", (e) => {
+    botUi.filtro = e.target.value || "";
+    pintarTablaEjecutorBot();
+  });
+
+  $("chk-bot-omitir-enviados")?.addEventListener("change", (e) => {
+    botUi.omitirEnviados = e.target.checked;
+    inicializarSeleccionBot();
+    pintarTablaEjecutorBot();
+  });
+
+  $("chk-bot-todos")?.addEventListener("change", (e) => {
+    const marcar = e.target.checked;
+    const filtroClean = claveDirectorio(botUi.filtro);
+    botUi.itemsActuales.forEach((it) => {
+      if (!it.valido) return;
+      if (botUi.omitirEnviados && it.enviado_hoy) return;
+      if (filtroClean && !claveDirectorio(`${it.zona} ${it.destinatario} ${it.telefono_raw}`).includes(filtroClean)) return;
+      if (marcar) botUi.sel.add(it.id);
+      else botUi.sel.delete(it.id);
+    });
+    pintarTablaEjecutorBot();
+  });
+
+  $("tbody-ejecutor-bot")?.addEventListener("change", (e) => {
+    const chk = e.target.closest(".chk-bot-item");
+    if (!chk) return;
+    const id = chk.dataset.botId;
+    if (chk.checked) botUi.sel.add(id);
+    else botUi.sel.delete(id);
+    pintarTablaEjecutorBot();
+  });
+
+  $("tbody-ejecutor-bot")?.addEventListener("click", (e) => {
+    const btnPrev = e.target.closest("[data-bot-preview]");
+    if (!btnPrev) return;
+    const id = btnPrev.dataset.botPreview;
+    const item = botUi.itemsActuales.find((x) => x.id === id);
+    if (!item) return;
+    $("bot-preview-titulo").textContent = `Para: ${item.destinatario} (${item.telefono_raw || "Sin tel."}) · ${item.cant_facturas} factura(s)`;
+    $("bot-preview-texto").textContent = item.mensaje || "";
+    $("bot-msg-preview-box").hidden = false;
+  });
+
+  $("btn-bot-cerrar-preview")?.addEventListener("click", () => {
+    $("bot-msg-preview-box").hidden = true;
+  });
+
+  $("btn-bot-copiar-preview")?.addEventListener("click", async () => {
+    const txt = $("bot-preview-texto")?.textContent || "";
+    if (!txt) return;
+    await navigator.clipboard.writeText(txt);
+    aviso("Mensaje de vista previa copiado al portapapeles");
+  });
+
+  $("btn-bot-reconectar")?.addEventListener("click", async () => {
+    const d = await consultarEstadoBridgeBot(false);
+    if (d) aviso("Puente del Bot conectado y listo.");
+  });
+
+  $("btn-bot-abrir-wa")?.addEventListener("click", async () => {
+    try {
+      const r = await fetch(`${BOT_BRIDGE_URL}/abrir-whatsapp`, { method: "POST" });
+      const d = await r.json();
+      aviso(d.mensaje || "Abriendo WhatsApp Web para el Bot...");
+      setTimeout(() => consultarEstadoBridgeBot(true), 1200);
+    } catch {
+      aviso("Primero ejecuta 0 - CONECTAR BOT EN PAGINA WEB.bat en tu PC.");
+    }
+  });
+
+  $("btn-ejecutor-exportar-json")?.addEventListener("click", () => {
+    const seleccionados = botUi.itemsActuales.filter((it) => it.valido && botUi.sel.has(it.id));
+    const omitidos = botUi.itemsActuales.filter((it) => !it.valido).map((it) => `${it.destinatario} (${it.motivo_omitido})`);
+    descargarPayloadColaBot(seleccionados, botUi.tipo, botUi.modo, omitidos);
+  });
+
+  $("btn-ejecutor-iniciar")?.addEventListener("click", async () => {
+    const envios = botUi.itemsActuales.filter((it) => it.valido && botUi.sel.has(it.id));
+    if (envios.length === 0) {
+      aviso("Marca al menos un destinatario válido antes de iniciar el Bot.");
+      return;
+    }
+    try {
+      const r = await fetch(`${BOT_BRIDGE_URL}/iniciar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ envios, dry_run: botUi.dryRun, min_delay: 7, max_delay: 12 }),
+      });
+      const data = await r.json();
+      if (!r.ok) {
+        aviso(data.error || "No se pudo iniciar el Bot.");
+        return;
+      }
+      actualizarUIBridgeBot(data);
+      pintarTablaEjecutorBot();
+      if (botUi.pollTimer) clearInterval(botUi.pollTimer);
+      botUi.pollTimer = setInterval(() => consultarEstadoBridgeBot(true), 1000);
+      aviso(`Bot iniciado para ${envios.length} destinatario(s).`);
+    } catch {
+      aviso("Conecta primero el puente local ejecutando: 0 - CONECTAR BOT EN PAGINA WEB.bat");
+    }
+  });
+
+  $("btn-ejecutor-detener")?.addEventListener("click", async () => {
+    try {
+      await fetch(`${BOT_BRIDGE_URL}/detener`, { method: "POST" });
+      aviso("Deteniendo cola del Bot...");
+      await consultarEstadoBridgeBot(true);
+    } catch {}
   });
 
   iniciar().catch((err) => {
