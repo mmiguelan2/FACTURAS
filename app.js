@@ -13,9 +13,10 @@
 
   const cargarCanalWa = () => {
     try {
-      return localStorage.getItem(STORAGE_KEY_WA_CANAL) === "web_whatsapp" ? "web_whatsapp" : "wa_me";
+      const g = localStorage.getItem(STORAGE_KEY_WA_CANAL);
+      return g === "wa_me" ? "wa_me" : "web_whatsapp";
     } catch {
-      return "wa_me";
+      return "web_whatsapp";
     }
   };
   const guardarCanalWa = (canal) => {
@@ -1932,9 +1933,9 @@
   // ---------- PAPELERA INTERNA DE FACTURAS (LOCAL + SUPABASE COMPARTIDA) ----------
   async function cargarPapeleraRemota() {
     try {
-      const filas = await todo("papelera_facturas", "factura");
+      const filas = await todo("papelera_facturas", "*");
       estado.papelera = new Set(
-        (filas || []).map((r) => String(r.factura || "").trim()).filter(Boolean)
+        (filas || []).map((r) => String(r.factura_id ?? r.factura ?? "").trim()).filter(Boolean)
       );
       guardarPapelera(estado.papelera);
       estado.papeleraNubeActiva = true;
@@ -1949,11 +1950,11 @@
     try {
       const usuario = estado.perfil?.nombre || "ADMIN";
       const filas = listaNumeros.map((num) => ({
-        factura: String(num).trim(),
-        usuario
+        factura_id: String(num).trim(),
+        movido_por: usuario
       }));
       for (let i = 0; i < filas.length; i += 200) {
-        const { error } = await sb.from("papelera_facturas").upsert(filas.slice(i, i + 200), { onConflict: "factura" });
+        const { error } = await sb.from("papelera_facturas").upsert(filas.slice(i, i + 200), { onConflict: "factura_id" });
         if (error) throw error;
       }
       estado.papeleraNubeActiva = true;
@@ -1969,7 +1970,7 @@
     if (!esAdmin() || !listaNumeros || listaNumeros.length === 0) return false;
     try {
       for (let i = 0; i < listaNumeros.length; i += 200) {
-        const { error } = await sb.from("papelera_facturas").delete().in("factura", listaNumeros.slice(i, i + 200));
+        const { error } = await sb.from("papelera_facturas").delete().in("factura_id", listaNumeros.slice(i, i + 200));
         if (error) throw error;
       }
       estado.papeleraNubeActiva = true;
@@ -3207,6 +3208,8 @@
   });
 
   function generarReporteAnalista(analistaNombre, listaPersonalizada = null) {
+    const corp = (C.WHATSAPP_CORPORATIVO || "").trim();
+    const empresa = (C.EMPRESA || "BEVAL").toUpperCase();
     const sinRet = Array.isArray(listaPersonalizada)
       ? listaPersonalizada.filter((f) => f.estado === "SIN RETENCION" && (!analistaNombre || f.analista === analistaNombre))
       : obtenerFacturasActivas().filter((f) => f.estado === "SIN RETENCION" && f.analista === analistaNombre);
@@ -3242,43 +3245,46 @@
     const fechaHoy = new Date().toLocaleDateString("es-VE");
 
     let lineas = [];
-    lineas.push(`*COMERCIALIZADORA BEVAL, C.A.*`);
-    lineas.push(`*CONTROL DE RETENCIONES IVA 75%*`);
+    lineas.push(`*${empresa}*`);
+    lineas.push(`*CONTROL DE RETENCIONES DE IVA (75%)*`);
     lineas.push(`Fecha de corte: ${fechaHoy}`);
     lineas.push(``);
-    lineas.push(`Hola *${analistaNombre}*, te compartimos el resumen de retenciones pendientes (${zonasOrdenadas.length} zona(s)):`);
+    lineas.push(`Estimada(o) *${analistaNombre}*, te compartimos el resumen de retenciones pendientes (${zonasOrdenadas.length} zona(s)):`);
     lineas.push(``);
-    lineas.push(`*RESUMEN DE ZONAS:*`);
-    lineas.push(`• Facturas pendientes por retención: ${totalFacturas}`);
-    lineas.push(`• Facturas vencidas: ${totalVencidas}`);
-    lineas.push(`• Retención 75% estimada por cobrar: $${usd(totalEstimado)} USD`);
+    lineas.push(`*RESUMEN GENERAL:*`);
+    lineas.push(`• Facturas pendientes por retención: *${totalFacturas}*`);
+    lineas.push(`• Facturas vencidas: *${totalVencidas}*`);
+    lineas.push(`• Retención 75% estimada por cobrar: *$${usd(totalEstimado)} USD*`);
     if (totalVencido > 0) {
-      lineas.push(`• Monto en mora vencida: $${usd(totalVencido)} USD`);
+      lineas.push(`• Monto en mora vencida: *$${usd(totalVencido)} USD*`);
     }
     lineas.push(``);
     lineas.push(`*DESGLOSE POR ZONA Y ASESOR:*`);
     zonasOrdenadas.forEach((zm) => {
       const vendsStr = Array.from(zm.vendedores).join(", ") || "Asesor";
-      lineas.push(`• *${zm.zona}* (${vendsStr}): ${zm.facturas} facturas | Ret. $${usd(zm.estimado)} USD${zm.vencidas > 0 ? ` (${zm.vencidas} vencidas)` : ""}`);
+      lineas.push(`• *${zm.zona}* (${vendsStr}): ${zm.facturas} factura(s) | Ret. *$${usd(zm.estimado)} USD*${zm.vencidas > 0 ? ` (${zm.vencidas} vencida(s))` : ""}`);
     });
-    if (Array.isArray(listaPersonalizada) && totalFacturas > 0 && totalFacturas <= 25) {
+    if (Array.isArray(listaPersonalizada) && totalFacturas > 0) {
       lineas.push(``);
-      lineas.push(`*DETALLE DE FACTURAS:*`);
+      lineas.push(`*DETALLE COMPLETO DE FACTURAS (${totalFacturas}):*`);
       sinRet.forEach((f) => {
         const dv = Number(f.dias_vencida) || 0;
-        const estTxt = dv > 0 ? `${dv}d vencida` : "Al día";
-        lineas.push(`• Fact. ${f.factura} | ${f.razon_social} | $${usd(obtenerMontoRetencionFactura(f))} USD (${estTxt})`);
+        const estTxt = dv > 0 ? `*Vencida (${dv}d)*` : "Al día";
+        lineas.push(`• *Fact. ${f.factura}* | ${f.razon_social} | Est. Ret: *$${usd(obtenerMontoRetencionFactura(f))} USD* — ${estTxt}`);
       });
     }
     lineas.push(``);
-    lineas.push(`*Gestión requerida:* Por favor coordinar con los asesores el seguimiento y la carga de comprobantes pendientes para asegurar el cumplimiento de la meta.`);
+    lineas.push(`Por favor coordinar con los asesores el seguimiento y la carga de comprobantes pendientes.`);
     lineas.push(``);
-    lineas.push(`_Comercializadora Beval, C.A. - Departamento de Cobranzas_`);
+    lineas.push(`Atentamente,`);
+    lineas.push(`*${empresa}* · Dpto. de Cobranzas${corp ? ` | ${corp}` : ""}`);
 
     return lineas.join("\n");
   }
 
   function generarMacroReporteAnalistas() {
+    const corp = (C.WHATSAPP_CORPORATIVO || "").trim();
+    const empresa = (C.EMPRESA || "BEVAL").toUpperCase();
     const lista = obtenerResumenAnalistas();
     const fechaHoy = new Date().toLocaleDateString("es-VE");
     const totalFacturas = lista.reduce((s, a) => s + a.facturasSinRet, 0);
@@ -3286,21 +3292,21 @@
     const totalEstimado = lista.reduce((s, a) => s + a.estimadoSinRet, 0);
 
     let lineas = [];
-    lineas.push(`*COMERCIALIZADORA BEVAL, C.A.*`);
-    lineas.push(`*MACRO-REPORTE GERENCIAL: RETENCIONES IVA 75%*`);
+    lineas.push(`*${empresa}*`);
+    lineas.push(`*MACRO-REPORTE GERENCIAL: RETENCIONES IVA (75%)*`);
     lineas.push(`Fecha de corte: ${fechaHoy}`);
     lineas.push(``);
     lineas.push(`*TOTALES GENERALES:*`);
-    lineas.push(`• Facturas pendientes por retención: ${totalFacturas}`);
-    lineas.push(`• Facturas vencidas en mora: ${totalVencidas}`);
-    lineas.push(`• Cartera retención 75% objetivo: $${usd(totalEstimado)} USD`);
+    lineas.push(`• Facturas pendientes por retención: *${totalFacturas}*`);
+    lineas.push(`• Facturas vencidas en mora: *${totalVencidas}*`);
+    lineas.push(`• Cartera retención 75% objetivo: *$${usd(totalEstimado)} USD*`);
     lineas.push(``);
     lineas.push(`*CONSOLIDADO POR ANALISTA DE COBRANZAS:*`);
     lista.forEach((a) => {
-      lineas.push(`• *${a.nombre}* (${a.zonas.length} zonas): ${a.facturasSinRet} facturas | Ret. $${usd(a.estimadoSinRet)} USD | ${a.vencidasSinRet} vencidas | Cobrado: ${a.pctCobrado}%`);
+      lineas.push(`• *${a.nombre}* (${a.zonas.length} zonas): ${a.facturasSinRet} facturas | Ret. *$${usd(a.estimadoSinRet)} USD* | ${a.vencidasSinRet} vencidas | Cobrado: ${a.pctCobrado}%`);
     });
     lineas.push(``);
-    lineas.push(`_Comercializadora Beval, C.A. - Gerencia de Cobranzas y Finanzas_`);
+    lineas.push(`_${empresa} · Gerencia de Cobranzas y Finanzas${corp ? ` | ${corp}` : ""}_`);
     return lineas.join("\n");
   }
 
@@ -3312,16 +3318,13 @@
       await navigator.clipboard.writeText(texto);
     } catch {}
 
-    const textoUrl = texto.length > 1800
-      ? `${texto.slice(0, 1750)}\n\n_(Reporte completo copiado al portapapeles, presiona Ctrl+V si deseas pegarlo íntegro)_`
-      : texto;
-    const url = construirUrlWhatsApp(tel, textoUrl);
+    const url = construirUrlWhatsApp(tel, texto);
 
     window.open(url, "_blank", "noopener");
     estado.wsAnalistasEnviados.add(analistaNombre);
     actualizarModalAnalistas();
     renderizarVistaAnalistas();
-    aviso(`Reporte de ${analistaNombre} abierto en WhatsApp`);
+    aviso(`Reporte completo de ${analistaNombre} abierto en WhatsApp`);
   }
 
   function renderizarVistaAnalistas() {
@@ -3483,7 +3486,7 @@
     // Título Principal
     ctx.fillStyle = "#ffffff";
     ctx.font = "bold 20px 'Inter', sans-serif, Arial";
-    ctx.fillText("DISTRIBUIDORA BEVAL, C.A.", padding, 38);
+    ctx.fillText((C.EMPRESA || "BEVAL").toUpperCase(), padding, 38);
 
     // Subtítulo según modo
     ctx.fillStyle = esSoloVencidas ? "#f87171" : "#a3b018";
@@ -3589,6 +3592,9 @@
     const zonaAsesor = listaTotal[0]?.zona || "";
     const v = buscarVendedor(cod, null, zonaAsesor);
     const nombreAsesor = v?.nombre || cod || "Asesor Comercial";
+    const empresa = (C.EMPRESA || "BEVAL").toUpperCase();
+    const corp = (C.WHATSAPP_CORPORATIVO || "").trim();
+    const firma = `\n\nAtentamente,\n*${empresa}* · Dpto. de Cobranzas${corp ? ` | ${corp}` : ""}`;
 
     if (soloVencidas) {
       // Filtrar estricto: ÚNICAMENTE facturas vencidas (dias_vencida > 0)
@@ -3596,21 +3602,20 @@
       const cantVencidas = facturasVencidas.length;
       const totalEstimado = facturasVencidas.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
 
-      // Detalle exclusivo de vencidas: texto limpio sin emojis que se rompan en enlaces WhatsApp
+      // Detalle completo de vencidas con formato ejecutivo limpio
       const lineasDetalle = facturasVencidas.map((f) => {
         const diasV = Number(f.dias_vencida) || 0;
-        return `• Fact. ${f.factura} | ${f.razon_social} | Est. Ret: $${usd(obtenerMontoRetencionFactura(f))} USD (${diasV}d vencida)`;
+        return `• *Fact. ${f.factura}* | ${f.razon_social} | Est. Ret: *$${usd(obtenerMontoRetencionFactura(f))} USD* — Vencida (${diasV}d)`;
       });
 
-      return `*DISTRIBUIDORA BEVAL, C.A.*\n` +
+      return `*${empresa}*\n` +
         `*RECORDATORIO DE RETENCIÓN DE IVA — FACTURAS VENCIDAS*\n\n` +
         `Estimado(a) *${nombreAsesor}*${zonaAsesor ? ` (Zona ${zonaAsesor})` : ""}:\n\n` +
-        `Presentas un total de *${cantVencidas} FACTURA(S) VENCIDA(S)* pendientes de entrega de comprobante de retención de IVA, por un monto estimado a recuperar de *$${usd(totalEstimado)} USD*.\n\n` +
-        `*DETALLE DE FACTURAS VENCIDAS:*\n` +
+        `Reciba un cordial saludo. Presenta un total de *${cantVencidas} factura(s) vencida(s)* pendientes por entrega de comprobante de retención de IVA, por un monto estimado de *$${usd(totalEstimado)} USD*.\n\n` +
+        `*DETALLE DE FACTURAS VENCIDAS (${cantVencidas}):*\n` +
         `${lineasDetalle.join("\n")}\n\n` +
-        `_Te adjunto la imagen oficial con el estado de cuenta de las facturas vencidas._\n` +
-        `Por favor gestionar los comprobantes con tus clientes a la brevedad posible.\n` +
-        `¡Muchas gracias por tu apoyo!`;
+        `Agradecemos gestionar los comprobantes con sus clientes a la brevedad posible.` +
+        firma;
     } else {
       const cantFacturas = listaTotal.length;
       const totalEstimado = listaTotal.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
@@ -3618,22 +3623,21 @@
 
       const lineasDetalle = listaTotal.map((f) => {
         const diasV = Number(f.dias_vencida) || 0;
-        const estadoV = diasV > 0 ? ` — *VENCIDA (${diasV}d)*` : ` — Al día`;
-        return `• Fact. ${f.factura} | ${f.razon_social} | Est. Ret: $${usd(obtenerMontoRetencionFactura(f))} USD${estadoV}`;
+        const estadoV = diasV > 0 ? ` — *Vencida (${diasV}d)*` : ` — Al día`;
+        return `• *Fact. ${f.factura}* | ${f.razon_social} | Est. Ret: *$${usd(obtenerMontoRetencionFactura(f))} USD*${estadoV}`;
       });
 
-      return `*DISTRIBUIDORA BEVAL, C.A.*\n` +
+      return `*${empresa}*\n` +
         `*ESTADO DE CUENTA DE RETENCIONES DE IVA — CARTERA COMPLETA*\n\n` +
         `Estimado(a) *${nombreAsesor}*${zonaAsesor ? ` (Zona ${zonaAsesor})` : ""}:\n\n` +
-        `Compartimos el resumen de tu cartera de retenciones de IVA pendientes:\n` +
+        `Reciba un cordial saludo. Compartimos el resumen completo de su cartera de retenciones de IVA pendientes:\n` +
         `• Facturas pendientes: *${cantFacturas}*\n` +
         `• De las cuales vencidas: *${cantVencidasTotal}*\n` +
         `• Monto estimado retención: *$${usd(totalEstimado)} USD*\n\n` +
-        `*DETALLE COMPLETO DE FACTURAS:*\n` +
+        `*DETALLE COMPLETO DE FACTURAS (${cantFacturas}):*\n` +
         `${lineasDetalle.join("\n")}\n\n` +
-        `_Te adjunto la imagen oficial con el estado de cuenta._\n` +
-        `Agradecemos tu oportuna gestión con cada cliente.\n` +
-        `¡Éxito en la cobranza!`;
+        `Agradecemos su oportuna gestión con cada cliente.` +
+        firma;
     }
   }
 
@@ -3702,7 +3706,6 @@
     }
 
     const textoMsg = mensaje(cod, lista, soloVencidas);
-    const totalEstimado = lista.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
 
     // 1. Copiar imagen al portapapeles (y solo descargar PNG si el navegador no soporta copiar imagen)
     const { copiadaAlPortapapeles } = await copiarODescargarImagenCobranza(v.nombre || cod, lista, soloVencidas, false);
@@ -3712,28 +3715,20 @@
       } catch (err) {}
     }
 
-    // 2. Evitar truncado de URL en listas largas (> 1800 chars) manteniendo resumen limpio en el link
-    const textoUrl = textoMsg.length > 1800
-      ? `*DISTRIBUIDORA BEVAL, C.A.*\n` +
-        `*${soloVencidas ? "RECORDATORIO DE RETENCIÓN — VENCIDAS" : "ESTADO DE CUENTA DE RETENCIONES"}*\n\n` +
-        `Estimado(a) *${v.nombre || cod}*${zonaV ? ` (Zona ${zonaV})` : ""}:\n` +
-        `Tienes *${lista.length} factura(s)* pendientes por un estimado de *$${usd(totalEstimado)} USD*.\n\n` +
-        `_Te adjunto la imagen oficial con el detalle completo._`
-      : textoMsg;
-
+    // 2. Enviar el mensaje completo con TODAS las facturas en la URL (sin recortar el listado)
     let tel = (v?.telefono || "").replace(/\D/g, "");
     if (!tel && zonaV) {
       const fallbackV = buscarVendedor(zonaV, null, zonaV);
       tel = (fallbackV?.telefono || "").replace(/\D/g, "");
     }
-    const url = construirUrlWhatsApp(tel, textoUrl);
+    const url = construirUrlWhatsApp(tel, textoMsg);
     window.open(url, "_blank", "noopener");
     marcarWsEnviado(cod);
 
     if (tel) {
       aviso(copiadaAlPortapapeles
-        ? `WhatsApp abierto para ${v.nombre || cod} (${lista.length} facturas). Pega la imagen con Ctrl+V si deseas adjuntarla.`
-        : `WhatsApp abierto para ${v.nombre || cod} (${lista.length} facturas). Imagen descargada.`);
+        ? `WhatsApp abierto para ${v.nombre || cod} con las ${lista.length} facturas. Pega la imagen con Ctrl+V si deseas adjuntarla.`
+        : `WhatsApp abierto para ${v.nombre || cod} con las ${lista.length} facturas. Imagen descargada.`);
     } else {
       aviso(`WhatsApp abierto para elegir contacto de ${v.nombre || cod} (${lista.length} facturas).`);
     }
@@ -3805,15 +3800,17 @@
       ? `Selección manual (${ent(totalCount)})`
       : (fZona ? `Zona ${esc(fZona)} · ${ent(totalCount)} fact.` : `${ent(totalCount)} fact. filtradas`);
 
+    const corp = (C.WHATSAPP_CORPORATIVO || "").trim();
+    const corpTxt = corp ? ` · Emisor: ${esc(corp)}` : "";
     barra.innerHTML = `
       <div class="envio-rapido-info">
         <span class="envio-rapido-tag">Envío directo</span>
         <span>${partesInfo.join(" &bull; ")}</span>
-        <span style="color: var(--tx-3);">(${etiquetaAlcance})</span>
+        <span style="color: var(--tx-3);">(${etiquetaAlcance}${corpTxt})</span>
       </div>
       <div class="envio-rapido-acciones">
         ${botones.join("")}
-        <button type="button" class="btn btn-sm" data-wa-canal="${estado.canalWa === "web_whatsapp" ? "wa_me" : "web_whatsapp"}" title="Alternar entre WhatsApp Web en el navegador (ideal para línea corporativa) y App / wa.me">
+        <button type="button" class="btn btn-sm" data-wa-canal="${estado.canalWa === "web_whatsapp" ? "wa_me" : "web_whatsapp"}" title="WhatsApp Web abre en tu navegador donde tienes la línea corporativa ${esc(corp)}">
           ${estado.canalWa === "web_whatsapp" ? "Vía: WhatsApp Web" : "Vía: wa.me"}
         </button>
       </div>`;
@@ -5462,7 +5459,8 @@
     const v = asesorEditandoCred.v;
     const urlApp = window.location.href.split("?")[0].split("#")[0];
 
-    const texto = `*DISTRIBUIDORA BEVAL, C.A.*
+    const empresa = (C.EMPRESA || "BEVAL").toUpperCase();
+    const texto = `*${empresa}*
 Hola *${v.nombre || asesorEditandoCred.cod}*, aquí tienes tus datos de acceso al sistema de cobranzas y retenciones:
 
 *Enlace:* ${urlApp}

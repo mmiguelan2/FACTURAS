@@ -4,7 +4,8 @@ window.APP_CONFIG = {
   SUPABASE_KEY: "sb_publishable_tf179y8v8vzpxFayXcZXKA_FWZHeVpD",
   GOOGLE_SHEET_CSV_URL: "https://docs.google.com/spreadsheets/d/1Jf5oSCIGX7wKNswlpsea8mWDRqa2DYgKYVuNN5sqH6w/export?format=csv&gid=0",
   GOOGLE_SHEET_URL: "https://docs.google.com/spreadsheets/d/1Jf5oSCIGX7wKNswlpsea8mWDRqa2DYgKYVuNN5sqH6w/edit?gid=0#gid=0",
-  EMPRESA: "Beval",
+  EMPRESA: "BEVAL",
+  WHATSAPP_CORPORATIVO: "+58 412-0241478",
   // =========================================================================
   // SISTEMA DE CONTRASEÑAS SENCILLAS PARA ASESORES COMERCIALES:
   // 1. En Excel / Google Sheets: Puedes agregar una columna llamada "CLAVE" 
