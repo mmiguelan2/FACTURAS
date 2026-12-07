@@ -59,8 +59,8 @@
     </div>
 
     <div class="lg-marca-pie">
-      <span>Beval</span>
-      <span>Portal de Cobranzas</span>
+      <span>Comercializadora Beval, C.A.</span>
+      <span>Grupo Mayoreo</span>
     </div>
   </aside>
 
@@ -225,7 +225,7 @@
       <div class="vendor-hero-perfil">
         <div class="vendor-hero-pill">
           <span class="punto-verde-pulsante"></span>
-          <span id="vh-tag">Asesor Comercial Beval</span>
+          <span id="vh-tag">Asesor Comercial Softland</span>
         </div>
         <h2 id="vh-nombre" class="vendor-hero-nombre">—</h2>
         <div id="vh-sub" class="vendor-hero-sub">—</div>
@@ -548,7 +548,7 @@
       <div class="acciones" style="flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;">
         <div class="acciones-info-wrap">
           <span id="conteo-papelera" style="font-weight: 700; color: var(--texto); font-size: 14px;">0 factura(s) en papelera</span>
-          <span class="pista-procesar">Control interno de la app: estas facturas no cuentan en porcentajes, semáforos ni mensajes (no modifica Google Sheets).</span>
+          <span class="pista-procesar" id="papelera-sync-estado">Control interno de la app: estas facturas no cuentan en porcentajes, semáforos ni mensajes (no modifica Google Sheets).</span>
         </div>
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
           <input type="text" id="filtro-papelera" class="input-moderno" placeholder="Buscar factura, cliente o asesor en papelera..." style="width: 300px; max-width: 100%; padding-left: 14px;" />
@@ -614,6 +614,10 @@
           <div class="modo-pills-wrap">
             <button type="button" class="btn-modo-pill activa" id="btn-modo-vencidas" data-modo="vencidas">Solo Facturas Vencidas</button>
             <button type="button" class="btn-modo-pill" id="btn-modo-todas" data-modo="todas">Cartera Completa (Todas)</button>
+          </div>
+          <div class="modo-pills-wrap" style="margin-left: auto;" title="Usa WhatsApp Web si tienes tu línea corporativa abierta en el navegador y tu personal en la app de escritorio">
+            <button type="button" class="btn-modo-pill activa" data-wa-canal="wa_me">App / wa.me</button>
+            <button type="button" class="btn-modo-pill" data-wa-canal="web_whatsapp">WhatsApp Web (Navegador)</button>
           </div>
         </div>
 
@@ -975,7 +979,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script src="config.js?v=beval2"></script>
-<script src="app.js?v=beval3"></script>
+<script src="app.js?v=beval2"></script>
 <script src="ui.js?v=5"></script>
 </body>
 </html>

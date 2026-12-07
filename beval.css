@@ -1406,6 +1406,7 @@ tr:hover .btn-fila-papelera,
   box-shadow: var(--sombra-3) !important;
   animation: avisoEntrar .45s var(--resorte) !important;
   z-index: 300 !important;
+  pointer-events: none;
 }
 .aviso::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--lima); flex-shrink: 0; box-shadow: 0 0 0 4px rgba(204, 219, 42, .2); }
 
