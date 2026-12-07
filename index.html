@@ -984,12 +984,12 @@
 
 <!-- Modal Actualizador de Vendedores (Ingresos y Egresos por Excel) -->
 <div id="modal-excel-vendedores" class="modal-backdrop" hidden>
-  <div class="modal-caja" style="max-width: 960px; max-height: 92vh; display: flex; flex-direction: column;">
+  <div class="modal-caja" style="max-width: 1040px; max-height: 92vh; display: flex; flex-direction: column;">
     <div class="modal-header">
       <div class="modal-titulos">
-        <div class="badge-modal">Directorio Comercial &bull; Ingresos y Egresos</div>
-        <h3>Actualizador de Asesores desde Excel</h3>
-        <p>Sube tu plantilla Excel (.xlsx / .csv) para registrar nuevos ingresos, marcar egresados o reasignar zonas al analista/reemplazo.</p>
+        <div class="badge-modal">Directorio Comercial &bull; Ingresos, Egresos y Vacantes</div>
+        <h3>Actualizador de Representantes y Teléfonos desde Excel</h3>
+        <p>Sube tu archivo maestro de Ventas (.xlsx / .xls / .csv). Detecta cambios por Zona, registra ingresos/reemplazos y asigna zonas en <strong>VACANTE</strong> a su Supervisor de Ventas.</p>
       </div>
       <button type="button" class="btn-cerrar-modal" id="btn-cerrar-excel-vend" title="Cerrar ventana [ESC]" aria-label="Cerrar ventana">
         <svg class="ico-cerrar-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1013,12 +1013,35 @@
       <div class="excel-acciones-top">
         <label class="excel-dropzone" id="drop-excel-vend" for="input-excel-vendedores">
           <input type="file" id="input-excel-vendedores" accept=".xlsx,.xls,.csv" hidden />
-          <strong>Seleccionar o arrastrar Excel (.xlsx / .xls / .csv)</strong>
-          <span>Columnas sugeridas: Codigo, Zona, Nombre, Telefono, Estado (ACTIVO / EGRESADO), Destino_Egreso (ANALISTA / REEMPLAZO / OMITIR), Reemplazo_Nombre, Reemplazo_Telefono, Analista_Asignado</span>
+          <strong>Seleccionar o arrastrar tu Excel (.xlsx / .xls / .csv)</strong>
+          <span>Compatible directo con tu maestro de ventas (<em>Zona, Representante de Ventas, Supervisor de Ventas, Ejecutivo de Crédito y Cobranza, Teléfono 1, CÓDIGO VENDEDOR</em>) o plantilla simple. Donde diga <strong>VACANTE</strong> tomará automáticamente al Supervisor de Ventas (y su teléfono configurado).</span>
         </label>
         <div style="display: flex; flex-direction: column; gap: 8px;">
-          <button type="button" class="btn primario" id="btn-descargar-plantilla-vend">Descargar Plantilla Excel (.xlsx)</button>
-          <button type="button" class="btn btn-secundario" id="btn-nuevo-ingreso-manual">+ Registrar Ingreso Manual</button>
+          <button type="button" class="btn primario" id="btn-descargar-plantilla-vend">Descargar Plantilla (.xlsx)</button>
+          <button type="button" class="btn btn-secundario" id="btn-nuevo-ingreso-manual">+ Agregar / Editar Representante</button>
+          <button type="button" class="btn" id="btn-editar-supervisores">Teléfonos de Supervisores</button>
+        </div>
+      </div>
+
+      <div id="panel-supervisores-wrap" class="excel-preview-wrap" style="margin-bottom: 14px;" hidden>
+        <div class="excel-preview-bar">
+          <span>Directorio de Supervisores de Ventas (usados cuando una zona está VACANTE)</span>
+          <div style="display: flex; gap: 8px;">
+            <button type="button" class="btn btn-sm btn-secundario" id="btn-agregar-supervisor">+ Agregar Supervisor</button>
+            <button type="button" class="btn btn-sm" id="btn-cerrar-supervisores">Ocultar</button>
+          </div>
+        </div>
+        <div class="masivo-tabla-scroll-wrap" style="max-height: 185px;">
+          <table class="tabla-credenciales" id="tabla-supervisores-dir">
+            <thead>
+              <tr>
+                <th>Supervisor de Ventas</th>
+                <th style="width: 170px;">Teléfono WhatsApp</th>
+                <th style="width: 140px; text-align: center;">Acción</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
         </div>
       </div>
 

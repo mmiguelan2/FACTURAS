@@ -253,6 +253,85 @@
     }
   };
 
+  // ---------- TELÉFONOS DE SUPERVISORES DE VENTAS (PARA ZONAS VACANTES) ----------
+  const STORAGE_KEY_SUPERVISORES = "beval_telefonos_supervisores_v1";
+
+  const normalizarTelefonoMostrar = (tel) => {
+    const raw = String(tel ?? "").trim();
+    if (!raw || /vacante|sin tel/i.test(raw)) return "";
+    let dig = raw.replace(/\D/g, "");
+    if (!dig) return "";
+    if (dig.length === 10 && dig.startsWith("4")) dig = "0" + dig;
+    if (dig.length === 12 && dig.startsWith("58")) dig = "0" + dig.slice(2);
+    if (dig.length === 11 && dig.startsWith("0")) {
+      return `${dig.slice(0, 4)}-${dig.slice(4)}`;
+    }
+    return raw;
+  };
+
+  const esValorVacante = (txt) => {
+    const t = String(txt ?? "").trim();
+    if (!t) return true;
+    return /^(vacante\b|por asignar|disponible|sin asignar|sin vendedor|n\/?a$)/i.test(t) || /\bvacante\b/i.test(t);
+  };
+
+  const cargarTelefonosSupervisores = () => {
+    const mapa = {};
+    (C.SUPERVISORES_DEFAULT || []).forEach((s) => {
+      if (s?.nombre) mapa[normalizarTexto(s.nombre)] = normalizarTelefonoMostrar(s.telefono || "");
+    });
+    try {
+      const g = localStorage.getItem(STORAGE_KEY_SUPERVISORES);
+      const obj = g ? JSON.parse(g) : {};
+      Object.entries(obj || {}).forEach(([k, v]) => {
+        mapa[normalizarTexto(k)] = normalizarTelefonoMostrar(v);
+      });
+    } catch {}
+    return mapa;
+  };
+
+  const guardarTelefonoSupervisor = (nombre, tel) => {
+    try {
+      const g = localStorage.getItem(STORAGE_KEY_SUPERVISORES);
+      const obj = g ? JSON.parse(g) : {};
+      const k = normalizarTexto(nombre);
+      if (!k) return;
+      const limpio = normalizarTelefonoMostrar(tel);
+      if (limpio) obj[k] = limpio;
+      else obj[k] = "";
+      localStorage.setItem(STORAGE_KEY_SUPERVISORES, JSON.stringify(obj));
+    } catch (e) {
+      console.warn("No se pudo guardar teléfono de supervisor:", e);
+    }
+  };
+
+  const obtenerTelefonoSupervisor = (nombre) => {
+    const k = normalizarTexto(nombre);
+    if (!k || esValorVacante(k)) return "";
+    const supMap = cargarTelefonosSupervisores();
+    if (supMap[k]) return supMap[k];
+    for (const [sn, st] of Object.entries(supMap)) {
+      if (st && (sn.includes(k) || k.includes(sn))) return st;
+    }
+    // Buscar respaldo en directorio de vendedores si el supervisor aparece allí con teléfono
+    const defList = C.VENDEDORES_DEFAULT || [];
+    for (const d of defList) {
+      const dn = normalizarTexto(d.nombre);
+      if (d.telefono && d.activo !== false && (dn === k || dn.includes(k) || k.includes(dn))) {
+        return normalizarTelefonoMostrar(d.telefono);
+      }
+    }
+    return "";
+  };
+
+  const obtenerListaSupervisores = () => {
+    const supMap = cargarTelefonosSupervisores();
+    return Object.entries(supMap)
+      .filter(([nom]) => nom && !esValorVacante(nom))
+      .map(([nombre, telefono]) => ({ nombre, telefono }))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+  };
+
   const guardarTelefonoAnalista = (nom, tel) => {
     try {
       const g = cargarTelefonosAnalistas();
@@ -516,12 +595,22 @@
     if (sClean && estado.directorioOverrides.has(sClean)) return estado.directorioOverrides.get(sClean);
     const zNorm = String(zonaOpcional || "").replace(/^Z0*/, "").toUpperCase();
     const codNorm = String(nomOcodigo || "").replace(/^Z0*/, "").toUpperCase();
-    for (const ov of estado.directorioOverrides.values()) {
-      const ovCod = String(ov.codigo || "").replace(/^Z0*/, "").toUpperCase();
-      const ovZona = String(ov.zona || "").replace(/^Z0*/, "").toUpperCase();
-      if (sClean && ov.clave === sClean) return ov;
-      if (codNorm && /^\d+$/.test(codNorm) && (ovCod === codNorm || ovZona === codNorm)) return ov;
-      if (zNorm && /^\d+$/.test(zNorm) && ovZona === zNorm) return ov;
+    const vals = [...estado.directorioOverrides.values()];
+    if (sClean) {
+      const exact = vals.find((ov) => ov.clave === sClean);
+      if (exact) return exact;
+    }
+    if (codNorm && /^\d+$/.test(codNorm)) {
+      const porCodActivo = vals.find((ov) => ov.activo !== false && (String(ov.codigo || "").replace(/^Z0*/, "").toUpperCase() === codNorm || String(ov.zona || "").replace(/^Z0*/, "").toUpperCase() === codNorm));
+      if (porCodActivo) return porCodActivo;
+      const porCod = vals.find((ov) => String(ov.codigo || "").replace(/^Z0*/, "").toUpperCase() === codNorm || String(ov.zona || "").replace(/^Z0*/, "").toUpperCase() === codNorm);
+      if (porCod) return porCod;
+    }
+    if (zNorm && /^\d+$/.test(zNorm)) {
+      const porZonaActivo = vals.find((ov) => ov.activo !== false && String(ov.zona || "").replace(/^Z0*/, "").toUpperCase() === zNorm);
+      if (porZonaActivo) return porZonaActivo;
+      const porZona = vals.find((ov) => String(ov.zona || "").replace(/^Z0*/, "").toUpperCase() === zNorm);
+      if (porZona) return porZona;
     }
     return null;
   }
@@ -540,6 +629,7 @@
       telefono,
       activo,
       egresado: !activo,
+      esVacante: Boolean(ov?.esVacante || base?.esVacante),
       destinoEgreso,
       reemplazoNombre: ov?.reemplazoNombre || base?.reemplazoNombre || "",
       reemplazoTelefono: ov?.reemplazoTelefono || base?.reemplazoTelefono || "",
@@ -3858,21 +3948,25 @@
     if (destino === "reemplazo") {
       const telReemp = String(v.reemplazoTelefono || v.telefono || "").trim();
       const nomReemp = v.reemplazoNombre || "Asesor Asignado";
+      const esVacSup = Boolean(v.esVacante || /vacante|supervisor/i.test(v.motivoEgreso || nomReemp));
       return {
         esEgresado: true,
         puedeEnviar: Boolean(telReemp),
         telefono: telReemp,
         saludoAsesor: nomReemp,
-        destinatarioLabel: `${nomReemp} (Reemplazo de ${nombreOrig})`,
-        notaEgreso: `Nota: Cartera de *${nombreOrig}* (egresado) asignada a tu gestión.`,
-        etiquetaCorta: `EGRESADO → Reemplazo: ${nomReemp}`,
-        motivoBloqueo: telReemp ? "" : "El reemplazo asignado no tiene teléfono registrado."
+        destinatarioLabel: `${nomReemp} (${esVacSup ? "Zona" : "Reemplazo de"} ${nombreOrig})`,
+        notaEgreso: esVacSup
+          ? `Nota: La Zona ${zonaV || ""} figura actualmente como *VACANTE* (cartera de ${nombreOrig}); se remite a tu gestión como responsable.`
+          : `Nota: Cartera de *${nombreOrig}* (egresado) asignada a tu gestión.`,
+        etiquetaCorta: esVacSup ? `VACANTE → ${nomReemp}` : `EGRESADO → Reemplazo: ${nomReemp}`,
+        motivoBloqueo: telReemp ? "" : `Sin teléfono configurado para ${nomReemp}.`
       };
     }
 
     const analistaNom = v.analistaAsignado || listaFacturas?.[0]?.analista || "";
     const telAna = (analistaNom ? obtenerTelefonoAnalista(analistaNom) : "") || String(v.telefono || "").trim();
     const labelAna = analistaNom ? `${analistaNom} (Analista de Zona)` : "Analista de Cobranzas";
+    const esVac = Boolean(v.esVacante || /vacante/i.test(v.motivoEgreso || ""));
     return {
       esEgresado: true,
       puedeEnviar: true,
@@ -3880,7 +3974,7 @@
       saludoAsesor: labelAna,
       destinatarioLabel: `${analistaNom || "Analista"} (ex-asesor ${nombreOrig})`,
       notaEgreso: `Nota: El asesor *${nombreOrig}* egresó de la empresa; te corresponde el seguimiento de su Zona ${zonaV || "asignada"}.`,
-      etiquetaCorta: `EGRESADO → Analista: ${analistaNom || "Zona"}`,
+      etiquetaCorta: `${esVac ? "VACANTE" : "EGRESADO"} → Analista: ${analistaNom || "Zona"}`,
       motivoBloqueo: ""
     };
   }
@@ -6116,24 +6210,39 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
     tbody.innerHTML = lista.map((r) => {
       const dest = resolverDestinoWhatsAppVendedor(r, r.analistaAsignado ? [{ analista: r.analistaAsignado, zona: r.zona }] : [], r.nombre);
+      const esVac = r.esVacante || esValorVacante(r.nombre);
       const badge = r.activo !== false
         ? `<span class="badge-estado-activo">Activo</span>`
-        : `<span class="badge-estado-egresado">Egresado</span>`;
+        : `<span class="badge-estado-egresado">${esVac ? "Vacante" : "Egresado"}</span>`;
       const destHtml = r.activo !== false
         ? `<span style="font-size:12px;">${esc(r.telefono || "Sin teléfono")}</span>`
         : `<span style="font-size:11.5px; color:#b45309; font-weight:600;">${esc(dest.etiquetaCorta)}${dest.telefono ? ` (${esc(dest.telefono)})` : ""}</span>`;
-      const btnAcc = r.activo !== false
-        ? `<button type="button" class="btn btn-sm" data-dir-toggle-egreso="${esc(r.clave)}" style="font-size:11px;">Marcar Egreso</button>`
+      const btnToggle = r.activo !== false
+        ? `<button type="button" class="btn btn-sm" data-dir-toggle-egreso="${esc(r.clave)}" style="font-size:11px;">Egreso / Vacante</button>`
         : `<button type="button" class="btn btn-sm btn-secundario" data-dir-reactivar="${esc(r.clave)}" style="font-size:11px;">Reactivar</button>`;
+      const btnEditar = `<button type="button" class="btn btn-sm" data-dir-editar="${esc(r.clave)}" style="font-size:11px;">Editar</button>`;
 
       return `<tr>
         <td style="font-weight:700; color:var(--suave);">${esc(r.zona || r.codigo || "—")}</td>
         <td><strong>${esc(r.nombre)}</strong><br><small style="color:var(--suave); font-size:11px;">Cód: ${esc(r.codigo || "—")}</small></td>
         <td>${badge}</td>
         <td>${destHtml}</td>
-        <td style="text-align:center;">${btnAcc}</td>
+        <td style="text-align:center;"><div style="display:inline-flex; gap:5px;">${btnEditar}${btnToggle}</div></td>
       </tr>`;
     }).join("") || `<tr><td colspan="5" style="text-align:center; padding:18px; color:var(--suave);">Sin resultados.</td></tr>`;
+  }
+
+  function pintarTablaSupervisores() {
+    const tbody = $("tabla-supervisores-dir")?.querySelector("tbody");
+    if (!tbody) return;
+    const lista = obtenerListaSupervisores();
+    tbody.innerHTML = lista.map((s) => `<tr>
+      <td><strong>${esc(s.nombre)}</strong></td>
+      <td>${esc(s.telefono || "Sin teléfono")}</td>
+      <td style="text-align:center;">
+        <button type="button" class="btn btn-sm btn-secundario" data-sup-editar="${esc(s.nombre)}" style="font-size:11px;">Editar Tel</button>
+      </td>
+    </tr>`).join("") || `<tr><td colspan="3" style="text-align:center; padding:14px; color:var(--suave);">Sin supervisores registrados.</td></tr>`;
   }
 
   function pintarPreviewExcelVendedores() {
@@ -6148,16 +6257,33 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       return;
     }
 
-    const existentes = new Set(obtenerCatalogoCompletoDirectorio().map((x) => x.clave));
-    let cantIng = 0, cantEgr = 0, cantAct = 0;
+    const catalogoActual = obtenerCatalogoCompletoDirectorio();
+    const existentes = new Set(catalogoActual.map((x) => x.clave));
+    const repPorZona = new Map();
+    catalogoActual.forEach((x) => {
+      const zn = String(x.zona || "").replace(/^Z0*/, "").toUpperCase();
+      if (zn && !esValorVacante(x.nombre) && x.activo !== false) repPorZona.set(zn, x.nombre);
+    });
+
+    let cantIng = 0, cantEgr = 0, cantAct = 0, cantVac = 0;
 
     tbody.innerHTML = previewExcelVendedores.map((r) => {
+      const zn = String(r.zona || "").replace(/^Z0*/, "").toUpperCase();
+      const repAnterior = zn ? repPorZona.get(zn) : "";
       let movLabel = "Actualización";
       let badgeCls = "badge-estado-activo";
-      if (r.activo === false) {
+
+      if (r.esVacante) {
+        cantVac++;
+        movLabel = r.supervisorVacante ? "Vacante → Supervisor" : "Vacante → Analista";
+        badgeCls = "badge-estado-egresado";
+      } else if (r.activo === false) {
         cantEgr++;
         movLabel = "Egreso";
         badgeCls = "badge-estado-egresado";
+      } else if (repAnterior && claveDirectorio(repAnterior) !== r.clave) {
+        cantIng++;
+        movLabel = "Reemplazo en Zona";
       } else if (!existentes.has(r.clave)) {
         cantIng++;
         movLabel = "Nuevo Ingreso";
@@ -6167,24 +6293,24 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
       const destDesc = r.activo === false
         ? (r.destinoEgreso === "reemplazo"
-            ? `Reemplazo: ${r.reemplazoNombre || "N/D"} (${r.reemplazoTelefono || r.telefono || "S/T"})`
+            ? `${r.reemplazoNombre || "Supervisor"} (${r.reemplazoTelefono || r.telefono || "Sin tel."})`
             : r.destinoEgreso === "omitir"
               ? "Omitir envío"
               : `Analista: ${r.analistaAsignado || "Según zona"}`)
-        : "Envío directo al asesor";
+        : "Envío directo al representante";
 
       return `<tr>
         <td><span class="${badgeCls}">${esc(movLabel)}</span></td>
         <td>${esc(r.zona || r.codigo || "—")}</td>
         <td><strong>${esc(r.nombre)}</strong></td>
-        <td>${esc(r.telefono || "—")}</td>
+        <td>${esc((r.activo === false ? (r.reemplazoTelefono || r.telefono) : r.telefono) || "Sin tel.")}</td>
         <td>${esc(destDesc)}</td>
         <td style="font-size:11px; color:var(--tx-2);">${esc(r.motivoEgreso || "—")}</td>
       </tr>`;
     }).join("");
 
     if (resEl) {
-      resEl.textContent = `${previewExcelVendedores.length} registros listos: ${cantIng} ingreso(s), ${cantEgr} egreso(s), ${cantAct} actualización(es).`;
+      resEl.textContent = `${previewExcelVendedores.length} registros leídos: ${cantIng} ingreso/reemplazo(s), ${cantVac} vacante(s), ${cantEgr} egreso(s), ${cantAct} sin cambio/actualizados.`;
     }
     wrap.hidden = false;
   }
@@ -6203,30 +6329,93 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       }
       return "";
     };
-    const nombre = pick("NOMBRE", "ASESOR", "ASESOR_COMERCIAL", "VENDEDOR", "NOMBRE_COMPLETO");
-    const codigo = pick("CODIGO", "COD", "CODIGO_VENDEDOR", "ID");
-    const zona = pick("ZONA", "ZONA_ASIGNADA");
-    if (!nombre && !codigo && !zona) return null;
 
-    return normalizarRegistroDirectorio({
-      codigo,
-      zona,
-      nombre: nombre || codigo || zona,
-      telefono: pick("TELEFONO", "WHATSAPP", "CELULAR", "TEL", "NUMERO"),
-      estado: pick("ESTADO", "ESTATUS", "MOVIMIENTO", "TIPO", "ACTIVO", "SITUACION") || "ACTIVO",
-      destino_egreso: pick("DESTINO_EGRESO", "DESTINO", "REASIGNAR_A", "DERIVAR_A") || "ANALISTA",
-      reemplazo_nombre: pick("REEMPLAZO_NOMBRE", "REEMPLAZO", "NOMBRE_REEMPLAZO", "NUEVO_ASESOR"),
-      reemplazo_telefono: pick("REEMPLAZO_TELEFONO", "TEL_REEMPLAZO", "TELEFONO_REEMPLAZO", "WHATSAPP_REEMPLAZO"),
-      analista_asignado: pick("ANALISTA_ASIGNADO", "ANALISTA", "ANALISTA_ZONA"),
-      observacion: pick("OBSERVACION", "MOTIVO", "MOTIVO_EGRESO", "NOTA", "COMENTARIO"),
-    });
+    const zonaRaw = pick("ZONA", "ZONA_ASIGNADA");
+    const codigo = pick("CODIGO_VENDEDOR", "CODIGO", "COD", "COD_VENDEDOR", "ID");
+    const nombreRaw = pick("REPRESENTANTE_DE_VENTAS", "REPRESENTANTE", "NOMBRE", "ASESOR", "ASESOR_COMERCIAL", "VENDEDOR", "NOMBRE_COMPLETO");
+    const supervisor = pick("SUPERVISOR_DE_VENTAS", "SUPERVISOR", "SUPERVISOR_ZONA");
+    const analista = pick("EJECUTIVO_DE_CREDITO_Y_COBRANZA", "EJECUTIVO_DE_CREDITO", "EJECUTIVO_CREDITO", "ANALISTA_ASIGNADO", "ANALISTA", "ANALISTA_ZONA");
+    const tel1 = normalizarTelefonoMostrar(pick("TELEFONO_1", "TELEFONO", "WHATSAPP", "CELULAR", "TEL_1", "TEL", "NUMERO"));
+    const tel2 = normalizarTelefonoMostrar(pick("TELEFONO_2", "TEL_2", "WHATSAPP_2"));
+    const telefono = tel1 || tel2;
+    const estadoRaw = pick("ESTADO", "ESTATUS", "MOVIMIENTO", "TIPO", "ACTIVO", "SITUACION");
+    const destRaw = pick("DESTINO_EGRESO", "DESTINO", "REASIGNAR_A", "DERIVAR_A");
+
+    if (!nombreRaw && !codigo && !zonaRaw && !supervisor) return null;
+
+    if (supervisor && !esValorVacante(supervisor)) {
+      const supActual = obtenerListaSupervisores().find((s) => normalizarTexto(s.nombre) === normalizarTexto(supervisor));
+      if (!supActual) guardarTelefonoSupervisor(supervisor, "");
+    }
+
+    const zonaNorm = zonaRaw
+      ? (/^z/i.test(zonaRaw) || !/^\d+$/.test(zonaRaw) ? zonaRaw.toUpperCase() : `Z${zonaRaw.padStart(3, "0")}`)
+      : "";
+    const esVac = esValorVacante(nombreRaw) || /vacante/i.test(estadoRaw);
+
+    if (esVac) {
+      const supValido = supervisor && !esValorVacante(supervisor);
+      const telSup = supValido ? obtenerTelefonoSupervisor(supervisor) : "";
+      const telAna = analista ? obtenerTelefonoAnalista(analista) : "";
+      if (supValido && !destRaw.toUpperCase().includes("ANALISTA")) {
+        return {
+          ...normalizarRegistroDirectorio({
+            codigo: codigo || (zonaNorm ? zonaNorm.replace(/^Z0*/, "") : ""),
+            zona: zonaNorm,
+            nombre: zonaNorm ? `VACANTE (${zonaNorm})` : "VACANTE",
+            telefono: telSup,
+            estado: "EGRESADO",
+            destino_egreso: "reemplazo",
+            reemplazo_nombre: `${supervisor} (Supervisor)`,
+            reemplazo_telefono: telSup,
+            analista_asignado: analista,
+            observacion: telSup
+              ? `Zona vacante · Supervisor ${supervisor}`
+              : `Zona vacante · Supervisor ${supervisor} (asignar teléfono en Teléfonos de Supervisores)`,
+          }),
+          esVacante: true,
+          supervisorVacante: supervisor,
+        };
+      }
+      return {
+        ...normalizarRegistroDirectorio({
+          codigo: codigo || (zonaNorm ? zonaNorm.replace(/^Z0*/, "") : ""),
+          zona: zonaNorm,
+          nombre: zonaNorm ? `VACANTE (${zonaNorm})` : "VACANTE",
+          telefono: telAna,
+          estado: "EGRESADO",
+          destino_egreso: "analista",
+          analista_asignado: analista,
+          observacion: `Zona y Supervisor vacantes · Derivado a ${analista || "Analista"}`,
+        }),
+        esVacante: true,
+        supervisorVacante: "",
+      };
+    }
+
+    return {
+      ...normalizarRegistroDirectorio({
+        codigo,
+        zona: zonaNorm,
+        nombre: nombreRaw || codigo || zonaNorm,
+        telefono,
+        estado: estadoRaw || "ACTIVO",
+        destino_egreso: destRaw || "ANALISTA",
+        reemplazo_nombre: pick("REEMPLAZO_NOMBRE", "REEMPLAZO", "NOMBRE_REEMPLAZO", "NUEVO_ASESOR"),
+        reemplazo_telefono: normalizarTelefonoMostrar(pick("REEMPLAZO_TELEFONO", "TEL_REEMPLAZO", "TELEFONO_REEMPLAZO", "WHATSAPP_REEMPLAZO")),
+        analista_asignado: analista,
+        observacion: pick("OBSERVACION", "MOTIVO", "MOTIVO_EGRESO", "NOTA", "COMENTARIO"),
+      }),
+      esVacante: false,
+      supervisorVacante: "",
+    };
   }
 
-  function parsearCsvSimple(texto) {
+  function parsearMatrizCsv(texto) {
     const lineas = String(texto || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n").filter((l) => l.trim());
     if (lineas.length < 2) return [];
     const sep = (lineas[0].match(/;/g) || []).length > (lineas[0].match(/,/g) || []).length ? ";" : ",";
-    const splitLinea = (ln) => {
+    return lineas.map((ln) => {
       const out = [];
       let cur = "", enCom = false;
       for (let i = 0; i < ln.length; i++) {
@@ -6235,17 +6424,29 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
           if (enCom && ln[i + 1] === '"') { cur += '"'; i++; }
           else enCom = !enCom;
         } else if (ch === sep && !enCom) {
-          out.push(cur); cur = "";
+          out.push(cur.trim()); cur = "";
         } else cur += ch;
       }
-      out.push(cur);
-      return out.map((s) => s.trim());
-    };
-    const cab = splitLinea(lineas[0]);
-    return lineas.slice(1).map((ln) => {
-      const vals = splitLinea(ln);
+      out.push(cur.trim());
+      return out;
+    });
+  }
+
+  function convertirMatrizAObjetosConDeteccion(matriz) {
+    if (!Array.isArray(matriz) || matriz.length < 2) return [];
+    let idxCab = 0;
+    const limite = Math.min(15, matriz.length);
+    for (let i = 0; i < limite; i++) {
+      const filaTxt = (matriz[i] || []).map((c) => claveDirectorio(c)).join(" | ");
+      if (filaTxt.includes("ZONA") && (filaTxt.includes("REPRESENTANTE") || filaTxt.includes("ASESOR") || filaTxt.includes("NOMBRE") || filaTxt.includes("VENDEDOR") || filaTxt.includes("SUPERVISOR"))) {
+        idxCab = i;
+        break;
+      }
+    }
+    const headers = (matriz[idxCab] || []).map((h, i) => String(h || `COL_${i}`).trim());
+    return matriz.slice(idxCab + 1).map((fila) => {
       const obj = {};
-      cab.forEach((h, i) => { obj[h] = vals[i] ?? ""; });
+      headers.forEach((h, i) => { obj[h] = fila?.[i] ?? ""; });
       return obj;
     });
   }
@@ -6253,29 +6454,28 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
   async function procesarArchivoExcelVendedores(file) {
     if (!file) return;
     try {
-      let filasRaw = [];
+      let matriz = [];
       if (window.XLSX && !/\.csv$/i.test(file.name)) {
         const buf = await file.arrayBuffer();
         const wb = window.XLSX.read(buf, { type: "array" });
         const primeraHoja = wb.SheetNames[0];
         if (primeraHoja) {
-          filasRaw = window.XLSX.utils.sheet_to_json(wb.Sheets[primeraHoja], { defval: "" });
+          matriz = window.XLSX.utils.sheet_to_json(wb.Sheets[primeraHoja], { header: 1, defval: "" });
         }
-      } else if (window.XLSX && /\.csv$/i.test(file.name)) {
-        const txt = await file.text();
-        filasRaw = parsearCsvSimple(txt);
       } else {
         const txt = await file.text();
-        filasRaw = parsearCsvSimple(txt);
+        matriz = parsearMatrizCsv(txt);
       }
 
+      const filasRaw = convertirMatrizAObjetosConDeteccion(matriz);
       previewExcelVendedores = filasRaw.map(mapearFilaExcelVendedor).filter(Boolean);
       if (previewExcelVendedores.length === 0) {
-        aviso("No se encontraron filas válidas en el archivo. Usa la plantilla Excel sugerida.");
+        aviso("No se encontraron filas válidas en el archivo. Revisa que tenga columnas Zona / Representante / Teléfono.");
         return;
       }
+      pintarTablaSupervisores();
       pintarPreviewExcelVendedores();
-      aviso(`${previewExcelVendedores.length} registros leídos de ${file.name}. Revisa y presiona Aplicar Cambios.`);
+      aviso(`${previewExcelVendedores.length} registros leídos de ${file.name}. Revisa la vista previa y presiona Aplicar Cambios.`);
     } catch (err) {
       console.error("Error leyendo Excel de vendedores:", err);
       aviso("No se pudo leer el archivo Excel/CSV: " + (err?.message || err));
@@ -6284,12 +6484,78 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
   async function aplicarRegistrosDirectorio(registros) {
     if (!Array.isArray(registros) || registros.length === 0) return;
+
+    // 1. Mapa actual de vendedores por Zona para detectar reemplazos o vacantes en zonas con facturas viejas
+    const porZonaActual = new Map();
+    const registrarEnZona = (z, obj) => {
+      const zn = String(z || "").replace(/^Z0*/, "").toUpperCase();
+      if (!zn || !obj?.nombre) return;
+      if (!porZonaActual.has(zn)) porZonaActual.set(zn, new Map());
+      porZonaActual.get(zn).set(claveDirectorio(obj.nombre), obj);
+    };
+    (C.VENDEDORES_DEFAULT || []).forEach((v) => registrarEnZona(v.zona, v));
+    if (estado.vendedores) {
+      for (const v of estado.vendedores.values()) registrarEnZona(v.zona, v);
+    }
+    if (estado.directorioOverrides) {
+      for (const v of estado.directorioOverrides.values()) registrarEnZona(v.zona, v);
+    }
+
+    const todosAAplicar = [];
+
     registros.forEach((raw) => {
       const reg = normalizarRegistroDirectorio(raw);
       if (!reg.clave) return;
+      const regFinal = { ...reg, esVacante: Boolean(raw.esVacante), supervisorVacante: raw.supervisorVacante || "" };
+      todosAAplicar.push(regFinal);
+
+      // Si el registro tiene una Zona específica, actualizar cualquier representante previo de esa misma Zona
+      const zn = String(regFinal.zona || "").replace(/^Z0*/, "").toUpperCase();
+      if (zn && porZonaActual.has(zn)) {
+        for (const [oldClave, oldObj] of porZonaActual.get(zn).entries()) {
+          if (oldClave === regFinal.clave) continue;
+          if (regFinal.activo !== false) {
+            // Reemplazo por nuevo representante activo en la misma Zona
+            todosAAplicar.push(normalizarRegistroDirectorio({
+              codigo: oldObj.codigo || zn,
+              zona: regFinal.zona,
+              nombre: oldObj.nombre,
+              telefono: regFinal.telefono || "",
+              estado: "EGRESADO",
+              destino_egreso: "reemplazo",
+              reemplazo_nombre: regFinal.nombre,
+              reemplazo_telefono: regFinal.telefono || "",
+              analista_asignado: regFinal.analistaAsignado || oldObj.analistaAsignado || "",
+              observacion: `Zona ${regFinal.zona} reasignada a ${regFinal.nombre}`,
+            }));
+          } else {
+            // La zona quedó Vacante o Egresada -> heredar Supervisor / Analista asignado
+            todosAAplicar.push({
+              ...normalizarRegistroDirectorio({
+                codigo: oldObj.codigo || zn,
+                zona: regFinal.zona,
+                nombre: oldObj.nombre,
+                telefono: regFinal.reemplazoTelefono || regFinal.telefono || "",
+                estado: "EGRESADO",
+                destino_egreso: regFinal.destinoEgreso,
+                reemplazo_nombre: regFinal.reemplazoNombre,
+                reemplazo_telefono: regFinal.reemplazoTelefono,
+                analista_asignado: regFinal.analistaAsignado || oldObj.analistaAsignado || "",
+                observacion: regFinal.motivoEgreso || `Zona ${regFinal.zona} vacante`,
+              }),
+              esVacante: Boolean(regFinal.esVacante),
+            });
+          }
+        }
+      }
+    });
+
+    todosAAplicar.forEach((reg) => {
       estado.directorioOverrides.set(reg.clave, reg);
       if (reg.activo === false && reg.destinoEgreso === "omitir") {
         guardarTelefonoCustom(reg.nombre, "");
+      } else if (reg.activo === false && (reg.reemplazoTelefono || reg.telefono)) {
+        guardarTelefonoCustom(reg.nombre, reg.reemplazoTelefono || reg.telefono);
       } else if (reg.telefono && reg.activo !== false) {
         guardarTelefonoCustom(reg.nombre, reg.telefono);
       }
@@ -6302,17 +6568,18 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     });
     guardarDirectorioOverrides(estado.directorioOverrides);
 
-    const sincronizadoNube = await sincronizarDirectorioRemoto(registros);
+    const sincronizadoNube = await sincronizarDirectorioRemoto(todosAAplicar);
 
     pintarVendedores();
     actualizarBarraEnvioRapido();
     actualizarModalMasivo();
     pintarTablaDirectorioActual();
+    pintarTablaSupervisores();
     actualizarEstadoNubeDirectorioUI();
     aviso(
       sincronizadoNube
-        ? `${registros.length} cambio(s) aplicados y sincronizados en Supabase para todo el equipo.`
-        : `${registros.length} cambio(s) aplicados en el navegador. Descarga config.js o activa Supabase para compartirlos.`
+        ? `${registros.length} actualización(es) aplicadas y sincronizadas en Supabase para todo el equipo.`
+        : `${registros.length} actualización(es) aplicadas en el navegador. Descarga config.js o conecta Supabase para compartirlas.`
     );
   }
 
@@ -6320,6 +6587,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     if (!esAdmin()) return;
     actualizarEstadoNubeDirectorioUI();
     pintarPreviewExcelVendedores();
+    pintarTablaSupervisores();
     pintarTablaDirectorioActual();
     $("modal-excel-vendedores").hidden = false;
   }
@@ -6418,6 +6686,25 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
   });
 
   $("tabla-directorio-actual-vend")?.addEventListener("click", async (e) => {
+    const btnEd = e.target.closest("[data-dir-editar]");
+    if (btnEd) {
+      const cl = btnEd.dataset.dirEditar;
+      const base = obtenerCatalogoCompletoDirectorio().find((x) => x.clave === cl);
+      if (!base) return;
+      const nuevoNom = prompt(`Nombre del representante para ${base.zona || base.codigo}:`, base.nombre);
+      if (nuevoNom === null) return;
+      const nuevoTel = prompt(`Teléfono WhatsApp para ${nuevoNom || base.nombre}:`, base.telefono || "");
+      if (nuevoTel === null) return;
+      await aplicarRegistrosDirectorio([{
+        ...base,
+        nombre: nuevoNom.trim() || base.nombre,
+        telefono: normalizarTelefonoMostrar(nuevoTel),
+        activo: true,
+        observacion: "Editado manualmente"
+      }]);
+      return;
+    }
+
     const btnEg = e.target.closest("[data-dir-toggle-egreso]");
     if (btnEg) {
       const cl = btnEg.dataset.dirToggleEgreso;
@@ -6466,6 +6753,38 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         observacion: "Reactivado"
       }]);
     }
+  });
+
+  $("btn-editar-supervisores")?.addEventListener("click", () => {
+    const wrap = $("panel-supervisores-wrap");
+    if (!wrap) return;
+    pintarTablaSupervisores();
+    wrap.hidden = !wrap.hidden;
+  });
+
+  $("btn-cerrar-supervisores")?.addEventListener("click", () => {
+    if ($("panel-supervisores-wrap")) $("panel-supervisores-wrap").hidden = true;
+  });
+
+  $("btn-agregar-supervisor")?.addEventListener("click", () => {
+    const nom = prompt("Nombre completo del Supervisor de Ventas (ej: FRANK PEREZ):");
+    if (!nom || !nom.trim()) return;
+    const tel = prompt(`Teléfono WhatsApp para ${nom.trim()} (ej: 0414-1234567):`, "") || "";
+    guardarTelefonoSupervisor(nom.trim(), tel);
+    pintarTablaSupervisores();
+    aviso(`Supervisor guardado: ${nom.trim().toUpperCase()}`);
+  });
+
+  $("tabla-supervisores-dir")?.addEventListener("click", (e) => {
+    const btnSup = e.target.closest("[data-sup-editar]");
+    if (!btnSup) return;
+    const nom = btnSup.dataset.supEditar;
+    const actual = obtenerTelefonoSupervisor(nom);
+    const nuevo = prompt(`Teléfono WhatsApp del Supervisor ${nom}:`, actual);
+    if (nuevo === null) return;
+    guardarTelefonoSupervisor(nom, nuevo);
+    pintarTablaSupervisores();
+    aviso(`Teléfono de Supervisor actualizado para ${nom}`);
   });
 
   $("btn-copiar-sql-directorio")?.addEventListener("click", async () => {
