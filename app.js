@@ -827,33 +827,26 @@
   // Definición de Columnas para Sin Retención
   const COLUMNAS = [
     { campo: "sel", titulo: "", ancho: "62px", noSort: true },
-    { campo: "factura", titulo: "Factura", ancho: "105px" },
-    { campo: "fecha_emision", titulo: "Emisión", ancho: "94px", fmt: fecha },
-    { campo: "fecha_vence", titulo: "Vence", ancho: "94px", fmt: fecha },
-    { campo: "dias_vencida", titulo: "Días V.", ancho: "62px", num: true, fmt: (v) => (v > 0 ? `<span class="vencida">${ent(v)}</span>` : ent(v)), html: true },
+    { campo: "factura", titulo: "Factura", ancho: "102px" },
+    { campo: "fecha_emision", titulo: "Emisión / Vence", ancho: "104px" },
+    { campo: "dias_vencida", titulo: "Mora", ancho: "54px", num: true, html: true },
     { campo: "cliente_consolidado", titulo: "Cliente / Razón Social", ancho: "auto", noSort: true, html: true },
-    { campo: "analista", titulo: "Analista", ancho: "125px" },
-    { campo: "vendedor", titulo: "Vend.", ancho: "115px" },
-    { campo: "zona", titulo: "Zona", ancho: "50px" },
-    { campo: "monto_dolar", titulo: "Monto USD", ancho: "86px", num: true, fmt: usd },
-    { campo: "saldo_usd", titulo: "Saldo USD", ancho: "86px", num: true, fmt: usd },
-    { campo: "monto_estimado", titulo: "Estimado USD", ancho: "92px", num: true, fmt: usd },
+    { campo: "vendedor", titulo: "Asesor · Zona / Analista", ancho: "195px" },
+    { campo: "monto_dolar", titulo: "Monto / Saldo", ancho: "110px", num: true, html: true },
+    { campo: "monto_estimado", titulo: "Est. 75%", ancho: "86px", num: true, html: true },
   ];
 
   // Definición de Columnas para Pendiente por Procesar
   const COLUMNAS_POR_PROCESAR = [
     { campo: "sel", titulo: "", ancho: "62px", noSort: true },
-    { campo: "factura", titulo: "Factura", ancho: "105px" },
-    { campo: "fecha_emision", titulo: "Emisión", ancho: "94px", fmt: fecha },
-    { campo: "fecha_vence", titulo: "Vence", ancho: "94px", fmt: fecha },
-    { campo: "dias_vencida", titulo: "Días V.", ancho: "62px", num: true, fmt: (v) => (v > 0 ? `<span class="vencida">${ent(v)}</span>` : ent(v)), html: true },
+    { campo: "factura", titulo: "Factura", ancho: "102px" },
+    { campo: "fecha_emision", titulo: "Emisión / Vence", ancho: "104px" },
+    { campo: "dias_vencida", titulo: "Mora", ancho: "54px", num: true, html: true },
     { campo: "cliente_consolidado", titulo: "Cliente / Razón Social", ancho: "auto", noSort: true, html: true },
-    { campo: "retencion", titulo: "Comprobante Retención", ancho: "155px", html: true },
-    { campo: "monto_retencion", titulo: "Monto Ret. USD", ancho: "95px", num: true, fmt: usd },
-    { campo: "saldo_usd", titulo: "Saldo USD", ancho: "85px", num: true, fmt: usd },
-    { campo: "analista", titulo: "Analista", ancho: "125px" },
-    { campo: "vendedor", titulo: "Vendedor", ancho: "120px" },
-    { campo: "zona", titulo: "Zona", ancho: "50px" },
+    { campo: "retencion", titulo: "Comprobante", ancho: "148px", html: true },
+    { campo: "vendedor", titulo: "Asesor · Zona / Analista", ancho: "185px" },
+    { campo: "saldo_usd", titulo: "Saldo USD", ancho: "84px", num: true, html: true },
+    { campo: "monto_retencion", titulo: "Monto Ret.", ancho: "90px", num: true, html: true },
   ];
 
   // ---------- sesión y autenticación simplificada ----------
@@ -2938,6 +2931,7 @@
         ${badgeComprobante}
       </div>`;
 
+    const tituloAsesor = `${f.zona ? f.zona + " · " : ""}${f.vendedor || ""}`;
     return `<tr data-fac="${esc(f.factura)}">
       <td style="width: 62px; text-align: center;">
         <div class="celda-sel-papelera">
@@ -2947,22 +2941,33 @@
           </button>
         </div>
       </td>
-      <td style="width: 105px;">
+      <td style="width: 102px;">
         <button type="button" class="btn-copiar-factura" data-copiar-codigo="${esc(f.factura)}" data-tipo="Factura" title="Clic para copiar factura #${esc(f.factura)}">
           <span class="cod-txt">#${esc(f.factura)}</span>
           <span class="cod-icono"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
         </button>
       </td>
-      <td class="celda-fecha" style="width: 94px;">${fecha(f.fecha_emision)}</td>
-      <td class="celda-fecha" style="width: 94px;">${fecha(f.fecha_vence)}</td>
-      <td class="num" style="width: 62px;">${diasV > 0 ? `<span class="vencida">${ent(diasV)}</span>` : ent(diasV)}</td>
+      <td class="celda-fecha" style="width: 104px;">
+        <div class="celda-apilada">
+          <span><em class="etq-fecha">Em:</em> ${fecha(f.fecha_emision)}</span>
+          <small><em class="etq-fecha">Vn:</em> <strong>${fecha(f.fecha_vence)}</strong></small>
+        </div>
+      </td>
+      <td class="num" style="width: 54px;">${diasV > 0 ? `<span class="vencida">${ent(diasV)}d</span>` : `${ent(diasV)}d`}</td>
       <td style="width: auto;">${clienteHtml}</td>
-      <td style="width: 125px; font-size: 11.5px;">${esc(f.analista)}</td>
-      <td style="width: 115px; font-size: 11.5px;" title="${esc(f.vendedor)}">${esc(f.vendedor)}</td>
-      <td style="width: 50px; text-align: center;">${esc(f.zona)}</td>
-      <td class="num" style="width: 86px;">${usd(f.monto_dolar)}</td>
-      <td class="num" style="width: 86px;">${usd(f.saldo_usd)}</td>
-      <td class="num celda-estimado" style="width: 92px;">${usd(f.monto_estimado)}</td>
+      <td style="width: 195px;" title="${esc(tituloAsesor + (f.analista ? " | Analista: " + f.analista : ""))}">
+        <div class="celda-apilada">
+          <strong>${f.zona ? `<span class="tag-zona-mini">${esc(f.zona)}</span> ` : ""}${esc(f.vendedor)}</strong>
+          <small>Analista: ${esc(f.analista || "—")}</small>
+        </div>
+      </td>
+      <td class="num" style="width: 110px;">
+        <div class="celda-apilada derecha">
+          <strong>$${usd(f.monto_dolar)}</strong>
+          <small>Saldo: $${usd(f.saldo_usd)}</small>
+        </div>
+      </td>
+      <td class="num celda-estimado" style="width: 86px;">$${usd(f.monto_estimado)}</td>
     </tr>`;
   }
 
@@ -3107,6 +3112,7 @@
         </button> ${badgeCompMontado}`
       : (badgeCompMontado || `<span style="color: var(--suave);">—</span>`);
 
+    const tituloAsesorProc = `${f.zona ? f.zona + " · " : ""}${f.vendedor || ""}`;
     return `<tr data-fac="${esc(f.factura)}">
       <td style="width: 62px; text-align: center;">
         <div class="celda-sel-papelera">
@@ -3116,22 +3122,29 @@
           </button>
         </div>
       </td>
-      <td style="width: 105px;">
+      <td style="width: 102px;">
         <button type="button" class="btn-copiar-factura" data-copiar-codigo="${esc(f.factura)}" data-tipo="Factura" title="Clic para copiar factura #${esc(f.factura)}">
           <span class="cod-txt">#${esc(f.factura)}</span>
           <span class="cod-icono"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
         </button>
       </td>
-      <td class="celda-fecha" style="width: 94px;">${fecha(f.fecha_emision)}</td>
-      <td class="celda-fecha" style="width: 94px;">${fecha(f.fecha_vence)}</td>
-      <td class="num" style="width: 62px;">${diasV > 0 ? `<span class="vencida">${ent(diasV)}</span>` : ent(diasV)}</td>
+      <td class="celda-fecha" style="width: 104px;">
+        <div class="celda-apilada">
+          <span><em class="etq-fecha">Em:</em> ${fecha(f.fecha_emision)}</span>
+          <small><em class="etq-fecha">Vn:</em> <strong>${fecha(f.fecha_vence)}</strong></small>
+        </div>
+      </td>
+      <td class="num" style="width: 54px;">${diasV > 0 ? `<span class="vencida">${ent(diasV)}d</span>` : `${ent(diasV)}d`}</td>
       <td style="width: auto;">${clienteHtml}</td>
-      <td style="width: 155px;">${comprobanteHtml}</td>
-      <td class="num" style="width: 95px; font-weight: 700; color: #a3b018;">$${usd(f.monto_retencion || f.monto_estimado)}</td>
-      <td class="num" style="width: 85px;">${usd(f.saldo_usd)}</td>
-      <td style="width: 125px; font-size: 11.5px;">${esc(f.analista)}</td>
-      <td style="width: 120px; font-size: 11.5px;" title="${esc(f.vendedor)}">${esc(f.vendedor)}</td>
-      <td style="width: 50px; text-align: center;">${esc(f.zona)}</td>
+      <td style="width: 148px;">${comprobanteHtml}</td>
+      <td style="width: 185px;" title="${esc(tituloAsesorProc + (f.analista ? " | Analista: " + f.analista : ""))}">
+        <div class="celda-apilada">
+          <strong>${f.zona ? `<span class="tag-zona-mini">${esc(f.zona)}</span> ` : ""}${esc(f.vendedor)}</strong>
+          <small>Analista: ${esc(f.analista || "—")}</small>
+        </div>
+      </td>
+      <td class="num" style="width: 84px;">$${usd(f.saldo_usd)}</td>
+      <td class="num" style="width: 90px; font-weight: 700; color: #a3b018;">$${usd(f.monto_retencion || f.monto_estimado)}</td>
     </tr>`;
   }
 
@@ -3355,35 +3368,49 @@
       carteraPorAsesor.get(vKey).push(f);
     });
 
-    let cntRiesgo = 0, cntPrecaucion = 0, cntEstable = 0;
+    let cntRiesgo = 0, cntPrecaucion = 0, cntEstable = 0, cntVacantes = 0;
 
     const listaConSemaforo = listaGrupos.map((g) => {
       const fsPortfolio = carteraPorAsesor.get(g.cod) || g.fs;
       const m = calcularMetricasRetencion(fsPortfolio, setLocal);
       const sem = calcularSemaforo(m.retTotal, m.retCobrada, m.retPendienteVencida, m.retPendiente);
+      const v = buscarVendedor(g.cod, null, g.zona);
+      const destWs = resolverDestinoWhatsAppVendedor(v, g.fs, g.cod);
+      const esVacante = Boolean(destWs.esEgresado || /\bVACANTE\b/i.test(v?.nombre || g.cod));
 
       if (sem.nivel === "riesgo") cntRiesgo++;
       else if (sem.nivel === "precaucion") cntPrecaucion++;
       else cntEstable++;
+      if (esVacante) cntVacantes++;
 
-      return { ...g, avancePct: m.pctCobrado, sem };
+      return { ...g, avancePct: m.pctCobrado, sem, v, destWs, esVacante };
     });
 
-    const elR = $("count-sem-riesgo"), elP = $("count-sem-precaucion"), elE = $("count-sem-estable");
+    const elR = $("count-sem-riesgo"), elP = $("count-sem-precaucion"), elE = $("count-sem-estable"), elV = $("count-sem-vacantes");
     if (elR) elR.textContent = cntRiesgo;
     if (elP) elP.textContent = cntPrecaucion;
     if (elE) elE.textContent = cntEstable;
+    if (elV) elV.textContent = cntVacantes;
 
     const semFiltro = estado.filtroSemaforo || "todos";
-    const listaMostrada = semFiltro === "todos"
-      ? listaConSemaforo
-      : listaConSemaforo.filter((g) => g.sem.nivel === semFiltro);
+    const qVend = claveDirectorio($("filtro-vend-tabla")?.value || "");
+    const listaMostrada = listaConSemaforo.filter((g) => {
+      if (semFiltro === "vacantes") {
+        if (!g.esVacante) return false;
+      } else if (semFiltro !== "todos" && g.sem.nivel !== semFiltro) {
+        return false;
+      }
+      if (qVend) {
+        const txt = claveDirectorio(`${g.zona} ${g.cod} ${g.v?.nombre || ""} ${g.destWs?.etiquetaCorta || ""} ${g.destWs?.telefono || ""}`);
+        if (!txt.includes(qVend)) return false;
+      }
+      return true;
+    });
 
     const tbody = $("tabla-vendedores")?.querySelector("tbody");
     if (!tbody) return;
 
-    tbody.innerHTML = listaMostrada.map(({ cod, fs, r, avancePct, zona, sem }) => {
-      const v = buscarVendedor(cod, null, zona);
+    tbody.innerHTML = listaMostrada.map(({ cod, fs, r, avancePct, zona, sem, v, destWs }) => {
       const codIdent = v.codigo || (zona ? zona.replace(/^Z0*/, "") : cod);
       const yaEnviado = estado.wsEnviados.has(codIdent) || estado.wsEnviados.has(cod);
       const statusBadge = yaEnviado
@@ -3402,7 +3429,6 @@
         </div>`;
 
       const nombreLimpio = v.nombre || cod;
-      const destWs = resolverDestinoWhatsAppVendedor(v, fs, cod);
       const badgeEgresoHtml = destWs.esEgresado
         ? `<span class="badge-egresado ${destWs.puedeEnviar ? "derivado" : ""}" title="${esc(destWs.motivoBloqueo || destWs.notaEgreso || "Asesor egresado")}">${esc(destWs.etiquetaCorta)}</span>`
         : "";
@@ -3531,11 +3557,20 @@
   }
 
   function normalizarTelefonoWs(tel) {
-    const limpio = String(tel || "").replace(/\D/g, "");
-    if (!limpio) return "";
-    if (limpio.startsWith("58")) return limpio;
-    if (limpio.startsWith("0")) return "58" + limpio.slice(1);
-    return "58" + limpio;
+    const raw = String(tel || "").trim();
+    if (!raw) return "";
+    const segmentos = raw.split(/[/,;|\n]+/);
+    for (const seg of segmentos) {
+      const d = seg.replace(/\D/g, "");
+      if (!d) continue;
+      let norm = d;
+      if (d.startsWith("58")) norm = d;
+      else if (d.startsWith("0")) norm = "58" + d.slice(1);
+      else if (d.length >= 10) norm = "58" + d;
+      else continue;
+      if (norm.length >= 11 && norm.length <= 13) return norm;
+    }
+    return "";
   }
 
   function construirUrlWhatsApp(tel, textoUrl) {
@@ -3809,6 +3844,10 @@
     });
     pintarVendedores();
     aviso(`Filtro semáforo: ${btn.textContent.trim()}`);
+  });
+
+  $("filtro-vend-tabla")?.addEventListener("input", () => {
+    pintarVendedores();
   });
 
   $("btn-reset-ws")?.addEventListener("click", () => {
@@ -6745,90 +6784,164 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     }
   });
 
-  $("btn-nuevo-ingreso-manual")?.addEventListener("click", async () => {
-    const nombre = prompt("Nombre completo del nuevo asesor comercial:");
-    if (!nombre || !nombre.trim()) return;
-    const zona = prompt("Zona asignada (ej: Z313):", "") || "";
-    const codigo = prompt("Código de vendedor (ej: 313):", zona.replace(/^Z0*/i, "")) || "";
-    const telefono = prompt("Número de WhatsApp (ej: 0414-1234567):", "") || "";
+  let excelEditBase = null;
+
+  function abrirInlineEditorExcel(modo, base = null) {
+    const card = $("excel-inline-editor");
+    if (!card) return;
+    excelEditBase = base || null;
+    const titulo = $("ex-ed-titulo");
+    if (titulo) {
+      titulo.textContent = modo === "nuevo"
+        ? "Nuevo Asesor / Representante"
+        : modo === "egreso"
+          ? `Marcar Egreso / Derivación · ${base?.nombre || ""}`
+          : modo === "reactivar"
+            ? `Reactivar Asesor · ${base?.nombre || ""}`
+            : `Editar Representante · ${base?.nombre || ""}`;
+    }
+
+    const zonaEl = $("ex-ed-zona");
+    const codEl = $("ex-ed-codigo");
+    const nomEl = $("ex-ed-nombre");
+    const telEl = $("ex-ed-tel");
+    const estEl = $("ex-ed-estado");
+    const respEl = $("ex-ed-resp");
+    const respTelEl = $("ex-ed-resp-tel");
+
+    if (modo === "nuevo" || !base) {
+      if (zonaEl) zonaEl.value = "";
+      if (codEl) codEl.value = "";
+      if (nomEl) nomEl.value = "";
+      if (telEl) telEl.value = "";
+      if (estEl) estEl.value = "activo";
+      if (respEl) respEl.value = "";
+      if (respTelEl) respTelEl.value = "";
+    } else {
+      if (zonaEl) zonaEl.value = base.zona || "";
+      if (codEl) codEl.value = base.codigo || "";
+      if (nomEl) nomEl.value = base.nombre || "";
+      if (telEl) telEl.value = base.telefono || "";
+      let estVal = "activo";
+      if (modo === "egreso" || (modo !== "reactivar" && base.activo === false)) {
+        const dest = String(base.destinoEgreso || "").toLowerCase();
+        estVal = dest === "supervisor" ? "vacante_sup"
+          : dest === "reemplazo" ? "reemplazo"
+          : dest === "omitir" ? "omitir"
+          : "analista";
+      }
+      if (estEl) estEl.value = estVal;
+      const supSug = obtenerSupervisorPorZona(base.zona) || base.supervisor || "";
+      const respNombre = base.reemplazoNombre || (estVal === "vacante_sup" ? supSug : "") || "";
+      const respTel = base.reemplazoTelefono || (estVal === "vacante_sup" ? obtenerTelefonoSupervisor(respNombre) : "") || "";
+      if (respEl) respEl.value = respNombre;
+      if (respTelEl) respTelEl.value = respTel;
+    }
+
+    card.hidden = false;
+    card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    (modo === "egreso" ? estEl : nomEl)?.focus();
+  }
+
+  $("btn-ex-cancelar-inline")?.addEventListener("click", () => {
+    excelEditBase = null;
+    if ($("excel-inline-editor")) $("excel-inline-editor").hidden = true;
+  });
+
+  $("btn-ex-guardar-inline")?.addEventListener("click", async () => {
+    const zona = ($("ex-ed-zona")?.value || "").trim().toUpperCase();
+    const codigo = ($("ex-ed-codigo")?.value || "").trim() || zona.replace(/^Z0*/i, "");
+    const nombre = ($("ex-ed-nombre")?.value || "").trim().toUpperCase();
+    const tel = normalizarTelefonoMostrar($("ex-ed-tel")?.value || "");
+    const situacion = $("ex-ed-estado")?.value || "activo";
+    const resp = ($("ex-ed-resp")?.value || "").trim().toUpperCase();
+    const respTel = normalizarTelefonoMostrar($("ex-ed-resp-tel")?.value || "");
+
+    if (!nombre && !zona) {
+      aviso("Indica al menos el nombre del representante o la zona.");
+      return;
+    }
+
+    let activo = true;
+    let destinoEgreso = "analista";
+    let telFinal = tel;
+    let reemplazoNombre = "";
+    let reemplazoTelefono = "";
+    let supervisor = "";
+    let supervisorTelefono = "";
+    let obs = "Editado en directorio";
+
+    if (situacion === "vacante_sup") {
+      activo = false;
+      destinoEgreso = "supervisor";
+      supervisor = resp;
+      supervisorTelefono = respTel;
+      telFinal = respTel || (resp ? obtenerTelefonoSupervisor(resp) : "") || "";
+      if (resp && respTel) guardarTelefonoSupervisor(resp, respTel);
+      obs = `Vacante a Supervisor${resp ? `: ${resp}` : ""}`;
+    } else if (situacion === "reemplazo") {
+      activo = false;
+      destinoEgreso = "reemplazo";
+      reemplazoNombre = resp;
+      reemplazoTelefono = respTel;
+      telFinal = respTel;
+      obs = `Reemplazo${resp ? `: ${resp}` : ""}`;
+    } else if (situacion === "analista") {
+      activo = false;
+      destinoEgreso = "analista";
+      telFinal = excelEditBase?.analistaAsignado ? obtenerTelefonoAnalista(excelEditBase.analistaAsignado) : "";
+      obs = "Egresado / Vacante (envía a Analista)";
+    } else if (situacion === "omitir") {
+      activo = false;
+      destinoEgreso = "omitir";
+      telFinal = "";
+      obs = "Egresado (envío omitido)";
+    } else {
+      obs = excelEditBase ? "Editado en directorio" : "Ingreso manual";
+    }
+
     const reg = normalizarRegistroDirectorio({
-      nombre,
+      ...(excelEditBase || {}),
       zona,
       codigo,
-      telefono,
-      estado: "ACTIVO",
-      observacion: "Ingreso manual"
+      nombre: nombre || `VACANTE ${zona}`,
+      telefono: telFinal,
+      activo,
+      estado: activo ? "ACTIVO" : "EGRESADO",
+      destino_egreso: destinoEgreso,
+      reemplazo_nombre: reemplazoNombre,
+      reemplazo_telefono: reemplazoTelefono,
+      supervisor,
+      supervisor_telefono: supervisorTelefono,
+      observacion: obs,
     });
+
+    excelEditBase = null;
+    if ($("excel-inline-editor")) $("excel-inline-editor").hidden = true;
     await aplicarRegistrosDirectorio([reg]);
   });
 
-  $("tabla-directorio-actual-vend")?.addEventListener("click", async (e) => {
+  $("btn-nuevo-ingreso-manual")?.addEventListener("click", () => {
+    abrirInlineEditorExcel("nuevo", null);
+  });
+
+  $("tabla-directorio-actual-vend")?.addEventListener("click", (e) => {
     const btnEd = e.target.closest("[data-dir-editar]");
     if (btnEd) {
-      const cl = btnEd.dataset.dirEditar;
-      const base = obtenerCatalogoCompletoDirectorio().find((x) => x.clave === cl);
-      if (!base) return;
-      const nuevoNom = prompt(`Nombre del representante para ${base.zona || base.codigo}:`, base.nombre);
-      if (nuevoNom === null) return;
-      const nuevoTel = prompt(`Teléfono WhatsApp para ${nuevoNom || base.nombre}:`, base.telefono || "");
-      if (nuevoTel === null) return;
-      await aplicarRegistrosDirectorio([{
-        ...base,
-        nombre: nuevoNom.trim() || base.nombre,
-        telefono: normalizarTelefonoMostrar(nuevoTel),
-        activo: true,
-        observacion: "Editado manualmente"
-      }]);
+      const base = obtenerCatalogoCompletoDirectorio().find((x) => x.clave === btnEd.dataset.dirEditar);
+      if (base) abrirInlineEditorExcel("editar", base);
       return;
     }
-
     const btnEg = e.target.closest("[data-dir-toggle-egreso]");
     if (btnEg) {
-      const cl = btnEg.dataset.dirToggleEgreso;
-      const base = obtenerCatalogoCompletoDirectorio().find((x) => x.clave === cl);
-      if (!base) return;
-      const modo = prompt(
-        `Marcar egreso para ${base.nombre} (${base.zona || base.codigo}):\n\nEscribe:\n1 = Enviar sus pendientes a su Analista de zona\n2 = Reasignar a otro asesor (reemplazo)\n3 = Omitir envío de WhatsApp`,
-        "1"
-      );
-      if (!modo) return;
-      let destinoEgreso = "analista", reemplazoNombre = "", reemplazoTelefono = "", telFinal = base.telefono;
-      if (modo.trim() === "2") {
-        destinoEgreso = "reemplazo";
-        reemplazoNombre = prompt("Nombre del asesor reemplazo:", "") || "";
-        reemplazoTelefono = prompt("Teléfono WhatsApp del reemplazo (ej: 0414-0000000):", "") || "";
-        telFinal = reemplazoTelefono;
-      } else if (modo.trim() === "3") {
-        destinoEgreso = "omitir";
-        telFinal = "";
-      } else {
-        telFinal = base.analistaAsignado ? obtenerTelefonoAnalista(base.analistaAsignado) : "";
-      }
-      await aplicarRegistrosDirectorio([{
-        ...base,
-        telefono: telFinal,
-        activo: false,
-        destino_egreso: destinoEgreso,
-        reemplazo_nombre: reemplazoNombre,
-        reemplazo_telefono: reemplazoTelefono,
-        observacion: `Egreso manual (${destinoEgreso})`
-      }]);
+      const base = obtenerCatalogoCompletoDirectorio().find((x) => x.clave === btnEg.dataset.dirToggleEgreso);
+      if (base) abrirInlineEditorExcel("egreso", base);
       return;
     }
-
     const btnRe = e.target.closest("[data-dir-reactivar]");
     if (btnRe) {
-      const cl = btnRe.dataset.dirReactivar;
-      const base = obtenerCatalogoCompletoDirectorio().find((x) => x.clave === cl);
-      if (!base) return;
-      const tel = prompt(`Reactivar a ${base.nombre}.\nTeléfono WhatsApp:`, base.telefono || "") || base.telefono;
-      await aplicarRegistrosDirectorio([{
-        ...base,
-        telefono: tel,
-        activo: true,
-        destino_egreso: "analista",
-        observacion: "Reactivado"
-      }]);
+      const base = obtenerCatalogoCompletoDirectorio().find((x) => x.clave === btnRe.dataset.dirReactivar);
+      if (base) abrirInlineEditorExcel("reactivar", base);
     }
   });
 
@@ -6840,28 +6953,46 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
   });
 
   $("btn-cerrar-supervisores")?.addEventListener("click", () => {
+    if ($("sup-inline-editor")) $("sup-inline-editor").hidden = true;
     if ($("panel-supervisores-wrap")) $("panel-supervisores-wrap").hidden = true;
   });
 
+  function abrirInlineEditorSupervisor(nom = "", tel = "") {
+    const card = $("sup-inline-editor");
+    if (!card) return;
+    if ($("sup-ed-nombre")) $("sup-ed-nombre").value = nom || "";
+    if ($("sup-ed-tel")) $("sup-ed-tel").value = tel || "";
+    card.hidden = false;
+    (nom ? $("sup-ed-tel") : $("sup-ed-nombre"))?.focus();
+  }
+
   $("btn-agregar-supervisor")?.addEventListener("click", () => {
-    const nom = prompt("Nombre completo del Supervisor de Ventas (ej: FRANK PEREZ):");
-    if (!nom || !nom.trim()) return;
-    const tel = prompt(`Teléfono WhatsApp para ${nom.trim()} (ej: 0414-1234567):`, "") || "";
-    guardarTelefonoSupervisor(nom.trim(), tel);
+    abrirInlineEditorSupervisor("", "");
+  });
+
+  $("btn-sup-cancelar-inline")?.addEventListener("click", () => {
+    if ($("sup-inline-editor")) $("sup-inline-editor").hidden = true;
+  });
+
+  $("btn-sup-guardar-inline")?.addEventListener("click", () => {
+    const nom = ($("sup-ed-nombre")?.value || "").trim().toUpperCase();
+    const tel = ($("sup-ed-tel")?.value || "").trim();
+    if (!nom) {
+      aviso("Escribe el nombre del Supervisor.");
+      return;
+    }
+    guardarTelefonoSupervisor(nom, tel);
+    if ($("sup-inline-editor")) $("sup-inline-editor").hidden = true;
     pintarTablaSupervisores();
-    aviso(`Supervisor guardado: ${nom.trim().toUpperCase()}`);
+    pintarVendedores();
+    aviso(`Supervisor guardado: ${nom}`);
   });
 
   $("tabla-supervisores-dir")?.addEventListener("click", (e) => {
     const btnSup = e.target.closest("[data-sup-editar]");
     if (!btnSup) return;
     const nom = btnSup.dataset.supEditar;
-    const actual = obtenerTelefonoSupervisor(nom);
-    const nuevo = prompt(`Teléfono WhatsApp del Supervisor ${nom}:`, actual);
-    if (nuevo === null) return;
-    guardarTelefonoSupervisor(nom, nuevo);
-    pintarTablaSupervisores();
-    aviso(`Teléfono de Supervisor actualizado para ${nom}`);
+    abrirInlineEditorSupervisor(nom, obtenerTelefonoSupervisor(nom));
   });
 
   $("btn-copiar-sql-directorio")?.addEventListener("click", async () => {
@@ -6930,7 +7061,40 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     bridgeEstado: null,
     pollTimer: null,
     itemsActuales: [],
+    previewId: "",
   };
+
+  function ocultarConfirmacionBot() {
+    if ($("bot-confirm-bar")) $("bot-confirm-bar").hidden = true;
+  }
+
+  function actualizarEtiquetaBotonIniciarBot() {
+    const btnIni = $("btn-ejecutor-iniciar");
+    if (!btnIni || botUi.bridgeEstado?.corriendo) return;
+    const cant = botUi.itemsActuales.filter((it) => it.valido && botUi.sel.has(it.id) && (!botUi.omitirEnviados || !it.enviado_hoy)).length;
+    btnIni.textContent = botUi.dryRun
+      ? `▶ Iniciar Prueba Segura (${cant})`
+      : `▶ Iniciar Envío Real (${cant})`;
+  }
+
+  function mostrarPreviewBotItem(item) {
+    botUi.previewId = item ? item.id : "";
+    const tit = $("bot-preview-titulo");
+    const meta = $("bot-preview-meta");
+    const txt = $("bot-preview-texto");
+    if (tit) tit.textContent = item ? `Para: ${item.destinatario}` : "Vista previa del mensaje";
+    if (meta) {
+      meta.textContent = item
+        ? `${item.zona || "—"} · Tel: ${item.telefono_raw || "Sin tel."} · ${ent(item.cant_facturas)} factura(s) · ${botUi.adjuntarImagen ? "Imagen PNG + Texto" : "Solo Texto"}`
+        : "Selecciona cualquier fila para revisar el mensaje exacto antes de enviar.";
+    }
+    if (txt) {
+      txt.textContent = item?.mensaje || "No hay texto generado para este destinatario.";
+    }
+    document.querySelectorAll("#tbody-ejecutor-bot tr[data-bot-row]").forEach((tr) => {
+      tr.classList.toggle("fila-bot-activa", tr.dataset.botRow === botUi.previewId);
+    });
+  }
 
   function inicializarSeleccionBot() {
     const lista = construirCatalogoColaBot(botUi.tipo, botUi.modo);
@@ -6958,9 +7122,9 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
     if (!botUi.bridgeOnline) {
       if (pill) { pill.className = "bot-status-pill offline"; pill.textContent = "Puente local desconectado"; }
-      if (det) det.innerHTML = 'Ejecuta <code>0 - CONECTAR BOT EN PAGINA WEB.bat</code> en tu PC para activar el envío automático desde aquí.';
+      if (det) det.innerHTML = 'Abre <strong>BEVAL - Conectar Bot WhatsApp</strong> en tu Escritorio y presiona <strong>Reconectar</strong>.';
       if (btnWa) btnWa.disabled = true;
-      if (btnIni) { btnIni.disabled = false; btnIni.textContent = "▶ Iniciar Bot Ahora"; }
+      if (btnIni) { btnIni.disabled = false; actualizarEtiquetaBotonIniciarBot(); }
       if (btnDet) btnDet.hidden = true;
       return;
     }
@@ -6977,7 +7141,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       if (det) det.textContent = data.ultimo_error
         ? `Último aviso: ${data.ultimo_error}`
         : (waOk ? "Listo para enviar usando tu sesión abierta de WhatsApp Web." : "Presiona 'Abrir WhatsApp Web (Bot)' o inicia el bot directamente.");
-      if (btnIni) { btnIni.disabled = false; btnIni.textContent = botUi.dryRun ? "▶ Iniciar Vista Previa Bot" : "▶ Iniciar Bot Ahora"; }
+      if (btnIni) { btnIni.disabled = false; actualizarEtiquetaBotonIniciarBot(); }
       if (btnDet) btnDet.hidden = true;
     }
 
@@ -7053,6 +7217,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     botUi.itemsActuales = catalogo;
 
     const totalEnviadosHoy = catalogo.filter((it) => it.valido && it.enviado_hoy).length;
+    const totalOmitidos = catalogo.filter((it) => !it.valido).length;
     if ($("bot-conteo-enviados-hoy")) $("bot-conteo-enviados-hoy").textContent = ent(totalEnviadosHoy);
     if ($("chk-bot-omitir-enviados")) $("chk-bot-omitir-enviados").checked = Boolean(botUi.omitirEnviados);
 
@@ -7069,6 +7234,12 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       botUi.bridgeEstado.items.forEach((bi) => bridgePorId.set(bi.id, bi));
     }
 
+    let itemPreview = visibles.find((x) => x.id === botUi.previewId) || null;
+    if (!itemPreview) {
+      itemPreview = visibles.find((x) => x.valido) || visibles[0] || null;
+      botUi.previewId = itemPreview ? itemPreview.id : "";
+    }
+
     const tbody = $("tbody-ejecutor-bot");
     if (tbody) {
       tbody.innerHTML = visibles.map((it) => {
@@ -7080,28 +7251,42 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
           estadoCls = String(bi.estado || "pendiente").toLowerCase();
           estadoTxt = bi.estado === "VISTA_PREVIA" ? "Vista previa OK" : (bi.detalle ? `${bi.estado}` : bi.estado);
         }
-        const badgeEg = it.etiqueta_egreso ? `<div><span class="badge-egresado derivado">${esc(it.etiqueta_egreso)}</span></div>` : "";
-        return `<tr class="${checked ? "" : "fila-desmarcada"}">
+        const badgeEg = it.etiqueta_egreso ? `<span class="badge-egresado derivado">${esc(it.etiqueta_egreso)}</span>` : "";
+        const telCls = it.telefono_raw ? "" : " style=\"color:var(--rojo); font-weight:600;\"";
+        const activaCls = it.id === botUi.previewId ? " fila-bot-activa" : "";
+        return `<tr data-bot-row="${esc(it.id)}" class="${checked ? "" : "fila-desmarcada"}${activaCls}">
           <td style="text-align:center;">
             <input type="checkbox" class="chk-bot-item" data-bot-id="${esc(it.id)}" ${checked ? "checked" : ""} ${it.valido ? "" : "disabled"} style="accent-color: var(--lima-honda); cursor:pointer;" />
           </td>
           <td><span class="chip-zona-analista">${esc(it.zona)}</span></td>
-          <td><strong>${esc(it.destinatario)}</strong>${badgeEg}</td>
-          <td style="font-size:12px;">${esc(it.telefono_raw || "Sin teléfono")}</td>
+          <td>
+            <div class="celda-apilada">
+              <strong>${esc(it.destinatario)}</strong>
+              <small${telCls}>${esc(it.telefono_raw || "Sin teléfono válido")} ${badgeEg}</small>
+            </div>
+          </td>
           <td class="num">${ent(it.cant_facturas)}</td>
           <td style="text-align:center;">
-            <button type="button" class="btn btn-sm" data-bot-preview="${esc(it.id)}" ${it.mensaje ? "" : "disabled"} style="font-size:11px;">Ver mensaje</button>
+            <button type="button" class="btn btn-sm" data-bot-preview="${esc(it.id)}" ${it.mensaje ? "" : "disabled"} style="font-size:11px; padding:4px 8px;">Ver</button>
           </td>
           <td style="text-align:center;">
             <span class="badge-bot-estado ${esc(estadoCls)}" title="${esc(bi?.detalle || estadoTxt)}">${esc(estadoTxt)}</span>
           </td>
         </tr>`;
-      }).join("") || `<tr><td colspan="7" style="text-align:center; padding:18px; color:var(--suave);">No hay destinatarios con este filtro.</td></tr>`;
+      }).join("") || `<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--suave);">No hay destinatarios con este filtro.</td></tr>`;
     }
 
     const visValidos = visibles.filter((it) => it.valido);
     const visSel = visValidos.filter((it) => botUi.sel.has(it.id)).length;
-    const totalSel = validos.filter((it) => botUi.sel.has(it.id)).length;
+    const seleccionadosAct = validos.filter((it) => botUi.sel.has(it.id));
+    const totalSel = seleccionadosAct.length;
+    const totalFactSel = seleccionadosAct.reduce((acc, it) => acc + (it.cant_facturas || 0), 0);
+
+    if ($("bot-kpi-listos")) $("bot-kpi-listos").textContent = ent(totalSel);
+    if ($("bot-kpi-facturas")) $("bot-kpi-facturas").textContent = ent(totalFactSel);
+    if ($("bot-kpi-enviados")) $("bot-kpi-enviados").textContent = ent(totalEnviadosHoy);
+    if ($("bot-kpi-omitidos")) $("bot-kpi-omitidos").textContent = ent(totalOmitidos);
+
     if ($("bot-total-validos")) $("bot-total-validos").textContent = ent(validos.length);
     if ($("bot-conteo-sel")) $("bot-conteo-sel").textContent = `${ent(totalSel)} seleccionados`;
     const chkTodos = $("chk-bot-todos");
@@ -7109,20 +7294,26 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       chkTodos.checked = visValidos.length > 0 && visSel === visValidos.length;
       chkTodos.indeterminate = visSel > 0 && visSel < visValidos.length;
     }
+
+    ocultarConfirmacionBot();
+    actualizarEtiquetaBotonIniciarBot();
+    mostrarPreviewBotItem(itemPreview);
   }
 
   async function abrirModalEjecutorBot(tipoInicial = null) {
     if (!esAdmin()) return;
     if (tipoInicial === "asesores" || tipoInicial === "analistas") botUi.tipo = tipoInicial;
     botUi.modo = estado.modoMasivo === "todas" ? "todas" : "vencidas";
+    botUi.previewId = "";
     inicializarSeleccionBot();
-    if ($("bot-msg-preview-box")) $("bot-msg-preview-box").hidden = true;
+    if ($("bot-msg-preview-box")) $("bot-msg-preview-box").hidden = false;
     pintarTablaEjecutorBot();
     $("modal-ejecutor-bot").hidden = false;
     await consultarEstadoBridgeBot(true);
   }
 
   function cerrarModalEjecutorBot() {
+    ocultarConfirmacionBot();
     $("modal-ejecutor-bot").hidden = true;
     if (botUi.pollTimer && !botUi.bridgeEstado?.corriendo) {
       clearInterval(botUi.pollTimer);
@@ -7207,14 +7398,15 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
   });
 
   $("tbody-ejecutor-bot")?.addEventListener("click", (e) => {
+    if (e.target.closest(".chk-bot-item")) return;
     const btnPrev = e.target.closest("[data-bot-preview]");
-    if (!btnPrev) return;
-    const id = btnPrev.dataset.botPreview;
+    const row = e.target.closest("tr[data-bot-row]");
+    const id = btnPrev?.dataset.botPreview || row?.dataset.botRow;
+    if (!id) return;
     const item = botUi.itemsActuales.find((x) => x.id === id);
     if (!item) return;
-    $("bot-preview-titulo").textContent = `Para: ${item.destinatario} (${item.telefono_raw || "Sin tel."}) · ${item.cant_facturas} factura(s)`;
-    $("bot-preview-texto").textContent = item.mensaje || "";
-    $("bot-msg-preview-box").hidden = false;
+    if ($("bot-msg-preview-box")) $("bot-msg-preview-box").hidden = false;
+    mostrarPreviewBotItem(item);
   });
 
   $("btn-bot-cerrar-preview")?.addEventListener("click", () => {
@@ -7256,19 +7448,17 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     await descargarPayloadColaBot(seleccionados, botUi.tipo, botUi.modo, omitidos, botUi.adjuntarImagen);
   });
 
-  $("btn-ejecutor-iniciar")?.addEventListener("click", async () => {
-    const seleccionados = botUi.itemsActuales.filter((it) => it.valido && botUi.sel.has(it.id) && (!botUi.omitirEnviados || !it.enviado_hoy));
-    if (seleccionados.length === 0) {
-      aviso("Marca al menos un destinatario válido antes de iniciar el Bot.");
-      return;
-    }
+  async function ejecutarLanzamientoColaBot(seleccionados) {
     const btnIni = $("btn-ejecutor-iniciar");
+    const btnGo = $("btn-bot-confirm-go");
     const txtOriginal = btnIni ? btnIni.textContent : "";
     try {
-      if (btnIni && botUi.adjuntarImagen) {
+      ocultarConfirmacionBot();
+      if (btnIni) {
         btnIni.disabled = true;
-        btnIni.textContent = "Generando imágenes PNG...";
+        btnIni.textContent = botUi.adjuntarImagen ? "Generando imágenes PNG..." : "Iniciando Bot...";
       }
+      if (btnGo) btnGo.disabled = true;
       const envios = await prepararEnviosBot(seleccionados, botUi.tipo, botUi.modo, botUi.adjuntarImagen);
       const r = await fetch(`${BOT_BRIDGE_URL}/iniciar`, {
         method: "POST",
@@ -7288,8 +7478,51 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       aviso(`Bot iniciado para ${envios.length} destinatario(s)${botUi.adjuntarImagen ? " con imagen PNG" : ""}.`);
     } catch {
       if (btnIni) { btnIni.disabled = false; btnIni.textContent = txtOriginal; }
-      aviso("Conecta primero el puente local ejecutando: 0 - CONECTAR BOT EN PAGINA WEB.bat");
+      aviso("Conecta primero BEVAL - Conectar Bot WhatsApp en tu Escritorio (puerto 8765).");
+    } finally {
+      if (btnGo) btnGo.disabled = false;
     }
+  }
+
+  $("btn-ejecutor-iniciar")?.addEventListener("click", async () => {
+    const seleccionados = botUi.itemsActuales.filter((it) => it.valido && botUi.sel.has(it.id) && (!botUi.omitirEnviados || !it.enviado_hoy));
+    if (seleccionados.length === 0) {
+      aviso("Marca al menos un destinatario válido antes de iniciar el Bot.");
+      return;
+    }
+    if (!botUi.bridgeOnline) {
+      await consultarEstadoBridgeBot(true);
+    }
+    if (!botUi.bridgeOnline) {
+      aviso("Puente local desconectado. Abre 'BEVAL - Conectar Bot WhatsApp' en tu PC e intenta de nuevo.");
+      return;
+    }
+    if (!botUi.dryRun) {
+      const totalFact = seleccionados.reduce((acc, it) => acc + (it.cant_facturas || 0), 0);
+      const bar = $("bot-confirm-bar");
+      const txt = $("bot-confirm-txt");
+      if (txt) {
+        txt.textContent = `Se enviará por WhatsApp (${botUi.adjuntarImagen ? "Imagen PNG + Texto" : "Solo Texto"}) a ${ent(seleccionados.length)} destinatario(s) con ${ent(totalFact)} factura(s). ¿Confirmas iniciar?`;
+      }
+      if (bar) {
+        bar.hidden = false;
+        bar.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        return;
+      }
+    }
+    await ejecutarLanzamientoColaBot(seleccionados);
+  });
+
+  $("btn-bot-confirm-cancel")?.addEventListener("click", ocultarConfirmacionBot);
+
+  $("btn-bot-confirm-go")?.addEventListener("click", async () => {
+    const seleccionados = botUi.itemsActuales.filter((it) => it.valido && botUi.sel.has(it.id) && (!botUi.omitirEnviados || !it.enviado_hoy));
+    if (seleccionados.length === 0) {
+      ocultarConfirmacionBot();
+      aviso("No hay destinatarios marcados para enviar.");
+      return;
+    }
+    await ejecutarLanzamientoColaBot(seleccionados);
   });
 
   $("btn-ejecutor-detener")?.addEventListener("click", async () => {

@@ -2086,4 +2086,272 @@ body.es-vendedor .solo-admin {
 .badge-bot-estado.omitido, .badge-bot-estado.detenido { background: rgba(245, 158, 11, .16); color: #b45309; }
 .badge-bot-estado.error { background: rgba(239, 68, 68, .14); color: #dc2626; }
 
+/* Tablas apiladas sin recorte (manteniendo todos los datos visibles) */
+.celda-apilada {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: normal;
+  line-height: 1.25;
+}
+.celda-apilada strong {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tx);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.celda-apilada .sub {
+  font-size: 11px;
+  color: var(--tx-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.celda-apilada.num {
+  align-items: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+#tabla-facturas .cliente-nombre,
+#tabla-por-procesar .cliente-nombre {
+  white-space: normal;
+  line-height: 1.25;
+}
+
+/* Barra rápida en 2 líneas limpias */
+.barra-envio-rapido {
+  flex-direction: column;
+  align-items: stretch !important;
+  gap: 8px !important;
+}
+.barra-envio-rapido .envio-rapido-acciones {
+  width: 100%;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+/* Filtro Vacantes en Por Vendedor */
+.btn-sem-filtro.sem-vacantes {
+  color: #b45309;
+  border-color: rgba(245, 158, 11, .35);
+}
+.btn-sem-filtro.sem-vacantes.activa {
+  background: #f59e0b !important;
+  color: #161615 !important;
+}
+
+/* Formularios Inline (sin window.prompt) */
+.inline-editor-card {
+  border: 1.5px solid rgba(163, 176, 24, .55);
+  border-radius: 12px;
+  background: var(--sup-hundida);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+.inline-editor-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+}
+.inline-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.inline-editor-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--tx-2);
+}
+.inline-editor-grid label.col-span-2 {
+  grid-column: span 2;
+}
+.inline-editor-acciones {
+  display: flex;
+  gap: 6px;
+}
+@media (max-width: 780px) {
+  .inline-editor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Ejecutor del Bot en Página — Diseño espacioso, claro y con Split-View */
+.bot-paso-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--lima);
+  color: var(--tinta);
+  font-size: 12px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+.bot-paso-num.sm {
+  width: 20px;
+  height: 20px;
+  font-size: 11px;
+}
+.bot-controles-spacious {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.bot-ctrl-bloque {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--sup-hundida);
+  border: 1px solid var(--linea);
+}
+.bot-ctrl-tit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--tx-2);
+  text-transform: uppercase;
+  letter-spacing: .03em;
+}
+.bot-pills-grandes {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.btn-bot-pill {
+  flex: 1 1 auto;
+  min-height: 34px;
+  padding: 6px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--linea-fuerte);
+  background: var(--sup-tarjeta);
+  color: var(--tx-2);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all .16s ease;
+  text-align: center;
+}
+.btn-bot-pill:hover {
+  border-color: var(--lima-honda);
+  color: var(--tx);
+}
+.btn-bot-pill.activa {
+  background: var(--lima) !important;
+  color: var(--tinta) !important;
+  border-color: var(--lima-honda) !important;
+  box-shadow: 0 2px 6px rgba(163, 176, 24, .22);
+}
+
+.bot-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.bot-kpi-card {
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--linea);
+  background: var(--sup-tarjeta);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bot-kpi-card span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tx-3);
+}
+.bot-kpi-card strong {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--tx);
+  font-variant-numeric: tabular-nums;
+}
+.bot-kpi-card.ok strong { color: #059669; }
+.bot-kpi-card.warn strong { color: #b45309; }
+.bot-kpi-card.muted strong { color: var(--tx-3); }
+
+.bot-split-grid {
+  display: grid;
+  grid-template-columns: 1.28fr 1fr;
+  gap: 14px;
+  align-items: stretch;
+}
+.bot-split-izq {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tabla-bot-limpia {
+  width: 100%;
+  table-layout: auto !important;
+}
+.tabla-bot-limpia td,
+.tabla-bot-limpia th {
+  padding: 8px 8px;
+  white-space: normal;
+}
+.tabla-bot-limpia tr.fila-bot-activa {
+  background: rgba(204, 219, 42, .16) !important;
+}
+.bot-msg-preview-box.split {
+  margin-top: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 365px;
+  max-height: 385px;
+}
+.bot-preview-meta {
+  padding: 7px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tx-2);
+  background: rgba(204, 219, 42, .1);
+  border-bottom: 1px solid var(--linea);
+}
+.bot-msg-preview-box.split pre {
+  flex: 1;
+  max-height: none;
+}
+.bot-confirm-bar {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(245, 158, 11, .55);
+  background: rgba(245, 158, 11, .12);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.btn-bot-lanzar {
+  min-height: 40px;
+  padding: 8px 20px !important;
+  font-size: 13.5px !important;
+  font-weight: 800 !important;
+}
+
+@media (max-width: 980px) {
+  .bot-split-grid { grid-template-columns: 1fr; }
+  .bot-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bot-msg-preview-box.split { min-height: 220px; max-height: 280px; }
+}
+
 

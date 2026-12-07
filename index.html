@@ -59,7 +59,7 @@
     </div>
 
     <div class="lg-marca-pie">
-      <span>Comercializadora Beval, C.A.</span>
+      <span>BEVAL</span>
       <span>Grupo Mayoreo</span>
     </div>
   </aside>
@@ -437,25 +437,27 @@
         <div class="acciones">
           <div class="vendedores-header-info">
             <span id="vendedores-conteo"></span>
-            <!-- Filtro rápido de Semáforo para el Jefe -->
+            <!-- Filtro rápido de Semáforo y Búsqueda para el Jefe -->
             <div class="vendedores-semaforo-filtro" id="filtro-semaforo">
               <button type="button" class="btn-sem-filtro activa" data-sem="todos">Todos</button>
               <button type="button" class="btn-sem-filtro sem-riesgo" data-sem="riesgo">En riesgo (<span id="count-sem-riesgo">0</span>)</button>
               <button type="button" class="btn-sem-filtro sem-precaucion" data-sem="precaucion">En precaución (<span id="count-sem-precaucion">0</span>)</button>
               <button type="button" class="btn-sem-filtro sem-estable" data-sem="estable">Estable (<span id="count-sem-estable">0</span>)</button>
+              <button type="button" class="btn-sem-filtro sem-vacantes" data-sem="vacantes">Vacantes / Egresados (<span id="count-sem-vacantes">0</span>)</button>
             </div>
+            <input type="text" id="filtro-vend-tabla" class="input-moderno" placeholder="Buscar asesor o zona..." style="max-width: 220px; padding: 6px 12px; font-size: 12.5px;" />
           </div>
           <div class="acciones-botones">
             <button class="btn btn-bot-cola" id="btn-abrir-ejecutor-bot" title="Ver a quién se le enviará, revisar mensajes completos y ejecutar el Bot automático desde esta página">
-              Ejecutor Bot en Página
+              Bot Automático (En Página)
             </button>
             <button class="btn btn-secundario" id="btn-abrir-excel-vendedores" title="Subir Excel de Ingresos y Egresos para actualizar asesores activos, reemplazos y egresados">
               Ingresos / Egresos (Excel)
             </button>
             <button class="btn btn-secundario" id="btn-gestionar-credenciales" title="Ver y editar usuarios y contraseñas de todos los asesores">
-              Gestionar Accesos y Claves
+              Accesos y Claves
             </button>
-            <button class="btn btn-masivo-accion" id="btn-masivo-vendedores"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg> Mensajería masiva a asesores</button>
+            <button class="btn btn-masivo-accion" id="btn-masivo-vendedores"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg> Envío Manual (1 a 1)</button>
             <button class="btn" id="btn-reset-ws" title="Reiniciar estados de envío del día">Reiniciar Estados WhatsApp</button>
           </div>
         </div>
@@ -1031,6 +1033,16 @@
             <button type="button" class="btn btn-sm" id="btn-cerrar-supervisores">Ocultar</button>
           </div>
         </div>
+        <div id="sup-inline-editor" class="inline-editor-card" hidden>
+          <div class="inline-editor-grid">
+            <label><span>Nombre Supervisor</span><input type="text" id="sup-ed-nombre" class="input-moderno" placeholder="Ej. LUIS FELIPE ALVAREZ" /></label>
+            <label><span>Teléfono WhatsApp</span><input type="text" id="sup-ed-tel" class="input-moderno" placeholder="Ej. 0414-1234567" /></label>
+            <div class="inline-editor-acciones">
+              <button type="button" class="btn btn-sm primario" id="btn-sup-guardar-inline">Guardar</button>
+              <button type="button" class="btn btn-sm" id="btn-sup-cancelar-inline">Cancelar</button>
+            </div>
+          </div>
+        </div>
         <div class="masivo-tabla-scroll-wrap" style="max-height: 185px;">
           <table class="tabla-credenciales" id="tabla-supervisores-dir">
             <thead>
@@ -1075,6 +1087,35 @@
           <strong style="font-size: 13px;">Directorio Actual (<span id="dir-vend-conteo">0</span>)</strong>
           <input type="text" id="filtro-dir-vend" class="input-moderno" placeholder="Filtrar por asesor, zona o estado..." style="max-width: 290px;" />
         </div>
+
+        <div id="excel-inline-editor" class="inline-editor-card" hidden>
+          <div class="inline-editor-head">
+            <strong id="ex-ed-titulo">Agregar / Editar Representante</strong>
+            <button type="button" class="btn btn-sm" id="btn-ex-cancelar-inline">Cancelar</button>
+          </div>
+          <div class="inline-editor-grid">
+            <label><span>Zona</span><input type="text" id="ex-ed-zona" class="input-moderno" placeholder="Ej. Z313" /></label>
+            <label><span>Código</span><input type="text" id="ex-ed-codigo" class="input-moderno" placeholder="Ej. 313" /></label>
+            <label class="col-span-2"><span>Nombre Representante</span><input type="text" id="ex-ed-nombre" class="input-moderno" placeholder="Nombre completo del representante" /></label>
+            <label><span>Teléfono WhatsApp</span><input type="text" id="ex-ed-tel" class="input-moderno" placeholder="Ej. 0414-1234567" /></label>
+            <label>
+              <span>Situación</span>
+              <select id="ex-ed-estado" class="input-moderno">
+                <option value="activo">Activo (envío directo)</option>
+                <option value="vacante_sup">Vacante → Supervisor</option>
+                <option value="analista">Egresado / Vacante → Analista</option>
+                <option value="reemplazo">Egresado → Reemplazo</option>
+                <option value="omitir">Egresado → Omitir envío</option>
+              </select>
+            </label>
+            <label><span>Responsable (Supervisor / Reemplazo / Analista)</span><input type="text" id="ex-ed-resp" class="input-moderno" placeholder="Ej. FRANK PEREZ" /></label>
+            <label><span>Tel. Responsable</span><input type="text" id="ex-ed-resp-tel" class="input-moderno" placeholder="Ej. 0412-4114731" /></label>
+          </div>
+          <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px;">
+            <button type="button" class="btn btn-sm primario" id="btn-ex-guardar-inline">Guardar Representante</button>
+          </div>
+        </div>
+
         <div class="masivo-tabla-scroll-wrap" style="max-height: 260px;">
           <table class="tabla-credenciales" id="tabla-directorio-actual-vend">
             <thead>
@@ -1096,12 +1137,12 @@
 
 <!-- Modal Ejecutor del Bot WhatsApp dentro de la Pagina -->
 <div id="modal-ejecutor-bot" class="modal-backdrop" hidden>
-  <div class="modal-caja" style="max-width: 1080px; max-height: 92vh; display: flex; flex-direction: column;">
+  <div class="modal-caja" style="max-width: 1220px; width: min(1220px, 96vw); max-height: 94vh; display: flex; flex-direction: column;">
     <div class="modal-header">
       <div class="modal-titulos">
-        <div class="badge-modal">Automatización WhatsApp Web &bull; +58 412-0241478</div>
+        <div class="badge-modal">Bot Automático WhatsApp Web &bull; Emisor +58 412-0241478</div>
         <h3>Ejecutor del Bot en Página</h3>
-        <p>Revisa exactamente a quién se enviará cada mensaje, previsualiza el texto completo y ejecuta el envío automático usando tu sesión de WhatsApp Web abierta.</p>
+        <p>Configura en 3 pasos claros qué enviar, revisa cada destinatario junto con su mensaje completo a la derecha y ejecuta con seguridad.</p>
       </div>
       <button type="button" class="btn-cerrar-modal" id="btn-cerrar-ejecutor-bot" title="Cerrar ventana [ESC]" aria-label="Cerrar ventana">
         <svg class="ico-cerrar-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1113,12 +1154,14 @@
       </button>
     </div>
 
-    <div class="modal-cuerpo" style="padding: 16px 24px; overflow-y: auto; flex: 1;">
+    <div class="modal-cuerpo" style="padding: 16px 22px; overflow-y: auto; flex: 1;">
+      <!-- PASO 1: Conexión del Bot -->
       <div class="bot-bridge-banner" id="bot-bridge-banner">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <span class="bot-paso-num">1</span>
           <span class="bot-status-pill offline" id="bot-bridge-pill">Puente local desconectado</span>
-          <span id="bot-bridge-detalle" style="font-size: 12px; color: var(--tx-2);">
-            Ejecuta <code>0 - CONECTAR BOT EN PAGINA WEB.bat</code> en tu PC para activar el envío automático desde aquí.
+          <span id="bot-bridge-detalle" style="font-size: 12.5px; color: var(--tx-2);">
+            Abre <strong>BEVAL - Conectar Bot WhatsApp</strong> en tu Escritorio y presiona <strong>Reconectar</strong>.
           </span>
         </div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
@@ -1127,80 +1170,118 @@
         </div>
       </div>
 
-      <div class="bot-controles-grid">
-        <div class="bot-grupo-pills">
-          <span class="modo-label">A quién enviar:</span>
-          <div class="modo-pills-wrap">
-            <button type="button" class="btn-modo-pill activa" data-bot-tipo="asesores">Asesores Comerciales</button>
-            <button type="button" class="btn-modo-pill" data-bot-tipo="analistas">Analistas de Cobranza</button>
+      <!-- PASO 2: Controles cómodos y legibles -->
+      <div class="bot-controles-spacious">
+        <div class="bot-ctrl-bloque">
+          <span class="bot-ctrl-tit"><span class="bot-paso-num sm">2</span> Destinatarios</span>
+          <div class="bot-pills-grandes">
+            <button type="button" class="btn-bot-pill activa" data-bot-tipo="asesores">Asesores Comerciales</button>
+            <button type="button" class="btn-bot-pill" data-bot-tipo="analistas">Analistas de Cobranza</button>
           </div>
         </div>
-        <div class="bot-grupo-pills" id="bot-grupo-modalidad">
-          <span class="modo-label">Modalidad:</span>
-          <div class="modo-pills-wrap">
-            <button type="button" class="btn-modo-pill activa" data-bot-modo="vencidas">Solo Vencidas</button>
-            <button type="button" class="btn-modo-pill" data-bot-modo="todas">Cartera Completa</button>
+        <div class="bot-ctrl-bloque" id="bot-grupo-modalidad">
+          <span class="bot-ctrl-tit">Qué enviar</span>
+          <div class="bot-pills-grandes">
+            <button type="button" class="btn-bot-pill activa" data-bot-modo="vencidas">Solo Vencidas</button>
+            <button type="button" class="btn-bot-pill" data-bot-modo="todas">Cartera Completa</button>
           </div>
         </div>
-        <div class="bot-grupo-pills">
-          <span class="modo-label">Acción del Bot:</span>
-          <div class="modo-pills-wrap">
-            <button type="button" class="btn-modo-pill activa" data-bot-dry="false">Envío Automático Real</button>
-            <button type="button" class="btn-modo-pill" data-bot-dry="true">Vista Previa (no envía)</button>
+        <div class="bot-ctrl-bloque">
+          <span class="bot-ctrl-tit">Formato</span>
+          <div class="bot-pills-grandes">
+            <button type="button" class="btn-bot-pill activa" data-bot-img="true">Imagen PNG + Texto</button>
+            <button type="button" class="btn-bot-pill" data-bot-img="false">Solo Texto</button>
           </div>
         </div>
-        <div class="bot-grupo-pills">
-          <span class="modo-label">Adjuntar:</span>
-          <div class="modo-pills-wrap">
-            <button type="button" class="btn-modo-pill activa" data-bot-img="true">Con Imagen PNG + Texto</button>
-            <button type="button" class="btn-modo-pill" data-bot-img="false">Solo Texto</button>
+        <div class="bot-ctrl-bloque">
+          <span class="bot-ctrl-tit">Modo de Ejecución</span>
+          <div class="bot-pills-grandes">
+            <button type="button" class="btn-bot-pill activa" data-bot-dry="false">Envío Automático Real</button>
+            <button type="button" class="btn-bot-pill" data-bot-dry="true">Prueba Segura (no envía)</button>
           </div>
         </div>
       </div>
 
-      <div class="masivo-control-bar" style="margin-bottom: 10px;">
-        <div class="masivo-master-check">
-          <label class="custom-checkbox-lbl">
-            <input type="checkbox" id="chk-bot-todos" checked />
-            <span class="chk-custom-box"></span>
-            <span class="chk-lbl-txt"><strong>Marcar todos los válidos</strong> (<span id="bot-total-validos">0</span>)</span>
-          </label>
-          <span class="badge-sel-conteo" id="bot-conteo-sel">0 seleccionados</span>
+      <!-- Resumen KPI en vivo para evitar errores -->
+      <div class="bot-kpi-strip">
+        <div class="bot-kpi-card ok">
+          <span>En cola para enviar</span>
+          <strong id="bot-kpi-listos">0</strong>
         </div>
-        <div class="masivo-busqueda-rapida">
-          <input type="text" id="bot-filtro-txt" class="input-moderno" placeholder="Filtrar destinatario o zona..." />
-          <label style="font-size: 11.5px; color: var(--tx-2); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" title="Excluye automáticamente a quienes ya se les envió hoy">
-            <input type="checkbox" id="chk-bot-omitir-enviados" checked /> Excluir ya enviados hoy (<span id="bot-conteo-enviados-hoy">0</span>)
-          </label>
+        <div class="bot-kpi-card">
+          <span>Facturas en el lote</span>
+          <strong id="bot-kpi-facturas">0</strong>
+        </div>
+        <div class="bot-kpi-card warn">
+          <span>Ya enviados (excluidos)</span>
+          <strong id="bot-kpi-enviados">0</strong>
+        </div>
+        <div class="bot-kpi-card muted">
+          <span>Sin teléfono / Omitidos</span>
+          <strong id="bot-kpi-omitidos">0</strong>
         </div>
       </div>
 
-      <div class="masivo-tabla-scroll-wrap" style="max-height: 255px;">
-        <table class="tabla-credenciales" id="tabla-ejecutor-bot">
-          <thead>
-            <tr>
-              <th style="width: 36px; text-align: center;">Sel</th>
-              <th style="width: 66px;">Zona</th>
-              <th>Destinatario (quién recibe)</th>
-              <th style="width: 112px;">Teléfono</th>
-              <th class="num" style="width: 78px;">Facturas</th>
-              <th style="width: 102px; text-align: center;">Mensaje</th>
-              <th style="width: 140px; text-align: center;">Estado Bot</th>
-            </tr>
-          </thead>
-          <tbody id="tbody-ejecutor-bot"></tbody>
-        </table>
-      </div>
+      <!-- PASO 3: Vista Dividida (Lista a la izquierda + Vista previa completa a la derecha) -->
+      <div class="bot-split-grid">
+        <div class="bot-split-izq">
+          <div class="masivo-control-bar" style="margin-bottom: 8px; padding: 10px 12px;">
+            <div class="masivo-master-check">
+              <label class="custom-checkbox-lbl">
+                <input type="checkbox" id="chk-bot-todos" checked />
+                <span class="chk-custom-box"></span>
+                <span class="chk-lbl-txt"><strong>Marcar válidos</strong> (<span id="bot-total-validos">0</span>)</span>
+              </label>
+              <span class="badge-sel-conteo" id="bot-conteo-sel">0 seleccionados</span>
+            </div>
+            <div class="masivo-busqueda-rapida" style="gap: 8px;">
+              <input type="text" id="bot-filtro-txt" class="input-moderno" placeholder="Buscar asesor, zona o tel..." style="min-width: 170px;" />
+              <label style="font-size: 12px; font-weight: 600; color: var(--tx-2); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; cursor: pointer;" title="Excluye automáticamente a quienes ya se les envió hoy">
+                <input type="checkbox" id="chk-bot-omitir-enviados" checked /> Excluir enviados (<span id="bot-conteo-enviados-hoy">0</span>)
+              </label>
+            </div>
+          </div>
 
-      <div id="bot-msg-preview-box" class="bot-msg-preview-box" hidden>
-        <div class="bot-msg-preview-head">
-          <strong id="bot-preview-titulo">Vista previa del mensaje</strong>
-          <div style="display: flex; gap: 8px;">
-            <button type="button" class="btn btn-sm" id="btn-bot-copiar-preview">Copiar mensaje</button>
-            <button type="button" class="btn btn-sm" id="btn-bot-cerrar-preview">Cerrar vista previa</button>
+          <div class="masivo-tabla-scroll-wrap" style="max-height: 315px;">
+            <table class="tabla-credenciales tabla-bot-limpia" id="tabla-ejecutor-bot">
+              <thead>
+                <tr>
+                  <th style="width: 34px; text-align: center;">Sel</th>
+                  <th style="width: 60px;">Zona</th>
+                  <th>Destinatario · Teléfono</th>
+                  <th class="num" style="width: 58px;">Fact.</th>
+                  <th style="width: 72px; text-align: center;">Mensaje</th>
+                  <th style="width: 108px; text-align: center;">Estado Bot</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-ejecutor-bot"></tbody>
+            </table>
           </div>
         </div>
-        <pre id="bot-preview-texto"></pre>
+
+        <div id="bot-msg-preview-box" class="bot-msg-preview-box split">
+          <div class="bot-msg-preview-head">
+            <div>
+              <span class="bot-paso-num sm" style="margin-right: 6px;">3</span>
+              <strong id="bot-preview-titulo">Vista previa del mensaje</strong>
+            </div>
+            <div style="display: flex; gap: 6px;">
+              <button type="button" class="btn btn-sm" id="btn-bot-copiar-preview">Copiar</button>
+              <button type="button" class="btn btn-sm" id="btn-bot-cerrar-preview" hidden>Ocultar</button>
+            </div>
+          </div>
+          <div class="bot-preview-meta" id="bot-preview-meta">Selecciona un destinatario para revisar su mensaje completo antes de enviar.</div>
+          <pre id="bot-preview-texto">Selecciona cualquier fila con "Ver" para inspeccionar el texto exacto que recibirá por WhatsApp.</pre>
+        </div>
+      </div>
+
+      <!-- Barra de Confirmación Segura (evita envíos accidentales) -->
+      <div id="bot-confirm-bar" class="bot-confirm-bar" hidden>
+        <span id="bot-confirm-txt">¿Confirmas iniciar el envío real a estos destinatarios?</span>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-sm" id="btn-bot-confirm-cancel">Cancelar</button>
+          <button type="button" class="btn btn-sm primario" id="btn-bot-confirm-go">Sí, iniciar envío ahora</button>
+        </div>
       </div>
 
       <div class="masivo-progreso-card" style="margin-top: 12px;">
@@ -1213,9 +1294,9 @@
         </div>
       </div>
 
-      <div class="modal-pie-acciones" style="margin-top: 14px;">
-        <button type="button" class="btn primario" id="btn-ejecutor-iniciar">▶ Iniciar Bot Ahora</button>
-        <button type="button" class="btn" id="btn-ejecutor-detener" hidden style="color: #dc2626; border-color: rgba(239,68,68,.35);">⏹ Detener Bot</button>
+      <div class="modal-pie-acciones" style="margin-top: 12px;">
+        <button type="button" class="btn primario btn-bot-lanzar" id="btn-ejecutor-iniciar">▶ Iniciar Envío Automático</button>
+        <button type="button" class="btn btn-bot-lanzar" id="btn-ejecutor-detener" hidden style="color: #dc2626; border-color: rgba(239,68,68,.45);">⏹ Detener Bot</button>
         <button type="button" class="btn" id="btn-bot-reset-enviados" title="Permitir reenviar hoy a los destinatarios ya enviados">Reiniciar enviados hoy</button>
         <button type="button" class="btn" id="btn-ejecutor-exportar-json" title="Descargar la cola JSON seleccionada para usar con 2 - BOT ENVIAR WHATSAPP.bat">Descargar Cola .json</button>
       </div>
