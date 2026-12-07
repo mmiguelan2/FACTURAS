@@ -4,6 +4,7 @@
   const $ = (id) => document.getElementById(id);
   const POR_PAGINA = 50;
   const STORAGE_KEY_WS = "beval_ws_enviados_v1";
+  const STORAGE_KEY_WS_ANALISTAS = "beval_ws_analistas_enviados_v1";
   const STORAGE_KEY_TEMA = "beval_tema";
   const STORAGE_KEY_TELS = "beval_telefonos_vendedores_custom";
   const STORAGE_KEY_COMPROBANTES = "beval_comprobantes_asociados_v1";
@@ -174,22 +175,40 @@
   };
 
   // Cargar estado de envíos de WhatsApp del día
-  const cargarWsEnviados = () => {
+  const cargarSetStorage = (clave) => {
     try {
-      const guardado = localStorage.getItem(STORAGE_KEY_WS);
+      const guardado = localStorage.getItem(clave);
       return guardado ? new Set(JSON.parse(guardado)) : new Set();
     } catch {
       return new Set();
     }
   };
-
-  const guardarWsEnviados = (set) => {
+  const guardarSetStorage = (clave, set) => {
     try {
-      localStorage.setItem(STORAGE_KEY_WS, JSON.stringify([...set]));
+      localStorage.setItem(clave, JSON.stringify([...set]));
     } catch (e) {
       console.warn("No se pudo guardar en localStorage", e);
     }
   };
+  const cargarWsEnviados = () => cargarSetStorage(STORAGE_KEY_WS);
+  const guardarWsEnviados = (set) => guardarSetStorage(STORAGE_KEY_WS, set);
+  const cargarWsAnalistasEnviados = () => cargarSetStorage(STORAGE_KEY_WS_ANALISTAS);
+  const guardarWsAnalistasEnviados = (set) => guardarSetStorage(STORAGE_KEY_WS_ANALISTAS, set);
+
+  function reiniciarEstadosWsHoy() {
+    estado.wsEnviados.clear();
+    estado.wsAnalistasEnviados.clear();
+    guardarWsEnviados(estado.wsEnviados);
+    guardarWsAnalistasEnviados(estado.wsAnalistasEnviados);
+    pintarVendedores();
+    renderizarVistaAnalistas();
+    actualizarModalMasivo();
+    actualizarModalAnalistas();
+    if ($("modal-ejecutor-bot") && !$("modal-ejecutor-bot").hidden) {
+      inicializarSeleccionBot();
+      pintarTablaEjecutorBot();
+    }
+  }
 
   // Cargar teléfonos personalizados guardados por el usuario
   const cargarTelefonosCustom = () => {
@@ -421,7 +440,7 @@
     modoMasivo: "vencidas",
     masivoVendedoresSel: new Set(),
     masivoAnalistasSel: new Set(),
-    wsAnalistasEnviados: new Set(),
+    wsAnalistasEnviados: cargarWsAnalistasEnviados(),
     telefonosAnalistas: new Map(),
     subvistaEquipo: "vendedores",
     filtroMasivoVend: "",
@@ -3534,6 +3553,7 @@
 
     window.open(url, "_blank", "noopener");
     estado.wsAnalistasEnviados.add(analistaNombre);
+    guardarWsAnalistasEnviados(estado.wsAnalistasEnviados);
     actualizarModalAnalistas();
     renderizarVistaAnalistas();
     aviso(`Reporte completo de ${analistaNombre} abierto en WhatsApp`);
@@ -3662,14 +3682,12 @@
   });
 
   $("btn-reset-ws")?.addEventListener("click", () => {
-    estado.wsEnviados.clear();
-    guardarWsEnviados(estado.wsEnviados);
-    pintarVendedores();
+    reiniciarEstadosWsHoy();
     aviso("Estados de WhatsApp reiniciados para hoy");
   });
 
   // ---------- GENERADOR DE IMAGEN / TARJETA VISUAL DE COBRANZA (CANVAS PNG) ----------
-  async function generarImagenReporteCobranza(vendedorNom, listaFacturas, esSoloVencidas) {
+  async function generarImagenReporteCobranza(vendedorNom, listaFacturas, esSoloVencidas, opciones = {}) {
     const width = 840;
     const padding = 28;
     const rowHeight = 28;
@@ -3703,17 +3721,19 @@
     // Subtítulo según modo
     ctx.fillStyle = esSoloVencidas ? "#f87171" : "#a3b018";
     ctx.font = "bold 13px 'Inter', sans-serif, Arial";
-    const subTit = esSoloVencidas
+    const subTit = opciones.subtitulo || (esSoloVencidas
       ? "REPORTE DE RETENCIONES DE IVA · SOLO FACTURAS VENCIDAS"
-      : "ESTADO DE CUENTA DE RETENCIONES · CARTERA COMPLETA";
+      : "ESTADO DE CUENTA DE RETENCIONES · CARTERA COMPLETA");
     ctx.fillText(subTit, padding, 62);
 
-    // Datos del Asesor y Fecha
+    // Datos del Asesor o Analista y Fecha
     ctx.fillStyle = "#e5e5e5";
     ctx.font = "13px 'Inter', sans-serif, Arial";
     const hoyStr = new Date().toLocaleDateString("es-VE", { year: "numeric", month: "short", day: "numeric" });
-    const zonaTxt = listaFacturas[0]?.zona ? `Zona: ${listaFacturas[0].zona}   |   ` : "";
-    ctx.fillText(`Asesor Comercial: ${vendedorNom}   |   ${zonaTxt}Fecha de Corte: ${hoyStr}`, padding, 88);
+    const etiquetaRol = opciones.etiquetaRol || "Asesor Comercial";
+    const zonaVal = opciones.zonaTxt || listaFacturas[0]?.zona || "";
+    const zonaTxt = zonaVal ? `Zona: ${zonaVal}   |   ` : "";
+    ctx.fillText(`${etiquetaRol}: ${vendedorNom}   |   ${zonaTxt}Fecha de Corte: ${hoyStr}`, padding, 88);
     ctx.fillText(`Total Facturas: ${totalRows} documento(s) en seguimiento`, padding, 108);
 
     // Cabecera de la tabla
@@ -3774,7 +3794,7 @@
       // Estimado
       ctx.fillStyle = "#15803d";
       ctx.font = "bold 11px 'Inter', sans-serif, Arial";
-      const estTxt = `$${usd(f.monto_estimado)}`;
+      const estTxt = `$${usd(obtenerMontoRetencionFactura(f))}`;
       ctx.fillText(estTxt, width - padding - 115, curY + 18);
 
       curY += rowHeight;
@@ -3785,7 +3805,7 @@
     ctx.fillStyle = "#1d1d1b";
     ctx.fillRect(padding, curY, width - (padding * 2), 44);
 
-    const totalEstimado = listaFacturas.reduce((s, f) => s + (Number(f.monto_estimado) || 0), 0);
+    const totalEstimado = listaFacturas.reduce((s, f) => s + obtenerMontoRetencionFactura(f), 0);
     ctx.fillStyle = "#ffffff";
     ctx.font = "bold 12px 'Inter', sans-serif, Arial";
     ctx.fillText(`TOTAL: ${totalRows} FACTURAS`, padding + 16, curY + 27);
@@ -4585,9 +4605,21 @@
     await enviarWhatsAppAnalista(nom);
   });
 
+  function estaVendorEnviadoHoy(cod, vObj) {
+    if (!estado.wsEnviados) return false;
+    if (estado.wsEnviados.has(cod)) return true;
+    if (vObj?.codigo && estado.wsEnviados.has(vObj.codigo)) return true;
+    const norm = normalizarTexto(vObj?.nombre || cod);
+    for (const k of estado.wsEnviados) {
+      if (normalizarTexto(k) === norm) return true;
+    }
+    return false;
+  }
+
   function construirCatalogoColaBot(tipo = "asesores", modo = "vencidas") {
     const esModoVencidas = modo !== "todas";
     if (tipo === "analistas") {
+      const sinRet = obtenerFacturasActivas().filter((f) => f.estado === "SIN RETENCION");
       return obtenerResumenAnalistas().map((a) => {
         const telWa = normalizarTelefonoWs(a.telefono);
         const cantFact = a.facturasSinRet;
@@ -4595,6 +4627,10 @@
         if (!telWa) motivoOmitido = "Sin teléfono";
         else if (cantFact <= 0) motivoOmitido = "0 facturas pendientes";
         const enviadoHoy = estado.wsAnalistasEnviados?.has(a.nombre) || false;
+        const aNorm = normalizarTexto(a.nombre);
+        const facturasAnalista = sinRet
+          .filter((f) => normalizarTexto(f.analista || "") === aNorm)
+          .sort((x, y) => (Number(y.dias_vencida) || 0) - (Number(x.dias_vencida) || 0));
         return {
           id: a.nombre,
           zona: a.zonas.join(", ") || "—",
@@ -4605,6 +4641,7 @@
           telefono_raw: a.telefono || "",
           telefono_wa: telWa,
           cant_facturas: cantFact,
+          facturas_lista: facturasAnalista,
           enviado_hoy: enviadoHoy,
           valido: !motivoOmitido,
           motivo_omitido: motivoOmitido,
@@ -4615,7 +4652,9 @@
 
     const sinRet = obtenerFacturasActivas().filter((f) => f.estado === "SIN RETENCION");
     return grupos(sinRet).map(({ cod, fs, zona }) => {
-      const facturasEnvio = esModoVencidas ? fs.filter((f) => Number(f.dias_vencida) > 0) : fs;
+      const facturasEnvio = (esModoVencidas ? fs.filter((f) => Number(f.dias_vencida) > 0) : fs)
+        .slice()
+        .sort((x, y) => (Number(y.dias_vencida) || 0) - (Number(x.dias_vencida) || 0));
       const v = buscarVendedor(cod, null, zona);
       const dest = resolverDestinoWhatsAppVendedor(v, facturasEnvio, cod);
       const telWa = dest.puedeEnviar ? normalizarTelefonoWs(dest.telefono) : "";
@@ -4623,7 +4662,7 @@
       if (facturasEnvio.length === 0) motivoOmitido = "0 facturas en alcance";
       else if (!dest.puedeEnviar) motivoOmitido = dest.motivoBloqueo || "Egresado omitido";
       else if (!telWa) motivoOmitido = "Sin teléfono";
-      const enviadoHoy = estado.wsEnviados.has(cod) || (v?.codigo && estado.wsEnviados.has(v.codigo));
+      const enviadoHoy = estaVendorEnviadoHoy(cod, v);
 
       return {
         id: cod,
@@ -4635,6 +4674,7 @@
         telefono_raw: dest.telefono || "",
         telefono_wa: telWa,
         cant_facturas: facturasEnvio.length,
+        facturas_lista: facturasEnvio,
         enviado_hoy: enviadoHoy,
         valido: !motivoOmitido,
         motivo_omitido: motivoOmitido,
@@ -4643,20 +4683,36 @@
     });
   }
 
-  function descargarPayloadColaBot(itemsValidos, tipo = "asesores", modo = "vencidas", omitidos = []) {
-    if (!itemsValidos || itemsValidos.length === 0) {
-      aviso("No hay envíos válidos con teléfono para exportar al Bot .BAT");
-      return;
-    }
-    const payload = {
-      generado_en: new Date().toISOString(),
-      empresa: (C.EMPRESA || "BEVAL").toUpperCase(),
-      emisor_corporativo: (C.WHATSAPP_CORPORATIVO || "").trim(),
-      tipo,
-      modo: tipo === "analistas" ? "consolidado" : (modo !== "todas" ? "vencidas" : "todas"),
-      total: itemsValidos.length,
-      omitidos,
-      envios: itemsValidos.map((it) => ({
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ""));
+      fr.onerror = () => reject(fr.error || new Error("Error leyendo blob PNG"));
+      fr.readAsDataURL(blob);
+    });
+  }
+
+  async function prepararEnviosBot(itemsValidos, tipo = "asesores", modo = "vencidas", incluirImagen = true) {
+    const esModoVencidas = modo !== "todas";
+    const out = [];
+    for (const it of itemsValidos) {
+      let imagenB64 = "";
+      if (incluirImagen && Array.isArray(it.facturas_lista) && it.facturas_lista.length > 0) {
+        try {
+          const ops = tipo === "analistas"
+            ? {
+                etiquetaRol: "Analista de Cobranzas",
+                zonaTxt: it.zona,
+                subtitulo: "REPORTE CONSOLIDADO DE RETENCIONES PENDIENTES POR ZONA",
+              }
+            : {};
+          const blob = await generarImagenReporteCobranza(it.destinatario, it.facturas_lista, esModoVencidas, ops);
+          if (blob) imagenB64 = await blobToDataUrl(blob);
+        } catch (errImg) {
+          console.warn("No se pudo generar PNG para", it.destinatario, errImg);
+        }
+      }
+      out.push({
         id: it.id,
         zona: it.zona,
         destinatario: it.destinatario,
@@ -4665,7 +4721,28 @@
         telefono_raw: it.telefono_raw,
         telefono_wa: it.telefono_wa,
         mensaje: it.mensaje,
-      })),
+        imagen_b64: imagenB64,
+      });
+    }
+    return out;
+  }
+
+  async function descargarPayloadColaBot(itemsValidos, tipo = "asesores", modo = "vencidas", omitidos = [], incluirImagen = false) {
+    if (!itemsValidos || itemsValidos.length === 0) {
+      aviso("No hay envíos válidos con teléfono para exportar al Bot .BAT");
+      return;
+    }
+    const envios = await prepararEnviosBot(itemsValidos, tipo, modo, incluirImagen);
+    const payload = {
+      generado_en: new Date().toISOString(),
+      empresa: (C.EMPRESA || "BEVAL").toUpperCase(),
+      emisor_corporativo: (C.WHATSAPP_CORPORATIVO || "").trim(),
+      tipo,
+      modo: tipo === "analistas" ? "consolidado" : (modo !== "todas" ? "vencidas" : "todas"),
+      incluye_imagen: Boolean(incluirImagen),
+      total: envios.length,
+      omitidos,
+      envios,
     };
 
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8;" });
@@ -4692,7 +4769,7 @@
     const todos = construirCatalogoColaBot(tipo, modo).filter((it) => selSet.has(it.id));
     const validos = todos.filter((it) => it.valido);
     const omitidos = todos.filter((it) => !it.valido).map((it) => `${it.destinatario} (${it.motivo_omitido})`);
-    descargarPayloadColaBot(validos, tipo, modo, omitidos);
+    descargarPayloadColaBot(validos, tipo, modo, omitidos, true);
   }
 
   $("btn-exportar-cola-bot-vend")?.addEventListener("click", () => exportarColaBotWhatsApp("asesores"));
@@ -4737,12 +4814,7 @@
 
   // Reiniciar estados de WhatsApp hoy desde el modal
   $("btn-reset-ws-modal")?.addEventListener("click", () => {
-    estado.wsEnviados.clear();
-    estado.wsAnalistasEnviados.clear();
-    guardarWsEnviados(estado.wsEnviados);
-    pintarVendedores();
-    actualizarModalMasivo();
-    actualizarModalAnalistas();
+    reiniciarEstadosWsHoy();
     aviso("Estados de WhatsApp reiniciados para hoy");
   });
 
@@ -6453,10 +6525,11 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     tipo: "asesores",
     modo: "vencidas",
     dryRun: false,
+    adjuntarImagen: true,
     sel: new Set(),
     inicializado: false,
     filtro: "",
-    omitirEnviados: false,
+    omitirEnviados: true,
     bridgeOnline: false,
     bridgeEstado: null,
     pollTimer: null,
@@ -6531,12 +6604,15 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
             }
           } else if (!estado.wsEnviados.has(it.id)) {
             estado.wsEnviados.add(it.id);
+            const vObj = buscarVendedor(it.id);
+            if (vObj?.codigo) estado.wsEnviados.add(vObj.codigo);
             huboCambio = true;
           }
         }
       });
       if (huboCambio) {
         guardarWsEnviados(estado.wsEnviados);
+        guardarWsAnalistasEnviados(estado.wsAnalistasEnviados);
         pintarVendedores();
         renderizarVistaAnalistas();
       }
@@ -6575,9 +6651,14 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     document.querySelectorAll("[data-bot-tipo]").forEach((b) => b.classList.toggle("activa", b.dataset.botTipo === botUi.tipo));
     document.querySelectorAll("[data-bot-modo]").forEach((b) => b.classList.toggle("activa", b.dataset.botModo === botUi.modo));
     document.querySelectorAll("[data-bot-dry]").forEach((b) => b.classList.toggle("activa", b.dataset.botDry === String(botUi.dryRun)));
+    document.querySelectorAll("[data-bot-img]").forEach((b) => b.classList.toggle("activa", b.dataset.botImg === String(botUi.adjuntarImagen)));
 
     const catalogo = construirCatalogoColaBot(botUi.tipo, botUi.modo);
     botUi.itemsActuales = catalogo;
+
+    const totalEnviadosHoy = catalogo.filter((it) => it.valido && it.enviado_hoy).length;
+    if ($("bot-conteo-enviados-hoy")) $("bot-conteo-enviados-hoy").textContent = ent(totalEnviadosHoy);
+    if ($("chk-bot-omitir-enviados")) $("chk-bot-omitir-enviados").checked = Boolean(botUi.omitirEnviados);
 
     const validos = catalogo.filter((it) => it.valido && (!botUi.omitirEnviados || !it.enviado_hoy));
     const filtroClean = claveDirectorio(botUi.filtro);
@@ -6687,6 +6768,12 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       botUi.dryRun = bd.dataset.botDry === "true";
       pintarTablaEjecutorBot();
       if (botUi.bridgeOnline) actualizarUIBridgeBot(botUi.bridgeEstado);
+      return;
+    }
+    const bi = e.target.closest("[data-bot-img]");
+    if (bi) {
+      botUi.adjuntarImagen = bi.dataset.botImg === "true";
+      pintarTablaEjecutorBot();
     }
   });
 
@@ -6761,19 +6848,32 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     }
   });
 
-  $("btn-ejecutor-exportar-json")?.addEventListener("click", () => {
-    const seleccionados = botUi.itemsActuales.filter((it) => it.valido && botUi.sel.has(it.id));
-    const omitidos = botUi.itemsActuales.filter((it) => !it.valido).map((it) => `${it.destinatario} (${it.motivo_omitido})`);
-    descargarPayloadColaBot(seleccionados, botUi.tipo, botUi.modo, omitidos);
+  $("btn-bot-reset-enviados")?.addEventListener("click", () => {
+    reiniciarEstadosWsHoy();
+    aviso("Ya se incluyen nuevamente todos los destinatarios enviados hoy.");
+  });
+
+  $("btn-ejecutor-exportar-json")?.addEventListener("click", async () => {
+    const seleccionados = botUi.itemsActuales.filter((it) => it.valido && botUi.sel.has(it.id) && (!botUi.omitirEnviados || !it.enviado_hoy));
+    const omitidos = botUi.itemsActuales.filter((it) => !it.valido || (botUi.omitirEnviados && it.enviado_hoy))
+      .map((it) => `${it.destinatario} (${it.valido ? "ya enviado hoy" : it.motivo_omitido})`);
+    await descargarPayloadColaBot(seleccionados, botUi.tipo, botUi.modo, omitidos, botUi.adjuntarImagen);
   });
 
   $("btn-ejecutor-iniciar")?.addEventListener("click", async () => {
-    const envios = botUi.itemsActuales.filter((it) => it.valido && botUi.sel.has(it.id));
-    if (envios.length === 0) {
+    const seleccionados = botUi.itemsActuales.filter((it) => it.valido && botUi.sel.has(it.id) && (!botUi.omitirEnviados || !it.enviado_hoy));
+    if (seleccionados.length === 0) {
       aviso("Marca al menos un destinatario válido antes de iniciar el Bot.");
       return;
     }
+    const btnIni = $("btn-ejecutor-iniciar");
+    const txtOriginal = btnIni ? btnIni.textContent : "";
     try {
+      if (btnIni && botUi.adjuntarImagen) {
+        btnIni.disabled = true;
+        btnIni.textContent = "Generando imágenes PNG...";
+      }
+      const envios = await prepararEnviosBot(seleccionados, botUi.tipo, botUi.modo, botUi.adjuntarImagen);
       const r = await fetch(`${BOT_BRIDGE_URL}/iniciar`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -6781,6 +6881,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       });
       const data = await r.json();
       if (!r.ok) {
+        if (btnIni) { btnIni.disabled = false; btnIni.textContent = txtOriginal; }
         aviso(data.error || "No se pudo iniciar el Bot.");
         return;
       }
@@ -6788,8 +6889,9 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       pintarTablaEjecutorBot();
       if (botUi.pollTimer) clearInterval(botUi.pollTimer);
       botUi.pollTimer = setInterval(() => consultarEstadoBridgeBot(true), 1000);
-      aviso(`Bot iniciado para ${envios.length} destinatario(s).`);
+      aviso(`Bot iniciado para ${envios.length} destinatario(s)${botUi.adjuntarImagen ? " con imagen PNG" : ""}.`);
     } catch {
+      if (btnIni) { btnIni.disabled = false; btnIni.textContent = txtOriginal; }
       aviso("Conecta primero el puente local ejecutando: 0 - CONECTAR BOT EN PAGINA WEB.bat");
     }
   });

@@ -1073,7 +1073,7 @@
 
 <!-- Modal Ejecutor del Bot WhatsApp dentro de la Pagina -->
 <div id="modal-ejecutor-bot" class="modal-backdrop" hidden>
-  <div class="modal-caja" style="max-width: 1020px; max-height: 92vh; display: flex; flex-direction: column;">
+  <div class="modal-caja" style="max-width: 1080px; max-height: 92vh; display: flex; flex-direction: column;">
     <div class="modal-header">
       <div class="modal-titulos">
         <div class="badge-modal">Automatización WhatsApp Web &bull; +58 412-0241478</div>
@@ -1126,6 +1126,13 @@
             <button type="button" class="btn-modo-pill" data-bot-dry="true">Vista Previa (no envía)</button>
           </div>
         </div>
+        <div class="bot-grupo-pills">
+          <span class="modo-label">Adjuntar:</span>
+          <div class="modo-pills-wrap">
+            <button type="button" class="btn-modo-pill activa" data-bot-img="true">Con Imagen PNG + Texto</button>
+            <button type="button" class="btn-modo-pill" data-bot-img="false">Solo Texto</button>
+          </div>
+        </div>
       </div>
 
       <div class="masivo-control-bar" style="margin-bottom: 10px;">
@@ -1139,8 +1146,8 @@
         </div>
         <div class="masivo-busqueda-rapida">
           <input type="text" id="bot-filtro-txt" class="input-moderno" placeholder="Filtrar destinatario o zona..." />
-          <label style="font-size: 11.5px; color: var(--tx-2); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;">
-            <input type="checkbox" id="chk-bot-omitir-enviados" /> Omitir enviados hoy
+          <label style="font-size: 11.5px; color: var(--tx-2); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" title="Excluye automáticamente a quienes ya se les envió hoy">
+            <input type="checkbox" id="chk-bot-omitir-enviados" checked /> Excluir ya enviados hoy (<span id="bot-conteo-enviados-hoy">0</span>)
           </label>
         </div>
       </div>
@@ -1150,12 +1157,12 @@
           <thead>
             <tr>
               <th style="width: 36px; text-align: center;">Sel</th>
-              <th style="width: 70px;">Zona</th>
+              <th style="width: 66px;">Zona</th>
               <th>Destinatario (quién recibe)</th>
-              <th style="width: 120px;">Teléfono WhatsApp</th>
-              <th class="num" style="width: 90px;">Facturas</th>
-              <th style="width: 115px; text-align: center;">Mensaje</th>
-              <th style="width: 155px; text-align: center;">Estado Bot</th>
+              <th style="width: 112px;">Teléfono</th>
+              <th class="num" style="width: 78px;">Facturas</th>
+              <th style="width: 102px; text-align: center;">Mensaje</th>
+              <th style="width: 140px; text-align: center;">Estado Bot</th>
             </tr>
           </thead>
           <tbody id="tbody-ejecutor-bot"></tbody>
@@ -1186,6 +1193,7 @@
       <div class="modal-pie-acciones" style="margin-top: 14px;">
         <button type="button" class="btn primario" id="btn-ejecutor-iniciar">▶ Iniciar Bot Ahora</button>
         <button type="button" class="btn" id="btn-ejecutor-detener" hidden style="color: #dc2626; border-color: rgba(239,68,68,.35);">⏹ Detener Bot</button>
+        <button type="button" class="btn" id="btn-bot-reset-enviados" title="Permitir reenviar hoy a los destinatarios ya enviados">Reiniciar enviados hoy</button>
         <button type="button" class="btn" id="btn-ejecutor-exportar-json" title="Descargar la cola JSON seleccionada para usar con 2 - BOT ENVIAR WHATSAPP.bat">Descargar Cola .json</button>
       </div>
     </div>
