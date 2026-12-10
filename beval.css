@@ -777,8 +777,9 @@ html, body { overflow-x: clip !important; }
 
 /* --- Filtros --- */
 /* Cuadrícula de 12 columnas:
-   fila 1 → Vendedor · Analista · Zona · Vencimiento
-   fila 2 → Buscar (ancho) · Monto desde · Monto hasta · Limpiar */
+   fila 1 → Vendedor · Analista · Zona · Vencimiento · Período
+   fila 2 → Buscar (ancho) · Monto desde · Monto hasta · Limpiar
+   fila 3 (opcional) → Rango de fechas personalizado */
 #vista-app .filtros {
   display: grid !important;
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -791,18 +792,34 @@ html, body { overflow-x: clip !important; }
   box-shadow: var(--sombra-1);
 }
 #vista-app .filtros > * { min-width: 0 !important; max-width: none !important; width: auto !important; margin: 0 !important; flex: none !important; }
-#vista-app .filtros > #wrap-f-vendedor { grid-column: span 4; }
-#vista-app .filtros > label:nth-of-type(1) { grid-column: span 3; }   /* Analista */
-#vista-app .filtros > label:nth-of-type(2) { grid-column: span 2; }   /* Zona */
-#vista-app .filtros > label:nth-of-type(3) { grid-column: span 3; }   /* Vencimiento */
+#vista-app .filtros > #wrap-f-vendedor { grid-column: span 3; }
+#vista-app .filtros > #lbl-f-analista { grid-column: span 2; }
+#vista-app .filtros > #lbl-f-zona { grid-column: span 2; }
+#vista-app .filtros > #lbl-f-estado { grid-column: span 2; }
+#vista-app .filtros > #lbl-f-periodo { grid-column: span 3; }
 #vista-app .filtros > #wrap-f-buscar { grid-column: span 6; }
-#vista-app .filtros > label:nth-of-type(4),
-#vista-app .filtros > label:nth-of-type(5) { grid-column: span 2; }   /* Montos */
+#vista-app .filtros > #lbl-f-desde,
+#vista-app .filtros > #lbl-f-hasta { grid-column: span 2; }
 #vista-app .filtros > #btn-limpiar { grid-column: span 2; height: 42px; width: 100% !important; }
-/* Asesor (sin filtro de vendedor): la primera fila se reparte en 3 */
-#vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > label:nth-of-type(1),
-#vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > label:nth-of-type(2),
-#vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > label:nth-of-type(3) { grid-column: span 4; }
+#vista-app .filtros > #wrap-f-fechas {
+  grid-column: 1 / -1;
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--linea);
+}
+#vista-app .filtros > #wrap-f-fechas[hidden] { display: none !important; }
+#vista-app .filtros > #wrap-f-fechas > label {
+  display: flex; flex-direction: column; gap: 7px;
+  font-size: 11.5px; font-weight: 700; color: var(--tx-2);
+  white-space: nowrap; min-width: 0 !important;
+}
+/* Asesor (sin filtro de vendedor): la primera fila se reparte en 4 bloques iguales */
+#vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > #lbl-f-analista,
+#vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > #lbl-f-zona,
+#vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > #lbl-f-estado,
+#vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > #lbl-f-periodo { grid-column: span 3; }
 
 #vista-app .filtros > label,
 #vista-app .filtros .filtro-campo > label {
@@ -1009,7 +1026,11 @@ html, body { overflow-x: clip !important; }
 }
 #vista-app .copiado { background: var(--lima) !important; color: var(--tinta) !important; }
 #vista-app .avance-mini-gauge { background: var(--sup-hundida) !important; border-radius: 99px; height: 7px; }
-#vista-app .avance-mini-fill { background: var(--lima) !important; border-radius: 99px; transition: width .8s var(--curva); }
+#vista-app .avance-mini-fill { border-radius: 99px; transition: width .8s var(--curva); }
+#vista-app .tabla-vendedores-estilo .badge-semaforo {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 4px 10px; font-size: 11px; white-space: nowrap;
+}
 
 #vista-app .btn-wa-pill { border-radius: 99px !important; font-weight: 700; transition: transform .2s var(--resorte), filter .2s; }
 #vista-app .btn-wa-pill:hover { transform: translateY(-1px); filter: brightness(1.05); }
@@ -1209,44 +1230,31 @@ tr:hover .btn-fila-papelera,
 .av-num { display: inline-flex; align-items: baseline; font-size: 40px; font-weight: 800; letter-spacing: -.05em; line-height: 1; color: var(--tx); font-variant-numeric: tabular-nums; }
 .av-num i { font-style: normal; font-size: 20px; margin-left: 2px; color: var(--tx-3); letter-spacing: 0; }
 .av-etq { font-size: 13px; font-weight: 600; color: var(--tx-2); }
-.av-proy {
+.av-dato-real {
   display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
   padding: 7px 11px; border-radius: 12px;
-  background: var(--lima-50); border: 1px solid var(--lima-100);
+  background: var(--sup-2); border: 1px solid var(--linea);
   transition: opacity .3s, transform .3s var(--curva);
 }
-.av-proy span { font-size: 10.5px; font-weight: 700; color: var(--tx-3); white-space: nowrap; }
-.av-proy b { font-size: 16px; font-weight: 800; color: var(--lima-texto); letter-spacing: -.02em; }
-.av-proy[hidden] { display: none !important; }
+.av-dato-real span { font-size: 10.5px; font-weight: 700; color: var(--tx-3); white-space: nowrap; }
+.av-dato-real b { font-size: 13.5px; font-weight: 800; color: var(--tx); letter-spacing: -.02em; white-space: nowrap; }
+.av-dato-real[hidden] { display: none !important; }
 
-/* Medidor: avance real (sólido) + proyección (rayado) + meta */
+/* Medidor: avance real 0-100% sin proyecciones ficticias */
 #vista-app .av-medidor { padding: 0; margin-bottom: 4px; }
 #vista-app .av .vh-gauge-track {
   position: relative; height: 10px; border-radius: 99px;
-  background: var(--sup-hundida) !important; overflow: visible;
+  background: var(--sup-hundida) !important; overflow: hidden;
 }
 #vista-app .av .vh-gauge-fill {
   position: relative; z-index: 2; height: 100%;
   background: var(--tinta) !important;
   border-radius: 99px;
-  transition: width 1s var(--curva);
+  transition: width 1s var(--curva), background .25s ease;
 }
 :root[data-theme="dark"] #vista-app .av .vh-gauge-fill { background: var(--lima) !important; }
-.av-proy-fill {
-  position: absolute; left: 0; top: 0; bottom: 0; z-index: 1;
-  border-radius: 99px;
-  background: repeating-linear-gradient(-45deg, var(--lima) 0 5px, var(--lima-200) 5px 10px);
-  transition: width 1.2s var(--curva) .1s;
-}
-#vista-app .av .vh-gauge-target-tick {
-  position: absolute; z-index: 3; left: 65%; top: -4px; bottom: -4px;
-  width: 2px; border-radius: 2px;
-  background: var(--tx) !important; box-shadow: 0 0 0 2px var(--sup) !important;
-}
-#vista-app .av .vh-gauge-target-tick span {
-  position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%);
-  font-size: 9.5px; font-weight: 700; color: var(--tx-3); letter-spacing: .04em; text-transform: uppercase;
-}
+#vista-app .av .vh-gauge-fill[data-vista="aldia"] { background: var(--ok) !important; }
+#vista-app .av .vh-gauge-fill[data-vista="vencida"] { background: var(--peligro) !important; }
 
 /* Selector de vista: control segmentado a todo el ancho */
 #vista-app .av-switch {
@@ -1536,19 +1544,32 @@ tr:hover .btn-fila-papelera,
   #vista-app .filtros { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   #vista-app .filtros > #wrap-f-vendedor,
   #vista-app .filtros > #wrap-f-buscar { grid-column: span 6; }
-  #vista-app .filtros > label:nth-of-type(n),
-  #vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > label:nth-of-type(n) { grid-column: span 2; }
+  #vista-app .filtros > #lbl-f-analista,
+  #vista-app .filtros > #lbl-f-zona,
+  #vista-app .filtros > #lbl-f-estado { grid-column: span 2; }
+  #vista-app .filtros > #lbl-f-periodo { grid-column: span 6; }
+  #vista-app .filtros > #lbl-f-desde,
+  #vista-app .filtros > #lbl-f-hasta,
   #vista-app .filtros > #btn-limpiar { grid-column: span 2; }
+  #vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > #lbl-f-analista,
+  #vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > #lbl-f-zona,
+  #vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > #lbl-f-estado { grid-column: span 2; }
+  #vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > #lbl-f-periodo { grid-column: span 6; }
 }
 @media (max-width: 640px) {
   #vista-app .filtros { grid-template-columns: 1fr 1fr; padding: 14px; }
   #vista-app .filtros > #wrap-f-vendedor,
+  #vista-app .filtros > #lbl-f-periodo,
   #vista-app .filtros > #wrap-f-buscar,
   #vista-app .filtros > #btn-limpiar { grid-column: 1 / -1; }
-  #vista-app .filtros > label:nth-of-type(n),
-  #vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > label:nth-of-type(n) { grid-column: span 1; }
-  #vista-app .filtros > label:nth-of-type(1),
-  #vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > label:nth-of-type(1) { grid-column: 1 / -1; }
+  #vista-app .filtros > #lbl-f-analista,
+  #vista-app .filtros > #lbl-f-zona,
+  #vista-app .filtros > #lbl-f-estado,
+  #vista-app .filtros > #lbl-f-desde,
+  #vista-app .filtros > #lbl-f-hasta { grid-column: span 1; }
+  #vista-app .filtros > #lbl-f-analista,
+  #vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > #lbl-f-analista { grid-column: 1 / -1; }
+  #vista-app .filtros > #wrap-f-fechas { grid-template-columns: 1fr; }
   #vista-app .vendor-hero-grid { grid-template-columns: 1fr; }
   #vista-app .kpi span { font-size: 11.5px; white-space: normal; line-height: 1.3; }
 }

@@ -257,11 +257,11 @@
         </div>
       </div>
 
-      <!-- Avance y proyección de cierre -->
+      <!-- Avance real de retención (100% datos reales) -->
       <div class="vendor-hero-avance-box av">
         <div class="av-cabeza">
-          <span id="vh-avance-titulo" class="av-titulo">Avance & Proyección Cierre</span>
-          <!-- app.js escribe aquí "20% (Proy. Cierre 70%)"; ui.js lo reparte en las cifras de abajo -->
+          <span id="vh-avance-titulo" class="av-titulo">Cobro Real de Retención (75%)</span>
+          <!-- app.js escribe aquí el porcentaje real exacto (ej. "33%"); ui.js anima la cifra grande -->
           <strong id="vh-avance-txt" class="av-oculto">0%</strong>
         </div>
 
@@ -270,17 +270,15 @@
             <span class="av-num"><b id="av-num">0</b><i>%</i></span>
             <span class="av-etq" id="av-etq">cobrado</span>
           </div>
-          <div class="av-proy" id="av-proy">
-            <span>Proyección cierre</span>
-            <b id="av-proy-num">0%</b>
+          <div class="av-dato-real" id="av-dato-real">
+            <span id="av-dato-lbl">Monto cobrado</span>
+            <b id="av-dato-val">$0,00 · 0 fact.</b>
           </div>
         </div>
 
         <div class="vh-gauge-wrap av-medidor">
           <div class="vh-gauge-track">
-            <div id="vh-gauge-fill" class="vh-gauge-fill" style="width: 0%"></div>
-            <div id="av-proy-fill" class="av-proy-fill" style="width: 0%"></div>
-            <div class="vh-gauge-target-tick" title="Meta esperada: 65%"><span>Meta</span></div>
+            <div id="vh-gauge-fill" class="vh-gauge-fill" data-vista="completa" style="width: 0%"></div>
           </div>
         </div>
 
@@ -329,9 +327,16 @@
         </div>
         <div id="combo-vendedor-list" class="combo-list" hidden></div>
       </div>
-      <label>Analista<select id="f-analista"><option value="">Todos los analistas</option></select></label>
-      <label>Zona<select id="f-zona"><option value="">Todas</option></select></label>
-      <label>Vencimiento<select id="f-estado"><option value="">Todas</option><option value="vencidas">Vencidas</option><option value="sinvencer">Sin vencer (al día)</option></select></label>
+      <label id="lbl-f-analista">Analista<select id="f-analista"><option value="">Todos los analistas</option></select></label>
+      <label id="lbl-f-zona">Zona<select id="f-zona"><option value="">Todas</option></select></label>
+      <label id="lbl-f-estado">Vencimiento<select id="f-estado"><option value="">Todas</option><option value="vencidas">Vencidas</option><option value="sinvencer">Sin vencer (al día)</option></select></label>
+      <label id="lbl-f-periodo">Período (Fecha)<select id="f-periodo">
+        <option value="">Todas las fechas</option>
+        <option value="mes_actual">Este mes</option>
+        <option value="mes_anterior">Mes anterior</option>
+        <option value="anio_actual">Este año</option>
+        <option value="personalizado">Rango personalizado...</option>
+      </select></label>
       <div class="filtro-campo crece combo-buscar-wrap" id="wrap-f-buscar">
         <label for="f-buscar">Buscar</label>
         <div class="combo-box">
@@ -341,9 +346,19 @@
         </div>
         <div id="combo-buscar-list" class="combo-list combo-list-desglose" hidden></div>
       </div>
-      <label>Monto desde<input id="f-desde" type="number" step="0.01"></label>
-      <label>Monto hasta<input id="f-hasta" type="number" step="0.01"></label>
+      <label id="lbl-f-desde">Monto desde<input id="f-desde" type="number" step="0.01"></label>
+      <label id="lbl-f-hasta">Monto hasta<input id="f-hasta" type="number" step="0.01"></label>
       <button class="btn" id="btn-limpiar">Limpiar</button>
+      <div id="wrap-f-fechas" class="filtros-fechas-custom" hidden>
+        <label>Filtrar fecha por
+          <select id="f-fecha-tipo">
+            <option value="emision">Fecha de emisión</option>
+            <option value="vence">Fecha de vencimiento</option>
+          </select>
+        </label>
+        <label>Fecha desde<input id="f-fecha-desde" type="date"></label>
+        <label>Fecha hasta<input id="f-fecha-hasta" type="date"></label>
+      </div>
     </section>
 
     <!-- Facturas Sin Retención -->
@@ -437,12 +452,12 @@
         <div class="acciones">
           <div class="vendedores-header-info">
             <span id="vendedores-conteo"></span>
-            <!-- Filtro rápido de Semáforo y Búsqueda para el Jefe -->
+            <!-- Filtro rápido de Cumplimiento de Metas -->
             <div class="vendedores-semaforo-filtro" id="filtro-semaforo">
               <button type="button" class="btn-sem-filtro activa" data-sem="todos">Todos</button>
-              <button type="button" class="btn-sem-filtro sem-riesgo" data-sem="riesgo">En riesgo (<span id="count-sem-riesgo">0</span>)</button>
-              <button type="button" class="btn-sem-filtro sem-precaucion" data-sem="precaucion">En precaución (<span id="count-sem-precaucion">0</span>)</button>
-              <button type="button" class="btn-sem-filtro sem-estable" data-sem="estable">Estable (<span id="count-sem-estable">0</span>)</button>
+              <button type="button" class="btn-sem-filtro sem-riesgo" data-sem="nocumple">No cumple (<span id="count-sem-riesgo">0</span>)</button>
+              <button type="button" class="btn-sem-filtro sem-precaucion" data-sem="parcial">En seguimiento (<span id="count-sem-precaucion">0</span>)</button>
+              <button type="button" class="btn-sem-filtro sem-estable" data-sem="cumple">Cumple (<span id="count-sem-estable">0</span>)</button>
               <button type="button" class="btn-sem-filtro sem-vacantes" data-sem="vacantes">Vacantes / Egresados (<span id="count-sem-vacantes">0</span>)</button>
             </div>
             <input type="text" id="filtro-vend-tabla" class="input-moderno" placeholder="Buscar asesor o zona..." style="max-width: 220px; padding: 6px 12px; font-size: 12.5px;" />
@@ -465,7 +480,7 @@
           <table id="tabla-vendedores" class="tabla-fija tabla-vendedores-estilo">
             <thead>
               <tr>
-                <th style="width: 48px; text-align: center;">Nivel</th>
+                <th style="width: 112px; text-align: center;">Meta</th>
                 <th style="width: 60px;">Zona</th>
                 <th style="width: 275px;">Vendedor</th>
                 <th class="num" style="width: 75px;">Facturas</th>

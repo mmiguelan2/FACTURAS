@@ -353,22 +353,15 @@
     }
   });
 
-  // Módulo de avance: reparte el texto de app.js ("20% (Proy. Cierre 70%)") en cifras grandes
+  // Módulo de avance: anima la cifra grande (#av-num) con el porcentaje real que escribe app.js
   var avTxt = $("vh-avance-txt");
   if (avTxt) {
-    var avNum = $("av-num"), avEtq = $("av-etq"), avProy = $("av-proy"),
-        avProyNum = $("av-proy-num"), avProyFill = $("av-proy-fill");
+    var avNum = $("av-num");
     var avPrevio = 0, avAnim = 0;
     var pintarAvance = function () {
       var t = avTxt.textContent || "";
       var m = t.match(/(\d+)\s*%/);
       var avance = m ? parseInt(m[1], 10) : 0;
-      var p = t.match(/Proy[^\d]*(\d+)\s*%/i);
-      var recuperado = /recuperad/i.test(t);
-      if (avEtq) avEtq.textContent = recuperado ? "recuperado" : "cobrado";
-      if (avProy) avProy.hidden = !p;
-      if (avProyNum && p) avProyNum.textContent = p[1] + "%";
-      if (avProyFill) avProyFill.style.width = (p ? Math.min(100, parseInt(p[1], 10)) : 0) + "%";
       if (!avNum) return;
       var desde = avPrevio, id = ++avAnim, t0 = performance.now();
       avPrevio = avance;

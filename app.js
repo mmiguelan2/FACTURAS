@@ -1472,6 +1472,7 @@
       if ($("f-vendedor-input")) $("f-vendedor-input").value = vNombre;
     }
     actualizarOpcionesZonas("");
+    actualizarOpcionesPeriodo();
     inicializarComboboxVendedor();
     inicializarComboboxBuscar();
 
@@ -2406,6 +2407,98 @@
       : `${ent(lista.length)} facturas restauradas al sistema${sufijo}`);
   }
 
+  const MESES_ES = [
+    "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
+  ];
+
+  function etiquetaMesYm(ym) {
+    const m = /^(\d{4})-(\d{2})$/.exec(String(ym || ""));
+    if (!m) return ym || "";
+    const idx = Number(m[2]) - 1;
+    return `${MESES_ES[idx] || m[2]} ${m[1]}`;
+  }
+
+  function obtenerAnclaMeses() {
+    const hoy = new Date();
+    const anio = hoy.getFullYear();
+    const mes = hoy.getMonth();
+    const ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    return {
+      anioActual: String(anio),
+      ymActual: ym(new Date(anio, mes, 1)),
+      ymAnterior: ym(new Date(anio, mes - 1, 1)),
+      ymSiguiente: ym(new Date(anio, mes + 1, 1)),
+    };
+  }
+
+  function actualizarOpcionesPeriodo() {
+    const sel = $("f-periodo");
+    if (!sel) return;
+    const prev = sel.value || "";
+    const { anioActual, ymActual, ymAnterior, ymSiguiente } = obtenerAnclaMeses();
+
+    const pool = (esAdmin()
+      ? obtenerFacturasActivas()
+      : obtenerFacturasActivas().filter((f) => esFacturaDeAsesor(f, estado.perfil)));
+
+    const conteoMeses = new Map();
+    pool.forEach((f) => {
+      const ym = String(f.fecha_emision || "").slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) {
+        conteoMeses.set(ym, (conteoMeses.get(ym) || 0) + 1);
+      }
+    });
+    const mesesOrdenados = [...conteoMeses.keys()].sort((a, b) => b.localeCompare(a));
+
+    const opts = [
+      `<option value="">Todas las fechas</option>`,
+      `<option value="mes_actual">Este mes (${etiquetaMesYm(ymActual)})</option>`,
+      `<option value="mes_anterior">Mes anterior (${etiquetaMesYm(ymAnterior)})</option>`,
+      `<option value="anio_actual">Este año (${anioActual})</option>`,
+    ];
+    if (mesesOrdenados.length > 0) {
+      opts.push(`<optgroup label="Por mes de emisión">${
+        mesesOrdenados.map((ym) => `<option value="emision:${ym}">${esc(etiquetaMesYm(ym))} (${ent(conteoMeses.get(ym))})</option>`).join("")
+      }</optgroup>`);
+    }
+    opts.push(`<optgroup label="Por vencimiento">
+      <option value="vence_mes_actual">Vencen este mes (${etiquetaMesYm(ymActual)})</option>
+      <option value="vence_mes_sig">Vencen próximo mes (${etiquetaMesYm(ymSiguiente)})</option>
+    </optgroup>`);
+    opts.push(`<option value="personalizado">Rango personalizado (Desde / Hasta)...</option>`);
+
+    sel.innerHTML = opts.join("");
+    if (prev && [...sel.options].some((o) => o.value === prev)) {
+      sel.value = prev;
+    }
+  }
+
+  function coincideFiltroPeriodo(f) {
+    const per = $("f-periodo")?.value || "";
+    if (!per) return true;
+    const { anioActual, ymActual, ymAnterior, ymSiguiente } = obtenerAnclaMeses();
+    const fEm = String(f.fecha_emision || "");
+    const fVe = String(f.fecha_vence || "");
+
+    if (per === "mes_actual") return fEm.startsWith(ymActual);
+    if (per === "mes_anterior") return fEm.startsWith(ymAnterior);
+    if (per === "anio_actual") return fEm.startsWith(anioActual);
+    if (per.startsWith("emision:")) return fEm.startsWith(per.slice(8));
+    if (per === "vence_mes_actual") return fVe.startsWith(ymActual);
+    if (per === "vence_mes_sig") return fVe.startsWith(ymSiguiente);
+    if (per === "personalizado") {
+      const tipo = $("f-fecha-tipo")?.value || "emision";
+      const val = tipo === "vence" ? fVe : fEm;
+      const fDesde = $("f-fecha-desde")?.value || "";
+      const fHasta = $("f-fecha-hasta")?.value || "";
+      if (!val && (fDesde || fHasta)) return false;
+      if (fDesde && val < fDesde) return false;
+      if (fHasta && val > fHasta) return false;
+    }
+    return true;
+  }
+
   function filtrar(lista) {
     const v = $("f-vendedor")?.value || "";
     const analista = $("f-analista")?.value || "";
@@ -2461,6 +2554,7 @@
       if (z && f.zona !== z) return false;
       if (e === "vencidas" && !(f.dias_vencida > 0)) return false;
       if (e === "sinvencer" && !(f.dias_vencida <= 0)) return false;
+      if (!coincideFiltroPeriodo(f)) return false;
       const estFac = Number(f.monto_estimado) || Number(f.monto_retencion) || 0;
       if (!isNaN(desde) && estFac < desde) return false;
       if (!isNaN(hasta) && estFac > hasta) return false;
@@ -2534,6 +2628,12 @@
   $("f-analista")?.addEventListener("change", onAnalistaChange);
   $("f-zona")?.addEventListener("change", onZonaChange);
   $("f-estado")?.addEventListener("change", aplicarFiltros);
+  $("f-periodo")?.addEventListener("change", () => {
+    const wrapFechas = $("wrap-f-fechas");
+    if (wrapFechas) wrapFechas.hidden = ($("f-periodo")?.value || "") !== "personalizado";
+    aplicarFiltros();
+  });
+  ["f-fecha-tipo", "f-fecha-desde", "f-fecha-hasta"].forEach((id) => $(id)?.addEventListener("change", aplicarFiltros));
   ["f-desde", "f-hasta"].forEach((id) => $(id)?.addEventListener("input", () => {
     clearTimeout(aplicarFiltros.t);
     aplicarFiltros.t = setTimeout(aplicarFiltros, 200);
@@ -2553,6 +2653,11 @@
     if ($("f-analista")) $("f-analista").value = "";
     if ($("f-zona")) $("f-zona").value = "";
     if ($("f-estado")) $("f-estado").value = "";
+    if ($("f-periodo")) $("f-periodo").value = "";
+    if ($("f-fecha-tipo")) $("f-fecha-tipo").value = "emision";
+    if ($("f-fecha-desde")) $("f-fecha-desde").value = "";
+    if ($("f-fecha-hasta")) $("f-fecha-hasta").value = "";
+    if ($("wrap-f-fechas")) $("wrap-f-fechas").hidden = true;
     if ($("f-buscar")) $("f-buscar").value = "";
     if ($("btn-clear-buscar")) $("btn-clear-buscar").hidden = true;
     if ($("combo-buscar-list")) $("combo-buscar-list").hidden = true;
@@ -2681,45 +2786,68 @@
     };
   }
 
-  // ---------- SEMÁFORO DE COBRANZA INTELIGENTE Y EQUITATIVO ----------
-  function calcularSemaforo(total, cobrado, saldoVencido, saldoPendiente) {
+  // ---------- EVALUACIÓN REAL DE CUMPLIMIENTO DE METAS ----------
+  function calcularSemaforo(total, cobrado, saldoVencido, saldoPendiente, cantVencidas = null) {
     const totalVal = Math.max(0, Number(total) || 0);
     const cobradoVal = Math.max(0, Number(cobrado) || 0);
     const vencidoVal = Math.max(0, Number(saldoVencido) || 0);
 
-    const avance = totalVal > 0 ? (cobradoVal / totalVal) * 100 : 0;
-    // Ratio de mora medido contra la cartera objetivo total (no contra el saldo residual)
-    const ratioMoraTotal = totalVal > 0 ? (vencidoVal / totalVal) * 100 : 0;
+    // Exigible real = lo ya cobrado + lo pendiente cuya fecha de vencimiento ya pasó
+    const exigible = cobradoVal + vencidoVal;
+    const pctExigible = exigible > 0 ? Math.round((cobradoVal / exigible) * 100) : 100;
+    const pctMora = totalVal > 0 ? Math.round((vencidoVal / totalVal) * 100) : 0;
+    const pctCobrado = totalVal > 0 ? Math.round((cobradoVal / totalVal) * 100) : 0;
 
-    // 1. Asesor en Meta / Cumplimiento Excelente:
-    // Si ya cobró el 65% o más de su meta corporativa
-    if (avance >= 65) {
-      if (ratioMoraTotal <= 30) {
-        return { nivel: "estable", label: "Estable", clase: "estable" };
-      }
-      return { nivel: "precaucion", label: "En precaución", clase: "precaucion" };
+    // 1. CUMPLE: Sin facturas vencidas pendientes (todo cobrado o al día),
+    //    o cobró >= 80% de lo ya exigible con mora controlada (<= 15% del total)
+    if (totalVal <= 0 || vencidoVal <= 0 || cantVencidas === 0) {
+      return {
+        nivel: "cumple",
+        label: "Cumple",
+        clase: "estable",
+        pctExigible,
+        pctMora,
+        pctCobrado,
+        detalle: totalVal <= 0 ? "Sin cartera activa" : "Sin retenciones vencidas (al día)"
+      };
     }
 
-    // 2. Cartera sana sin mora vencida significativa (<= 5% en mora sobre el total):
-    if (vencidoVal <= 0 || ratioMoraTotal <= 5) {
-      if (avance >= 35) return { nivel: "estable", label: "Estable", clase: "estable" };
-      return { nivel: "precaucion", label: "En precaución", clase: "precaucion" };
+    if (pctExigible >= 80 && pctMora <= 15) {
+      return {
+        nivel: "cumple",
+        label: "Cumple",
+        clase: "estable",
+        pctExigible,
+        pctMora,
+        pctCobrado,
+        detalle: `${pctExigible}% de lo exigible cobrado · ${pctMora}% vencido`
+      };
     }
 
-    // 3. Avance sólido (50% a 64%) con mora controlada (<= 25% del total):
-    if (avance >= 50 && ratioMoraTotal <= 25) {
-      return { nivel: "estable", label: "Estable", clase: "estable" };
+    // 2. EN SEGUIMIENTO (cumplimiento parcial): mora <= 20% del total,
+    //    o ha cobrado al menos la mitad de lo exigible (50%+) con mora <= 35%
+    if (pctMora <= 20 || (pctExigible >= 50 && pctMora <= 35)) {
+      return {
+        nivel: "parcial",
+        label: "En seguimiento",
+        clase: "precaucion",
+        pctExigible,
+        pctMora,
+        pctCobrado,
+        detalle: `${pctExigible}% de lo exigible cobrado · ${pctMora}% vencido`
+      };
     }
 
-    // 4. Situación real de RIESGO:
-    // Solo cuando el cobro está rezagado (< 35%) y la mora representa una porción importante de su cartera (> 25% del total)
-    // o cuando el cobro es crítico (< 15%) con mora presente activa.
-    if ((avance < 35 && ratioMoraTotal > 25) || (avance < 15 && vencidoVal > 0)) {
-      return { nivel: "riesgo", label: "En riesgo", clase: "riesgo" };
-    }
-
-    // 5. Todos los demás casos intermedios (precaución):
-    return { nivel: "precaucion", label: "En precaución", clase: "precaucion" };
+    // 3. NO CUMPLE: mora elevada sin respaldo suficiente de cobro
+    return {
+      nivel: "nocumple",
+      label: "No cumple",
+      clase: "riesgo",
+      pctExigible,
+      pctMora,
+      pctCobrado,
+      detalle: `${pctMora}% vencido · ${pctExigible}% de lo exigible cobrado`
+    };
   }
 
   // ---------- TARJETA EJECUTIVA HERO CARD ----------
@@ -2742,7 +2870,7 @@
         nombreVendedor = objVend?.nombre || selVend;
       } else {
         esGlobal = true;
-        nombreVendedor = "Centro de Mando Comercial · Global Beval";
+        nombreVendedor = "Beval · Vista Administrativa";
       }
     }
 
@@ -2751,7 +2879,7 @@
     // ALCANCE Y REACTIVIDAD:
     // 1. Si hay facturas seleccionadas manualmente con checkboxes (en Sin Retención o Por Procesar), el alcance se ciñe a ellas.
     // 2. Si no, evalúa el universo filtrado activo completo (Sin Retención + Retención Cargada No Aplicada),
-    //    respetando asesor, analista, zona, vencimiento, montos, comprobante y búsqueda.
+    //    respetando asesor, analista, zona, vencimiento, período, montos, comprobante y búsqueda.
     const setLocal = obtenerSetComprobantesLocales();
     const haySelSin = estado.seleccionadas && estado.seleccionadas.size > 0;
     const haySelProc = estado.seleccionadasProc && estado.seleccionadasProc.size > 0;
@@ -2776,18 +2904,24 @@
     }
 
     const mGlobal = calcularMetricasRetencion(facturasHeroTotal, setLocal);
-    const facturasVencidas = facturasHeroTotal.filter((f) => Number(f.dias_vencida) > 0);
-    const facturasAlDia = facturasHeroTotal.filter((f) => Number(f.dias_vencida) <= 0);
+    const facturasSinRetAlDia = Math.max(0, mGlobal.facturasSinRet - mGlobal.facturasSinRetVencidas);
 
-    // Semáforo evaluado sobre la gestión real de retenciones
-    const sem = calcularSemaforo(mGlobal.retTotal, mGlobal.retCobrada, mGlobal.retPendienteVencida, mGlobal.retPendiente);
+    // Cumplimiento evaluado sobre datos reales de retenciones y vencimientos
+    const sem = calcularSemaforo(
+      mGlobal.retTotal,
+      mGlobal.retCobrada,
+      mGlobal.retPendienteVencida,
+      mGlobal.retPendiente,
+      mGlobal.facturasSinRetVencidas
+    );
     const semEl = $("vh-semaforo");
     if (semEl) {
       semEl.className = `badge-semaforo ${sem.clase}`;
-      semEl.textContent = esGlobal ? `Cartera ${sem.label}` : `Asesor ${sem.label}`;
+      semEl.textContent = esGlobal ? `Meta: ${sem.label}` : `Asesor: ${sem.label}`;
+      semEl.title = sem.detalle;
     }
 
-    // Porcentajes reales de distribución de la retención del 75%
+    // Porcentajes 100% reales de distribución de la retención del 75% (suman 100%)
     const { pctCobrado, pctAlDia, pctVencido } = mGlobal;
 
     const bCob = $("vh-bar-cobrado"), bDia = $("vh-bar-aldia"), bVen = $("vh-bar-vencido");
@@ -2801,34 +2935,40 @@
     if (txtVen) txtVen.textContent = `${pctVencido}%`;
 
     const vista = estado.vistaCartera || "completa";
-    let avancePct = 0;
-    let proyPct = 0;
-    let tituloAvance = "Avance & Proyección Cierre";
+    let avancePct = pctCobrado;
+    let tituloAvance = "Cobro Real de Retención (75%)";
+    let etqPrincipal = "cobrado";
+    let datoLbl = "Cobrado real";
+    let datoVal = `$${usd(mGlobal.retCobrada)} · ${ent(mGlobal.facturasConRet)} fact.`;
 
-    if (vista === "completa") {
-      tituloAvance = "Avance & Proyección Cierre (Retención 75%)";
-      avancePct = mGlobal.pctCobrado;
-      // Proyección basada en retención real: lo cobrado (100%) + recuperación esperada de lo que está al día (85%) + recuperabilidad de mora (25%)
-      const retProyectada = mGlobal.retCobrada + (mGlobal.retPendienteAlDia * 0.85) + (mGlobal.retPendienteVencida * 0.25);
-      proyPct = mGlobal.retTotal > 0 ? Math.min(100, Math.round((retProyectada / mGlobal.retTotal) * 100)) : 0;
-      $("vh-avance-txt").textContent = `${avancePct}% (Proy. Cierre ${proyPct}%)`;
-    } else if (vista === "vencida") {
-      tituloAvance = "Recuperación de Retención Vencida (Mora)";
-      const mVenc = calcularMetricasRetencion(facturasVencidas, setLocal);
-      avancePct = mVenc.pctCobrado;
-      proyPct = mVenc.retTotal > 0 ? Math.min(100, Math.round(((mVenc.retCobrada + (mVenc.retPendiente * 0.30)) / mVenc.retTotal) * 100)) : 0;
-      $("vh-avance-txt").textContent = `${avancePct}% recuperado (Proy. ${proyPct}%)`;
+    if (vista === "vencida") {
+      tituloAvance = "Pendiente Vencido (En Mora)";
+      avancePct = pctVencido;
+      etqPrincipal = "vencido sin ret.";
+      datoLbl = "En mora vencida";
+      datoVal = `$${usd(mGlobal.retPendienteVencida)} · ${ent(mGlobal.facturasSinRetVencidas)} fact.`;
     } else if (vista === "aldia") {
-      tituloAvance = "Avance de Retención al Día (Por Vencer)";
-      const mDia = calcularMetricasRetencion(facturasAlDia, setLocal);
-      avancePct = mDia.pctCobrado;
-      proyPct = mDia.retTotal > 0 ? Math.min(100, Math.round(((mDia.retCobrada + (mDia.retPendiente * 0.90)) / mDia.retTotal) * 100)) : 0;
-      $("vh-avance-txt").textContent = `${avancePct}% (Proy. Cierre ${proyPct}%)`;
+      tituloAvance = "Pendiente Al Día (Por Vencer)";
+      avancePct = pctAlDia;
+      etqPrincipal = "al día por vencer";
+      datoLbl = "Al día sin ret.";
+      datoVal = `$${usd(mGlobal.retPendienteAlDia)} · ${ent(facturasSinRetAlDia)} fact.`;
     }
+
+    if ($("vh-avance-txt")) $("vh-avance-txt").textContent = `${avancePct}%`;
+    if ($("av-etq")) $("av-etq").textContent = etqPrincipal;
+    if ($("av-dato-lbl")) $("av-dato-lbl").textContent = datoLbl;
+    if ($("av-dato-val")) $("av-dato-val").textContent = datoVal;
 
     const codObj = buscarVendedor(codVendedor);
     const codDisplay = codObj?.codigo || (facturasHeroTotal[0]?.zona ? facturasHeroTotal[0].zona.replace(/^Z0*/, "") : (codVendedor || ""));
-    $("vh-tag").textContent = esGlobal ? "Consolidado Ejecutivo Beval" : `Asesor Comercial Softland · ${codDisplay}`;
+    const periodoSel = $("f-periodo");
+    const textoPeriodo = periodoSel && periodoSel.value
+      ? periodoSel.options[periodoSel.selectedIndex]?.textContent?.replace(/\s*\([\d.,]+\)$/, "")
+      : "";
+    $("vh-tag").textContent = esGlobal
+      ? (textoPeriodo ? `Beval · ${textoPeriodo}` : "Beval · Vista Administrativa")
+      : `Asesor Comercial Softland · ${codDisplay}`;
     $("vh-nombre").textContent = nombreVendedor;
     const desgloseSub = `${ent(mGlobal.facturasTotal)} facturas (${ent(mGlobal.facturasSinRet)} pend. · ${ent(mGlobal.facturasConRet)} con ret.)`;
     $("vh-sub").textContent = haySeleccionManual
@@ -2845,29 +2985,25 @@
     // Tarjeta 2: Cobrado (retenciones reales con comprobante cargado en ERP o montado en el portal)
     $("vh-cobrado").textContent = `$${usd(mGlobal.retCobrada)}`;
     const subCobrado = $("vh-cobrado-sub");
-    if (subCobrado) subCobrado.textContent = `${pctCobrado}% del objetivo`;
+    if (subCobrado) subCobrado.textContent = `${pctCobrado}% del total (${ent(mGlobal.facturasConRet)} fact.)`;
 
     // Tarjeta 3: Falta / Saldo (retención estimada pendiente sin comprobante)
     $("vh-saldo").textContent = `$${usd(mGlobal.retPendiente)}`;
     const subSaldo = $("vh-saldo-sub");
-    if (subSaldo) subSaldo.textContent = `Pendiente por gestionar`;
+    if (subSaldo) subSaldo.textContent = `${ent(mGlobal.facturasSinRet)} pend. · ${ent(mGlobal.facturasSinRetVencidas)} vencidas`;
 
-    // Tarjeta 4: Retención Estimada 75% (Objetivo / Base del 100%)
+    // Tarjeta 4: Retención Estimada 75% (Base real 100%)
     $("vh-retencion").textContent = `$${usd(mGlobal.retTotal)}`;
     const subRet = $("vh-retencion-sub");
-    if (subRet) subRet.textContent = `Meta objetivo 100%`;
+    if (subRet) subRet.textContent = `Base real 100% (${ent(mGlobal.facturasTotal)} fact.)`;
 
     const titAvEl = $("vh-avance-titulo");
     if (titAvEl) titAvEl.textContent = tituloAvance;
 
     const fillBar = $("vh-gauge-fill");
     if (fillBar) {
+      fillBar.dataset.vista = vista;
       fillBar.style.width = `${Math.min(100, Math.max(0, avancePct))}%`;
-      fillBar.style.background = avancePct >= 65
-        ? "linear-gradient(90deg, #f59e0b, #22c55e)"
-        : avancePct >= 35
-          ? "linear-gradient(90deg, #ea580c, #f59e0b)"
-          : "linear-gradient(90deg, #b91c1c, #ef4444)";
     }
 
     document.querySelectorAll("#vh-switch-cartera .vh-pill-btn").forEach((btn) => {
@@ -3373,17 +3509,17 @@
     const listaConSemaforo = listaGrupos.map((g) => {
       const fsPortfolio = carteraPorAsesor.get(g.cod) || g.fs;
       const m = calcularMetricasRetencion(fsPortfolio, setLocal);
-      const sem = calcularSemaforo(m.retTotal, m.retCobrada, m.retPendienteVencida, m.retPendiente);
+      const sem = calcularSemaforo(m.retTotal, m.retCobrada, m.retPendienteVencida, m.retPendiente, m.facturasSinRetVencidas);
       const v = buscarVendedor(g.cod, null, g.zona);
       const destWs = resolverDestinoWhatsAppVendedor(v, g.fs, g.cod);
       const esVacante = Boolean(destWs.esEgresado || /\bVACANTE\b/i.test(v?.nombre || g.cod));
 
-      if (sem.nivel === "riesgo") cntRiesgo++;
-      else if (sem.nivel === "precaucion") cntPrecaucion++;
+      if (sem.nivel === "nocumple") cntRiesgo++;
+      else if (sem.nivel === "parcial") cntPrecaucion++;
       else cntEstable++;
       if (esVacante) cntVacantes++;
 
-      return { ...g, avancePct: m.pctCobrado, sem, v, destWs, esVacante };
+      return { ...g, avancePct: m.pctCobrado, mRet: m, sem, v, destWs, esVacante };
     });
 
     const elR = $("count-sem-riesgo"), elP = $("count-sem-precaucion"), elE = $("count-sem-estable"), elV = $("count-sem-vacantes");
@@ -3410,20 +3546,20 @@
     const tbody = $("tabla-vendedores")?.querySelector("tbody");
     if (!tbody) return;
 
-    tbody.innerHTML = listaMostrada.map(({ cod, fs, r, avancePct, zona, sem, v, destWs }) => {
+    tbody.innerHTML = listaMostrada.map(({ cod, fs, r, avancePct, mRet, zona, sem, v, destWs }) => {
       const codIdent = v.codigo || (zona ? zona.replace(/^Z0*/, "") : cod);
       const yaEnviado = estado.wsEnviados.has(codIdent) || estado.wsEnviados.has(cod);
       const statusBadge = yaEnviado
         ? `<span class="badge-ws enviado">Enviado</span>`
         : `<span class="badge-ws espera">⏳ En espera</span>`;
 
-      const colorAvance = avancePct >= 65 ? "#22c55e" : avancePct >= 35 ? "#f59e0b" : "#ef4444";
+      const colorAvance = sem.nivel === "cumple" ? "#16a34a" : sem.nivel === "parcial" ? "#d97706" : "#dc2626";
+      const tooltipAvance = `Cobrado: ${mRet.pctCobrado}% | Al día: ${mRet.pctAlDia}% | Vencido: ${mRet.pctVencido}% (${sem.detalle})`;
 
       const avanceHtml = `
-        <div class="avance-cell">
+        <div class="avance-cell" title="${esc(tooltipAvance)}">
           <div class="avance-mini-gauge">
             <div class="avance-mini-fill" style="width: ${avancePct}%; background: ${colorAvance};"></div>
-            <div class="avance-mini-target"></div>
           </div>
           <span class="avance-mini-txt" style="color: ${colorAvance};">${avancePct}%</span>
         </div>`;
@@ -3470,7 +3606,7 @@
 
       return `<tr>
         <td style="text-align: center;">
-          <span class="dot-semaforo ${sem.clase}" title="Asesor ${sem.label}"></span>
+          <span class="badge-semaforo ${sem.clase}" title="${esc(sem.detalle)}">${esc(sem.label)}</span>
         </td>
         <td style="font-weight: 700; color: var(--suave);">${esc(zona || codIdent)}</td>
         <td>${celdaVendedor}</td>
@@ -3519,6 +3655,7 @@
     });
 
     obtenerFacturasActivas().forEach((f) => {
+      if (!coincideFiltroPeriodo(f)) return;
       const aNomRaw = (f.analista || "").trim();
       if (!aNomRaw || aNomRaw.toUpperCase() === "SIN ANALISTA") return;
       const aKey = claveANombre.get(aNomRaw.toUpperCase()) || aNomRaw;
