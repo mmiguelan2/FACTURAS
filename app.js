@@ -5142,11 +5142,21 @@
 
   // ---------- CSV EXPORT (SIN RETENCIÓN) ----------
   $("btn-csv")?.addEventListener("click", () => {
-    const cab = COLUMNAS.filter((c) => c.campo !== "sel").map((c) => c.titulo);
-    const campos = COLUMNAS.filter((c) => c.campo !== "sel").map((c) => c.campo);
-    const filas = estado.filtradas.map((f) => campos.map((campo) => {
-      let val = f[campo];
-      if (campo === "cliente_consolidado") val = `${f.razon_social || ""} (${f.codigo_cliente || ""})`;
+    const colsExp = [];
+    COLUMNAS.filter((c) => c.campo !== "sel").forEach((c) => {
+      if (c.campo === "fecha_emision") {
+        colsExp.push({ campo: "fecha_emision", titulo: "Fecha Emisión" });
+        colsExp.push({ campo: "fecha_vence", titulo: "Fecha Vencimiento" });
+      } else {
+        colsExp.push(c);
+      }
+    });
+    const cab = colsExp.map((c) => c.titulo);
+    const filas = estado.filtradas.map((f) => colsExp.map((c) => {
+      let val = f[c.campo];
+      if (c.campo === "fecha_emision" || c.campo === "fecha_vence") val = fecha(val);
+      if (c.campo === "monto_dolar" || c.campo === "monto_estimado") val = (Number(val) || 0).toFixed(2).replace(".", ",");
+      if (c.campo === "cliente_consolidado") val = `${f.razon_social || ""} (${f.codigo_cliente || ""})`;
       return `"${String(val ?? "").replace(/"/g, '""')}"`;
     }).join(";"));
 
