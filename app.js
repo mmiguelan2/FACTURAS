@@ -7723,6 +7723,9 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     ultimoArchivo: null,
     ultimoTextoPosicional: "",
     ultimasLineasPosicionales: [],
+    minFechaBcv: "2025-01-01",
+    selloEstado: "pendiente",
+    selloDetalle: "",
   };
 
   function parseMontoFlex(val) {
@@ -7820,6 +7823,8 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     if ($("calc-ia-model")) $("calc-ia-model").value = obtenerGeminiModel();
   }
 
+  const BCV_MIN_FECHA = "2025-01-01";
+
   function cargarCacheTasasBcvLocal() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY_TASAS_BCV);
@@ -7827,14 +7832,17 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       const obj = JSON.parse(raw);
       if (obj && typeof obj === "object") {
         let maxF = "";
+        let minF = "";
         Object.entries(obj).forEach(([f, t]) => {
           const num = Number(t);
-          if (/^\d{4}-\d{2}-\d{2}$/.test(f) && num > 0) {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(f) && f >= BCV_MIN_FECHA && num > 0) {
             calcState.tasasBcv.set(f, num);
             if (f > maxF) maxF = f;
+            if (!minF || f < minF) minF = f;
           }
         });
         calcState.maxFechaBcv = maxF;
+        if (minF) calcState.minFechaBcv = minF;
       }
     } catch {}
   }
@@ -7847,7 +7855,8 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       return;
     }
     const ultTasa = calcState.tasasBcv.get(calcState.maxFechaBcv) || 0;
-    txt.textContent = `Tasas BCV en vivo · ${ent(calcState.tasasBcv.size)} fechas (Últ. ${fecha(calcState.maxFechaBcv)}: ${fmtTasaVE(ultTasa)})${notaExtra}`;
+    const rangoDesde = fecha(calcState.minFechaBcv || BCV_MIN_FECHA);
+    txt.textContent = `Tasas BCV en vivo · ${ent(calcState.tasasBcv.size)} fechas (${rangoDesde} – ${fecha(calcState.maxFechaBcv)}: ${fmtTasaVE(ultTasa)})${notaExtra}`;
   }
 
   async function cargarTasasBcvEnVivo(forzar = false) {
@@ -7869,20 +7878,23 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         const rows = parseCSV(text);
         const nuevoMapa = new Map();
         let maxF = "";
+        let minF = "";
         const cacheObj = {};
         for (const r of rows) {
           if (!r || r.length < 2) continue;
           const fIso = parseFechaIso(r[0]);
           const tasa = parseMontoFlex(r[1]);
-          if (/^\d{4}-\d{2}-\d{2}$/.test(fIso) && tasa > 0) {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(fIso) && fIso >= BCV_MIN_FECHA && tasa > 0) {
             nuevoMapa.set(fIso, tasa);
             cacheObj[fIso] = tasa;
             if (fIso > maxF) maxF = fIso;
+            if (!minF || fIso < minF) minF = fIso;
           }
         }
         if (nuevoMapa.size > 0) {
           calcState.tasasBcv = nuevoMapa;
           calcState.maxFechaBcv = maxF;
+          calcState.minFechaBcv = minF || BCV_MIN_FECHA;
           calcState._bcvSyncOk = true;
           try { localStorage.setItem(STORAGE_KEY_TASAS_BCV, JSON.stringify(cacheObj)); } catch {}
           exito = true;
@@ -7909,6 +7921,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         }
       });
       if (cambio) {
+        sincronizarFechasYTasasNotasCredito(false);
         renderTablaDocsCalc();
         ejecutarAuditoriaYCalculosCalc();
       }
@@ -7917,21 +7930,55 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
   function buscarTasaBcvPorFecha(fechaIso) {
     if (!fechaIso || !/^\d{4}-\d{2}-\d{2}$/.test(fechaIso)) {
-      return { tasa: 0, exacta: false, fechaTasa: "" };
+      return { tasa: 0, exacta: false, fechaTasa: "", fechaFutura: false };
     }
     if (calcState.tasasBcv.has(fechaIso)) {
-      return { tasa: calcState.tasasBcv.get(fechaIso), exacta: true, fechaTasa: fechaIso };
+      return { tasa: calcState.tasasBcv.get(fechaIso), exacta: true, fechaTasa: fechaIso, fechaFutura: false };
+    }
+    if (calcState.maxFechaBcv && fechaIso > calcState.maxFechaBcv) {
+      return { tasa: 0, exacta: false, fechaTasa: "", fechaFutura: true };
     }
     const partes = fechaIso.split("-").map(Number);
     const dt = new Date(partes[0], partes[1] - 1, partes[2]);
-    for (let i = 1; i <= 7; i++) {
+    for (let i = 1; i <= 14; i++) {
       dt.setDate(dt.getDate() - 1);
       const prevIso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
       if (calcState.tasasBcv.has(prevIso)) {
-        return { tasa: calcState.tasasBcv.get(prevIso), exacta: false, fechaTasa: prevIso };
+        return { tasa: calcState.tasasBcv.get(prevIso), exacta: false, fechaTasa: prevIso, fechaFutura: false };
       }
     }
-    return { tasa: 0, exacta: false, fechaTasa: "" };
+    return { tasa: 0, exacta: false, fechaTasa: "", fechaFutura: false };
+  }
+
+  function actualizarUiSelloCalc() {
+    const sel = $("calc-sello-estado");
+    const det = $("calc-sello-detalle");
+    const bar = $("calc-sello-bar");
+    const est = calcState.selloEstado || "pendiente";
+    if (sel && sel.value !== est) sel.value = est;
+    if (det) {
+      if (calcState.selloDetalle) {
+        det.textContent = calcState.selloDetalle;
+      } else if (est === "con_sello") {
+        det.textContent = "Sello del agente verificado.";
+      } else if (est === "sin_sello") {
+        det.textContent = "Sin sello visible: este comprobante no procede.";
+      } else {
+        det.textContent = "Obligatorio para procesar en Softland.";
+      }
+    }
+    if (bar) {
+      if (est === "sin_sello") {
+        bar.style.borderColor = "var(--err-b, #dc2626)";
+        bar.style.background = "var(--err-bg, rgba(220,38,38,0.08))";
+      } else if (est === "con_sello") {
+        bar.style.borderColor = "var(--ok-b, #16a34a)";
+        bar.style.background = "var(--ok-bg, rgba(22,163,74,0.08))";
+      } else {
+        bar.style.borderColor = "var(--borde)";
+        bar.style.background = "var(--superficie-2)";
+      }
+    }
   }
 
   function buscarFacturaEnCarteraCalc(numDoc) {
@@ -8209,6 +8256,9 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         } else if (d.tasa_bcv > 0) {
           tasaNote.className = `calc-cell-note ${d.tasa_exacta ? "ok" : "warn"}`;
           tasaNote.textContent = d.tasa_exacta ? "BCV exacto" : `BCV (${fecha(d.fecha_tasa_usada)})`;
+        } else if (calcState.maxFechaBcv && d.fecha_emision > calcState.maxFechaBcv) {
+          tasaNote.className = "calc-cell-note err";
+          tasaNote.textContent = "Año/fecha futura";
         } else {
           tasaNote.className = "calc-cell-note err";
           tasaNote.textContent = "Sin tasa BCV";
@@ -8283,17 +8333,21 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
   function construirConceptoSugerido(nroComp, docsActivos, soloNc) {
     const comp = String(nroComp || "").trim();
-    if (soloNc) {
-      const ncs = docsActivos.map((d) => d.numero_nc || d.numero_factura).filter(Boolean);
-      const afec = docsActivos.map((d) => d.numero_nc && d.numero_factura ? `FACT ${d.numero_factura}` : "").filter(Boolean);
-      const der = ncs.length > 0 ? `NC ${ncs.join(", ")}${afec.length ? " (" + afec.join(", ") + ")" : ""}` : "";
-      return [comp, der].filter(Boolean).join(" / ");
-    }
-    const facs = [...new Set(docsActivos.filter((d) => d.tipo_doc === "FACTURA").map((d) => d.numero_factura).filter(Boolean))];
-    const ncs = [...new Set(docsActivos.filter((d) => d.tipo_doc === "NC").map((d) => d.numero_nc).filter(Boolean))];
-    let der = facs.slice(0, 4).join(", ");
-    if (facs.length > 4) der += ` (+${facs.length - 4})`;
-    if (ncs.length > 0) der += `${der ? " - " : ""}NC ${ncs.join(", ")}`;
+    const nums = [];
+    const vistos = new Set();
+    const agregar = (val) => {
+      const s = String(val || "").trim();
+      if (!s) return;
+      const k = s.toUpperCase();
+      if (!vistos.has(k)) {
+        vistos.add(k);
+        nums.push(s);
+      }
+    };
+    // Listar TODAS las facturas y TODAS las notas de crédito (sin límite y sin prefijo "NC ")
+    docsActivos.filter((d) => d.tipo_doc === "FACTURA").forEach((d) => agregar(d.numero_factura));
+    docsActivos.filter((d) => d.tipo_doc === "NC").forEach((d) => agregar(d.numero_nc || d.numero_factura));
+    const der = nums.join(", ");
     return [comp, der].filter(Boolean).join(" / ");
   }
 
@@ -8474,7 +8528,26 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
     const hallazgos = []; // { nivel: "ok"|"warn"|"err", html: string }
 
-    // 0. Validación estricta de N° de Comprobante (máximo 14 dígitos SENIAT, prefijo AAAAMM vs Fecha Comprobante y Período)
+    // 0A. Verificación OBLIGATORIA de Sello del Agente de Retención ("si no tiene sello no procede")
+    const selloEst = calcState.selloEstado || "pendiente";
+    if (selloEst === "sin_sello") {
+      hallazgos.push({
+        nivel: "err",
+        html: `<strong>✕ SIN SELLO DEL AGENTE DE RETENCIÓN:</strong> este comprobante NO tiene sello y <strong>NO PROCEDE</strong> para cargar en Softland.${calcState.selloDetalle ? ` (${esc(calcState.selloDetalle)})` : ""} <button type="button" class="btn-audit-fix" data-set-sello="con_sello">Sí tiene sello</button>`
+      });
+    } else if (selloEst === "con_sello") {
+      hallazgos.push({
+        nivel: "ok",
+        html: `<strong>✓ Sello del Agente de Retención verificado</strong>${calcState.selloDetalle ? `: ${esc(calcState.selloDetalle)}` : "."}`
+      });
+    } else {
+      hallazgos.push({
+        nivel: "warn",
+        html: `<strong>Sello del Agente sin verificar:</strong> confirma visualmente que el comprobante tenga sello antes de procesarlo. <button type="button" class="btn-audit-fix" data-set-sello="con_sello">✓ Tiene sello</button> <button type="button" class="btn-audit-fix" data-set-sello="sin_sello">✕ Sin sello</button>`
+      });
+    }
+
+    // 0B. Validación estricta de N° de Comprobante (máximo 14 dígitos SENIAT, prefijo AAAAMM vs Fecha Comprobante y Período)
     const compSoloDig = nroComp.replace(/\D/g, "");
     const fechaCompYm = /^\d{4}-\d{2}-\d{2}$/.test(fechaComp) ? (fechaComp.slice(0, 4) + fechaComp.slice(5, 7)) : "";
 
@@ -8631,9 +8704,16 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       }
 
       if (fechaComp && d.fecha_emision && fechaComp < d.fecha_emision) {
+        let btnFixAnio = "";
+        if (d.tipo_doc === "FACTURA" && fechaComp.slice(0, 4) !== d.fecha_emision.slice(0, 4)) {
+          const candFecha = `${fechaComp.slice(0, 4)}-${d.fecha_emision.slice(5)}`;
+          if (candFecha <= fechaComp) {
+            btnFixAnio = ` <button type="button" class="btn-audit-fix" data-fix-fecha-id="${d.id}" data-fix-fecha="${esc(candFecha)}">Corregir año a ${fecha(candFecha)}</button>`;
+          }
+        }
         hallazgos.push({
           nivel: "err",
-          html: `${esc(etqFila)}: la fecha del comprobante (${fecha(fechaComp)}) es <strong>anterior</strong> a la fecha de emisión del documento (${fecha(d.fecha_emision)}).`
+          html: `${esc(etqFila)}: la fecha del comprobante (${fecha(fechaComp)}) es <strong>anterior</strong> a la fecha de emisión del documento (${fecha(d.fecha_emision)}).${btnFixAnio}`
         });
       } else if (d.tipo_doc === "FACTURA" && calcState.tipoImpuesto === "IVA" && fechaComp && d.fecha_emision && fechaComp.slice(0, 7) !== d.fecha_emision.slice(0, 7)) {
         hallazgos.push({
@@ -8709,7 +8789,11 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     const tieneErr = hallazgos.some((h) => h.nivel === "err");
     const tieneWarn = hallazgos.some((h) => h.nivel === "warn");
 
-    if (tieneErr) {
+    if (selloEst === "sin_sello") {
+      auditBox.className = "calc-audit-box err";
+      if (auditTit) auditTit.textContent = "NO PROCEDE · Comprobante sin sello del agente";
+      if (auditBadge) auditBadge.textContent = "NO PROCEDE · SIN SELLO";
+    } else if (tieneErr) {
       auditBox.className = "calc-audit-box err";
       if (auditTit) auditTit.textContent = "Discrepancia detectada en el comprobante";
       if (auditBadge) auditBadge.textContent = "Revisar antes de cargar";
@@ -9080,6 +9164,9 @@ Analiza la(s) imagen(es) de este comprobante de retención (y el texto auxiliar 
   "agente_nombre": "razón social del cliente agente de retención",
   "agente_rif": "J-XXXXXXXX-X",
   "beneficiario_rif": "J-XXXXXXXX-X del sujeto retenido / beneficiario",
+  "tiene_sello": true | false,
+  "tiene_firma": true | false,
+  "detalle_sello": "descripción breve del sello húmedo o digital del agente de retención (ej: 'Sello húmedo INVERSIONES DASLI, C.A. RIF J-29385578-0') o 'Sin sello visible'",
   "total_retenido_pdf_bs": numero_en_bolivares_del_total_retenido,
   "documentos": [
     {
@@ -9100,6 +9187,8 @@ Analiza la(s) imagen(es) de este comprobante de retención (y el texto auxiliar 
 Reglas estrictas:
 - Extrae TODAS las filas de la tabla (aunque sean 10 o más facturas/notas de crédito). No incluyas la fila de Totales como documento.
 - NO corrijas errores del documento: transcribe exactamente los números, fechas, bases y montos impresos para que el auditor pueda detectar discrepancias.
+- VERIFICACIÓN DE AÑO EN FECHAS: lee con máxima precisión los dígitos del año (distingue bien 6 vs 7, 5 vs 6, 2025 vs 2026) contrastando los trazos con la fecha_comprobante y el periodo_fiscal para no leer años futuros por error de OCR.
+- DETECCIÓN OBLIGATORIA DE SELLO (tiene_sello): examina cuidadosamente la zona de firma/pie del comprobante (y todo el documento) buscando un SELLO HÚMEDO o SELLO DIGITAL del Agente de Retención (normalmente con razón social, RIF, dirección o recuadro/óvalo/tinta azul, morada, roja o gris). NO confundas el logotipo del encabezado ni una firma manuscrita sola sin sello con un sello. Si solo hay firma manuscrita o espacio en blanco sin sello, devuelve "tiene_sello": false.
 - Si una línea tiene Número de Nota de Crédito o es Tipo Trans 03 / NC / valor negativo, pon "tipo_doc": "NC", coloca el número de la nota en "numero_nc" y la factura afectada en "numero_factura", y pon "retenido_bs" como número positivo.
 - Convierte todos los montos con formato venezolano (1.234,56) a número JSON estándar (1234.56).`;
 
@@ -9164,6 +9253,9 @@ Reglas estrictas:
     if (!datos) return;
     calcState.conceptoEditadoManual = false;
     calcState.aplicadasCheck.clear();
+    calcState.selloEstado = "pendiente";
+    calcState.selloDetalle = "";
+    actualizarUiSelloCalc();
 
     if (datos.tipo_impuesto && ["IVA", "MUNICIPAL", "ISLR"].includes(datos.tipo_impuesto)) {
       calcState.tipoImpuesto = datos.tipo_impuesto;
@@ -9183,6 +9275,18 @@ Reglas estrictas:
     if ($("calc-total-pdf-bs")) {
       $("calc-total-pdf-bs").value = datos.total_retenido_pdf_bs > 0 ? fmtBs(datos.total_retenido_pdf_bs) : "";
     }
+
+    if (datos.tiene_sello === true) {
+      calcState.selloEstado = "con_sello";
+      calcState.selloDetalle = String(datos.detalle_sello || "Detectado por IA Gemini").trim();
+    } else if (datos.tiene_sello === false) {
+      calcState.selloEstado = "sin_sello";
+      calcState.selloDetalle = String(datos.detalle_sello || (datos.tiene_firma ? "Solo firma visible, sin sello del agente" : "Sin sello visible en el comprobante")).trim();
+    } else {
+      calcState.selloEstado = "pendiente";
+      calcState.selloDetalle = "Lectura local sin visión: verifica visualmente si el comprobante tiene sello.";
+    }
+    actualizarUiSelloCalc();
 
     const listaDocs = Array.isArray(datos.documentos) && datos.documentos.length > 0
       ? datos.documentos.map((d) => {
@@ -9337,6 +9441,9 @@ Reglas estrictas:
     calcState.ultimoArchivo = null;
     calcState.conceptoEditadoManual = false;
     calcState.aplicadasCheck.clear();
+    calcState.selloEstado = "pendiente";
+    calcState.selloDetalle = "";
+    actualizarUiSelloCalc();
     if ($("calc-file-input")) $("calc-file-input").value = "";
     if ($("calc-archivo-nombre")) $("calc-archivo-nombre").textContent = "Modo cálculo manual";
     if ($("calc-motor-usado")) $("calc-motor-usado").hidden = true;
@@ -9707,8 +9814,29 @@ Reglas estrictas:
     }
   });
 
-  // Botón de auto-corrección de fecha desde auditoría
+  $("calc-sello-estado")?.addEventListener("change", (e) => {
+    calcState.selloEstado = e.target.value || "pendiente";
+    calcState.selloDetalle = calcState.selloEstado === "con_sello"
+      ? "Confirmado manualmente: con sello visible."
+      : calcState.selloEstado === "sin_sello"
+        ? "Marcado manualmente: sin sello (no procede)."
+        : "";
+    actualizarUiSelloCalc();
+    ejecutarAuditoriaYCalculosCalc();
+  });
+
+  // Botón de auto-corrección de fecha o verificación de sello desde auditoría
   $("calc-audit-lista")?.addEventListener("click", (e) => {
+    const btnSello = e.target.closest("[data-set-sello]");
+    if (btnSello) {
+      calcState.selloEstado = btnSello.dataset.setSello || "pendiente";
+      calcState.selloDetalle = calcState.selloEstado === "con_sello"
+        ? "Confirmado manualmente: con sello visible."
+        : "Marcado manualmente: sin sello (no procede).";
+      actualizarUiSelloCalc();
+      ejecutarAuditoriaYCalculosCalc();
+      return;
+    }
     const btnFix = e.target.closest("[data-fix-fecha-id]");
     if (!btnFix) return;
     const id = Number(btnFix.dataset.fixFechaId);
@@ -9721,6 +9849,7 @@ Reglas estrictas:
       doc.tasa_bcv = info.tasa;
       doc.tasa_exacta = info.exacta;
       doc.fecha_tasa_usada = info.fechaTasa;
+      sincronizarFechasYTasasNotasCredito(false);
       renderTablaDocsCalc();
       ejecutarAuditoriaYCalculosCalc();
       aviso(`Fecha actualizada a ${fecha(nuevaFecha)} (Tasa BCV: ${fmtDot4(info.tasa)})`);
