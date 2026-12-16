@@ -6,6 +6,7 @@ window.APP_CONFIG = {
   GOOGLE_SHEET_URL: "https://docs.google.com/spreadsheets/d/1Jf5oSCIGX7wKNswlpsea8mWDRqa2DYgKYVuNN5sqH6w/edit?gid=0#gid=0",
   BCV_SHEET_CSV_URL: "https://docs.google.com/spreadsheets/d/1X9gJ965uZS_CLbwNVFAt9NQsxc9dl2Q4YR18rBkn2tg/gviz/tq?tqx=out:csv&sheet=BCV",
   BCV_SHEET_FALLBACK_URL: "https://docs.google.com/spreadsheets/d/1X9gJ965uZS_CLbwNVFAt9NQsxc9dl2Q4YR18rBkn2tg/export?format=csv&gid=0",
+  MAIL_WEBAPP_URL: "https://script.google.com/macros/s/AKfycby6kfIm6r9JRcr_mjelPvVsIiREUA6p1YYgw_ZgX-JVdCxEm5Zxm5vQs11_eezJvlUj/exec",
   EMPRESA: "BEVAL",
   RIF_EMPRESA: "J-31159221-0",
   WHATSAPP_CORPORATIVO: "+58 412-0241478",

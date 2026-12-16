@@ -9924,11 +9924,11 @@ Reglas estrictas:
   function obtenerMailConfig() {
     try {
       return {
-        url: (localStorage.getItem(STORAGE_KEY_MAIL_URL) || "").trim(),
+        url: (localStorage.getItem(STORAGE_KEY_MAIL_URL) || C.MAIL_WEBAPP_URL || "").trim(),
         token: (localStorage.getItem(STORAGE_KEY_MAIL_TOKEN) || "").trim(),
       };
     } catch {
-      return { url: "", token: "" };
+      return { url: (C.MAIL_WEBAPP_URL || "").trim(), token: "" };
     }
   }
 
