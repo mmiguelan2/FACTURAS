@@ -2854,6 +2854,10 @@
   function pintarHeroCard() {
     const hero = $("vendor-hero");
     if (!hero) return;
+    if (estado.tabActiva === "calculadora") {
+      hero.hidden = true;
+      return;
+    }
 
     let codVendedor = null;
     let nombreVendedor = "";
@@ -5290,10 +5294,23 @@
     const b = e.target.closest("button[data-tab]");
     if (!b) return;
     const tab = b.dataset.tab;
-    if ((tab === "vendedores" || tab === "papelera") && !esAdmin()) return;
+    if ((tab === "vendedores" || tab === "papelera" || tab === "calculadora") && !esAdmin()) return;
     estado.tabActiva = tab;
     document.querySelectorAll("#pestanas button").forEach((x) => x.classList.toggle("activa", x === b));
     document.querySelectorAll(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + tab));
+
+    const esCalc = tab === "calculadora";
+    const secKpis = document.querySelector("#vista-app section.kpis");
+    const secFiltros = document.querySelector("#vista-app section.filtros");
+    if (secKpis) secKpis.hidden = esCalc;
+    if (secFiltros) secFiltros.hidden = esCalc;
+    if (esCalc) {
+      if ($("vendor-hero")) $("vendor-hero").hidden = true;
+      iniciarModuloCalculadora();
+    } else {
+      pintarHeroCard();
+    }
+
     if (tab === "comprobantes") {
       pintarComprobantesMontados();
     } else if (tab === "papelera") {
@@ -7678,6 +7695,1711 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       aviso("Deteniendo cola del Bot...");
       await consultarEstadoBridgeBot(true);
     } catch {}
+  });
+
+  // =========================================================================
+  // MÓDULO CÁLCULO Y AUDITORÍA DE COMPROBANTES PARA SOFTLAND (#tab-calculadora)
+  // =========================================================================
+  const STORAGE_KEY_TASAS_BCV = "beval_tasas_bcv_cache_v1";
+  const STORAGE_KEY_GEMINI_API = "beval_gemini_api_key_v1";
+  const STORAGE_KEY_GEMINI_MODEL = "beval_gemini_model_v1";
+
+  const calcState = {
+    iniciado: false,
+    tipoImpuesto: "IVA", // "IVA" | "MUNICIPAL" | "ISLR"
+    tasasBcv: new Map(), // "YYYY-MM-DD" => number
+    maxFechaBcv: "",
+    cargandoBcv: false,
+    docs: [],
+    nextId: 1,
+    conceptoEditadoManual: false,
+    aplicadasCheck: new Set(),
+    // Visor
+    paginasCanvas: [],
+    paginaActual: 0,
+    zoom: 1.0,
+    ultimoArchivo: null,
+    ultimoTextoPosicional: "",
+    ultimasLineasPosicionales: [],
+  };
+
+  function parseMontoFlex(val) {
+    if (typeof val === "number") return isFinite(val) ? val : 0;
+    if (val === null || val === undefined) return 0;
+    let s = String(val).trim();
+    if (!s) return 0;
+    let neg = false;
+    if (/^\(.*\)$/.test(s)) {
+      neg = true;
+      s = s.slice(1, -1);
+    }
+    s = s.replace(/[Bs$%\s]/gi, "");
+    if (s.startsWith("-")) { neg = !neg; s = s.slice(1); }
+    if (s.endsWith("-")) { neg = !neg; s = s.slice(0, -1); }
+    const lastComma = s.lastIndexOf(",");
+    const lastDot = s.lastIndexOf(".");
+    if (lastComma >= 0 && lastDot >= 0) {
+      if (lastComma > lastDot) {
+        s = s.replace(/\./g, "").replace(",", ".");
+      } else {
+        s = s.replace(/,/g, "");
+      }
+    } else if (lastComma >= 0) {
+      const partes = s.split(",");
+      if (partes.length === 2) s = s.replace(",", ".");
+      else s = s.replace(/,/g, "");
+    } else if (lastDot >= 0) {
+      const partes = s.split(".");
+      if (partes.length > 2) s = s.replace(/\./g, "");
+    }
+    const n = parseFloat(s);
+    if (!isFinite(n)) return 0;
+    return neg ? -n : n;
+  }
+
+  const fmtBs = (n) => (Number(n) || 0).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmtTasaVE = (n) => (Number(n) || 0).toLocaleString("es-VE", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  const fmtDot2 = (n) => (Number(n) || 0).toFixed(2);
+  const fmtDot4 = (n) => (Number(n) || 0).toFixed(4);
+
+  function normNumDocCalc(v) {
+    const raw = String(v || "").trim();
+    if (!raw) return "";
+    const soloDig = raw.replace(/\D/g, "").replace(/^0+/, "");
+    return soloDig || raw.toUpperCase();
+  }
+
+  function normRifCalc(v) {
+    const clean = String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const m = clean.match(/^([JVEGP])(\d{7,9})(\d)$/);
+    if (m) return `${m[1]}-${m[2].padStart(8, "0")}-${m[3]}`;
+    return clean;
+  }
+
+  function obtenerGeminiKey() {
+    try { return (localStorage.getItem(STORAGE_KEY_GEMINI_API) || "").trim(); } catch { return ""; }
+  }
+  function obtenerGeminiModel() {
+    try { return (localStorage.getItem(STORAGE_KEY_GEMINI_MODEL) || "gemini-2.5-flash").trim(); } catch { return "gemini-2.5-flash"; }
+  }
+
+  function actualizarBadgeEstadoIA() {
+    const key = obtenerGeminiKey();
+    const dot = $("calc-ia-dot");
+    const txt = $("calc-ia-txt");
+    if (dot) dot.className = key ? "calc-dot ia" : "calc-dot ok";
+    if (txt) txt.textContent = key ? `Lector: IA Gemini Activa` : `Lector: Local Posicional`;
+    if ($("calc-ia-key") && document.activeElement !== $("calc-ia-key")) {
+      $("calc-ia-key").value = key;
+    }
+    if ($("calc-ia-model")) $("calc-ia-model").value = obtenerGeminiModel();
+  }
+
+  function cargarCacheTasasBcvLocal() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_TASAS_BCV);
+      if (!raw) return;
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === "object") {
+        let maxF = "";
+        Object.entries(obj).forEach(([f, t]) => {
+          const num = Number(t);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(f) && num > 0) {
+            calcState.tasasBcv.set(f, num);
+            if (f > maxF) maxF = f;
+          }
+        });
+        calcState.maxFechaBcv = maxF;
+      }
+    } catch {}
+  }
+
+  function actualizarBadgeTasasBcv(notaExtra = "") {
+    const txt = $("calc-bcv-txt");
+    if (!txt) return;
+    if (calcState.tasasBcv.size === 0) {
+      txt.textContent = calcState.cargandoBcv ? "Tasas BCV: sincronizando..." : "Tasas BCV: sin conexión (ingreso manual)";
+      return;
+    }
+    const ultTasa = calcState.tasasBcv.get(calcState.maxFechaBcv) || 0;
+    txt.textContent = `Tasas BCV en vivo · ${ent(calcState.tasasBcv.size)} fechas (Últ. ${fecha(calcState.maxFechaBcv)}: ${fmtTasaVE(ultTasa)})${notaExtra}`;
+  }
+
+  async function cargarTasasBcvEnVivo(forzar = false) {
+    if (calcState.cargandoBcv) return;
+    if (calcState.tasasBcv.size === 0) cargarCacheTasasBcvLocal();
+    actualizarBadgeTasasBcv();
+    if (calcState.tasasBcv.size > 0 && !forzar && calcState._bcvSyncOk) return;
+
+    calcState.cargandoBcv = true;
+    actualizarBadgeTasasBcv();
+    const urls = [C.BCV_SHEET_CSV_URL, C.BCV_SHEET_FALLBACK_URL].filter(Boolean);
+    let exito = false;
+    for (const u of urls) {
+      try {
+        const sep = u.includes("?") ? "&" : "?";
+        const resp = await fetch(`${u}${sep}_t=${Date.now()}`, { cache: "no-store" });
+        if (!resp.ok) continue;
+        const text = await resp.text();
+        const rows = parseCSV(text);
+        const nuevoMapa = new Map();
+        let maxF = "";
+        const cacheObj = {};
+        for (const r of rows) {
+          if (!r || r.length < 2) continue;
+          const fIso = parseFechaIso(r[0]);
+          const tasa = parseMontoFlex(r[1]);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(fIso) && tasa > 0) {
+            nuevoMapa.set(fIso, tasa);
+            cacheObj[fIso] = tasa;
+            if (fIso > maxF) maxF = fIso;
+          }
+        }
+        if (nuevoMapa.size > 0) {
+          calcState.tasasBcv = nuevoMapa;
+          calcState.maxFechaBcv = maxF;
+          calcState._bcvSyncOk = true;
+          try { localStorage.setItem(STORAGE_KEY_TASAS_BCV, JSON.stringify(cacheObj)); } catch {}
+          exito = true;
+          break;
+        }
+      } catch (err) {
+        console.warn("Aviso al sincronizar tasas BCV:", err);
+      }
+    }
+    calcState.cargandoBcv = false;
+    actualizarBadgeTasasBcv();
+    if (exito) {
+      // Actualizar tasas en filas que tengan fecha y no hayan sido bloqueadas manualmente
+      let cambio = false;
+      calcState.docs.forEach((d) => {
+        if (d.fecha_emision && !d.tasa_manual) {
+          const info = buscarTasaBcvPorFecha(d.fecha_emision);
+          if (info.tasa > 0 && info.tasa !== d.tasa_bcv) {
+            d.tasa_bcv = info.tasa;
+            d.fecha_tasa_usada = info.fechaTasa;
+            d.tasa_exacta = info.exacta;
+            cambio = true;
+          }
+        }
+      });
+      if (cambio) {
+        renderTablaDocsCalc();
+        ejecutarAuditoriaYCalculosCalc();
+      }
+    }
+  }
+
+  function buscarTasaBcvPorFecha(fechaIso) {
+    if (!fechaIso || !/^\d{4}-\d{2}-\d{2}$/.test(fechaIso)) {
+      return { tasa: 0, exacta: false, fechaTasa: "" };
+    }
+    if (calcState.tasasBcv.has(fechaIso)) {
+      return { tasa: calcState.tasasBcv.get(fechaIso), exacta: true, fechaTasa: fechaIso };
+    }
+    const partes = fechaIso.split("-").map(Number);
+    const dt = new Date(partes[0], partes[1] - 1, partes[2]);
+    for (let i = 1; i <= 7; i++) {
+      dt.setDate(dt.getDate() - 1);
+      const prevIso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+      if (calcState.tasasBcv.has(prevIso)) {
+        return { tasa: calcState.tasasBcv.get(prevIso), exacta: false, fechaTasa: prevIso };
+      }
+    }
+    return { tasa: 0, exacta: false, fechaTasa: "" };
+  }
+
+  function buscarFacturaEnCarteraCalc(numDoc) {
+    const clave = normNumDocCalc(numDoc);
+    if (!clave || clave === "0") return null;
+    return (estado.facturas || []).find((f) => normNumDocCalc(f.factura) === clave) || null;
+  }
+
+  function buscarClienteEnCarteraCalc(rifRaw, nombreRaw) {
+    const rifN = normRifCalc(rifRaw).replace(/[^0-9]/g, "");
+    const nomN = normalizarTexto(nombreRaw || "").toUpperCase();
+    for (const f of estado.facturas || []) {
+      const fRifDig = String(f.rif || "").replace(/[^0-9]/g, "");
+      if (rifN && rifN.length >= 7 && fRifDig && fRifDig.includes(rifN)) {
+        return { codigo: f.codigo_cliente || "", nombre: f.razon_social || "" };
+      }
+    }
+    if (nomN && nomN.length >= 5) {
+      for (const f of estado.facturas || []) {
+        const fNom = normalizarTexto(f.razon_social || "").toUpperCase();
+        if (fNom && (fNom === nomN || fNom.includes(nomN) || nomN.includes(fNom))) {
+          return { codigo: f.codigo_cliente || "", nombre: f.razon_social || "" };
+        }
+      }
+    }
+    return null;
+  }
+
+  function porcentajePorDefectoImpuesto(tipo) {
+    if (tipo === "IVA") return 75;
+    if (tipo === "MUNICIPAL") return 1.25;
+    if (tipo === "ISLR") return 3;
+    return 75;
+  }
+
+  function crearFilaDocCalc(parcial = {}) {
+    const fechaEm = parcial.fecha_emision || "";
+    const infoTasa = fechaEm ? buscarTasaBcvPorFecha(fechaEm) : { tasa: 0, exacta: false, fechaTasa: "" };
+    const tasaInicial = parcial.tasa_bcv > 0 ? Number(parcial.tasa_bcv) : infoTasa.tasa;
+    return {
+      id: calcState.nextId++,
+      tipo_doc: parcial.tipo_doc === "NC" ? "NC" : "FACTURA",
+      numero_factura: String(parcial.numero_factura || "").trim(),
+      numero_nc: String(parcial.numero_nc || "").trim(),
+      numero_control: String(parcial.numero_control || "").trim(),
+      fecha_emision: fechaEm,
+      tasa_bcv: tasaInicial,
+      tasa_manual: Boolean(parcial.tasa_manual),
+      tasa_exacta: parcial.tasa_bcv > 0 ? true : infoTasa.exacta,
+      fecha_tasa_usada: infoTasa.fechaTasa || fechaEm,
+      monto_total_bs: Math.abs(Number(parcial.monto_total_bs) || 0),
+      base_bs: Math.abs(Number(parcial.base_bs) || 0),
+      alicuota_iva: Number(parcial.alicuota_iva) > 0 ? Number(parcial.alicuota_iva) : 16,
+      porcentaje: parcial.porcentaje !== undefined && parcial.porcentaje !== null && Number(parcial.porcentaje) > 0
+        ? Number(parcial.porcentaje)
+        : porcentajePorDefectoImpuesto(calcState.tipoImpuesto),
+      sustraendo_bs: Math.abs(Number(parcial.sustraendo_bs) || 0),
+      retenido_bs: Math.abs(Number(parcial.retenido_bs) || 0),
+    };
+  }
+
+  function calcularRetenidoTeoricoBs(doc, tipoImp) {
+    const base = Math.abs(Number(doc.base_bs) || 0);
+    const pct = Math.abs(Number(doc.porcentaje) || 0);
+    if (!(base > 0) || !(pct > 0)) return 0;
+    if (tipoImp === "IVA") {
+      const alic = Number(doc.alicuota_iva) > 0 ? Number(doc.alicuota_iva) : 16;
+      const iva = Math.round(base * (alic / 100) * 100) / 100;
+      return Math.round(iva * (pct / 100) * 100) / 100;
+    }
+    if (tipoImp === "ISLR") {
+      return Math.max(0, Math.round((base * (pct / 100) - (Number(doc.sustraendo_bs) || 0)) * 100) / 100);
+    }
+    return Math.round(base * (pct / 100) * 100) / 100;
+  }
+
+  function setTipoImpuestoCalc(tipo, recalcularPorcentajesVacios = false) {
+    if (!["IVA", "MUNICIPAL", "ISLR"].includes(tipo)) return;
+    calcState.tipoImpuesto = tipo;
+    document.querySelectorAll("#calc-tipo-impuesto .calc-imp-btn").forEach((b) => {
+      b.classList.toggle("activa", b.dataset.imp === tipo);
+    });
+    const thPct = $("th-calc-pct");
+    if (thPct) thPct.textContent = tipo === "IVA" ? "% Ret. IVA" : "% Ret.";
+    if (recalcularPorcentajesVacios) {
+      calcState.docs.forEach((d) => {
+        if (!d.retenido_bs && !d.base_bs) {
+          d.porcentaje = porcentajePorDefectoImpuesto(tipo);
+        }
+      });
+    }
+    renderTablaDocsCalc();
+    ejecutarAuditoriaYCalculosCalc();
+  }
+
+  function renderTablaDocsCalc() {
+    const tbody = $("calc-tbody-docs");
+    if (!tbody) return;
+    if (calcState.docs.length === 0) {
+      calcState.docs.push(crearFilaDocCalc({ tipo_doc: "FACTURA" }));
+    }
+
+    tbody.innerHTML = calcState.docs.map((d) => {
+      const esNc = d.tipo_doc === "NC";
+      const signo = esNc ? -1 : 1;
+      const usdRow = d.tasa_bcv > 0 ? (d.retenido_bs / d.tasa_bcv) * signo : 0;
+      const valTasaInput = d.tasa_bcv > 0 ? fmtDot4(d.tasa_bcv) : "";
+      const valBaseInput = d.base_bs > 0 ? fmtBs(d.base_bs) : "";
+      const valPctInput = d.porcentaje > 0 ? String(d.porcentaje).replace(".", ",") : "";
+      const valRetInput = d.retenido_bs > 0 ? fmtBs(d.retenido_bs) : "";
+
+      const docCellHtml = esNc
+        ? `<input type="text" class="calc-inp-cell" data-calc-field="numero_nc" value="${esc(d.numero_nc)}" placeholder="N° Nota Crédito">
+           <div class="calc-nc-sub">
+             <span>Afecta Fact:</span>
+             <input type="text" class="calc-inp-cell" data-calc-field="numero_factura" value="${esc(d.numero_factura)}" placeholder="N° Factura (opc.)">
+           </div>`
+        : `<input type="text" class="calc-inp-cell" data-calc-field="numero_factura" value="${esc(d.numero_factura)}" placeholder="Ej: 03399078">
+           <small class="calc-cell-note" data-role="cartera-note"></small>`;
+
+      return `<tr data-doc-id="${d.id}" class="${esNc ? "fila-nc" : ""}">
+        <td>
+          <select class="calc-inp-cell" data-calc-field="tipo_doc">
+            <option value="FACTURA" ${!esNc ? "selected" : ""}>Fact (+)</option>
+            <option value="NC" ${esNc ? "selected" : ""}>N/C (−)</option>
+          </select>
+        </td>
+        <td>${docCellHtml}</td>
+        <td>
+          <input type="date" class="calc-inp-cell" data-calc-field="fecha_emision" value="${esc(d.fecha_emision)}">
+          <small class="calc-cell-note" data-role="fecha-note"></small>
+        </td>
+        <td class="num">
+          <input type="text" class="calc-inp-cell num" data-calc-field="tasa_bcv" value="${esc(valTasaInput)}" placeholder="0.0000">
+          <small class="calc-cell-note" data-role="tasa-note"></small>
+        </td>
+        <td class="num">
+          <input type="text" class="calc-inp-cell num" data-calc-field="base_bs" value="${esc(valBaseInput)}" placeholder="0,00">
+        </td>
+        <td class="num">
+          <input type="text" class="calc-inp-cell num" data-calc-field="porcentaje" value="${esc(valPctInput)}" placeholder="${porcentajePorDefectoImpuesto(calcState.tipoImpuesto)}">
+        </td>
+        <td class="num">
+          <div class="calc-ret-bs-wrap">
+            <button type="button" class="btn-calc-eq" data-calc-autoret="${d.id}" title="Calcular Retenido Bs. desde Base × %">=</button>
+            <input type="text" class="calc-inp-cell num" data-calc-field="retenido_bs" value="${esc(valRetInput)}" placeholder="0,00">
+          </div>
+          <small class="calc-cell-note" data-role="math-note"></small>
+        </td>
+        <td class="num">
+          <button type="button" class="calc-usd-pill ${esNc ? "neg" : ""}" data-role="usd-pill" data-copy-raw="${fmtDot2(Math.abs(usdRow))}" title="Clic para copiar monto en $ (${fmtDot2(Math.abs(usdRow))})">
+            ${esNc && usdRow !== 0 ? "−" : ""}$${fmtDot2(Math.abs(usdRow))}
+          </button>
+        </td>
+        <td style="text-align:center;">
+          <button type="button" class="btn-calc-del" data-calc-del="${d.id}" title="Eliminar línea">&times;</button>
+        </td>
+      </tr>`;
+    }).join("");
+
+    actualizarNotasFilasDom();
+  }
+
+  function subtipoSoftlandTexto(tipoImp) {
+    if (tipoImp === "MUNICIPAL") return "Retención Municipal";
+    if (tipoImp === "ISLR") return "Retención I.S.L.R.";
+    return "Retención I.V.A.";
+  }
+
+  function actualizarNotasFilasDom() {
+    const tbody = $("calc-tbody-docs");
+    if (!tbody) return;
+    calcState.docs.forEach((d) => {
+      const tr = tbody.querySelector(`tr[data-doc-id="${d.id}"]`);
+      if (!tr) return;
+      const esNc = d.tipo_doc === "NC";
+      const signo = esNc ? -1 : 1;
+      const usdRow = d.tasa_bcv > 0 ? (d.retenido_bs / d.tasa_bcv) * signo : 0;
+
+      const pill = tr.querySelector('[data-role="usd-pill"]');
+      if (pill) {
+        pill.className = `calc-usd-pill ${esNc ? "neg" : ""}`;
+        pill.dataset.copyRaw = fmtDot2(Math.abs(usdRow));
+        pill.title = `Clic para copiar monto en $ (${fmtDot2(Math.abs(usdRow))})`;
+        pill.textContent = `${esNc && usdRow !== 0 ? "−" : ""}$${fmtDot2(Math.abs(usdRow))}`;
+      }
+
+      const tasaNote = tr.querySelector('[data-role="tasa-note"]');
+      if (tasaNote) {
+        if (!d.fecha_emision) {
+          tasaNote.className = "calc-cell-note";
+          tasaNote.textContent = d.tasa_bcv > 0 ? "Tasa manual" : "Elige fecha";
+        } else if (d.tasa_manual) {
+          tasaNote.className = "calc-cell-note";
+          tasaNote.textContent = "Editada manual";
+        } else if (d.tasa_bcv > 0) {
+          tasaNote.className = `calc-cell-note ${d.tasa_exacta ? "ok" : "warn"}`;
+          tasaNote.textContent = d.tasa_exacta ? "BCV exacto" : `BCV (${fecha(d.fecha_tasa_usada)})`;
+        } else {
+          tasaNote.className = "calc-cell-note err";
+          tasaNote.textContent = "Sin tasa BCV";
+        }
+      }
+
+      const mathNote = tr.querySelector('[data-role="math-note"]');
+      if (mathNote) {
+        if (d.base_bs > 0 && d.porcentaje > 0 && d.retenido_bs > 0) {
+          const esp = calcularRetenidoTeoricoBs(d, calcState.tipoImpuesto);
+          const diff = Math.abs(esp - d.retenido_bs);
+          if (diff <= 0.08) {
+            mathNote.className = "calc-cell-note ok";
+            mathNote.textContent = "✓ Base × % cuadra";
+          } else {
+            mathNote.className = "calc-cell-note err";
+            mathNote.textContent = `⚠ Da Bs. ${fmtBs(esp)}`;
+          }
+        } else {
+          mathNote.className = "calc-cell-note";
+          mathNote.textContent = "";
+        }
+      }
+
+      const facCartera = d.numero_factura ? buscarFacturaEnCarteraCalc(d.numero_factura) : null;
+      const carteraNote = tr.querySelector('[data-role="cartera-note"]');
+      if (carteraNote) {
+        if (facCartera) {
+          carteraNote.className = "calc-cell-note ok";
+          carteraNote.textContent = `En cartera · $${usd(facCartera.monto_dolar)}`;
+        } else if (d.numero_factura) {
+          carteraNote.className = "calc-cell-note";
+          carteraNote.textContent = "No está en pendientes";
+        } else {
+          carteraNote.textContent = "";
+        }
+      }
+
+      const fechaNote = tr.querySelector('[data-role="fecha-note"]');
+      if (fechaNote) {
+        if (facCartera && facCartera.fecha_emision && d.fecha_emision && facCartera.fecha_emision !== d.fecha_emision && !esNc) {
+          fechaNote.className = "calc-cell-note err";
+          fechaNote.textContent = `Cartera: ${fecha(facCartera.fecha_emision)}`;
+        } else if (facCartera && facCartera.fecha_emision && d.fecha_emision === facCartera.fecha_emision && !esNc) {
+          fechaNote.className = "calc-cell-note ok";
+          fechaNote.textContent = "✓ Fecha coincide";
+        } else {
+          fechaNote.className = "calc-cell-note";
+          fechaNote.textContent = "";
+        }
+      }
+    });
+  }
+
+  function construirConceptoSugerido(nroComp, docsActivos, soloNc) {
+    const comp = String(nroComp || "").trim();
+    if (soloNc) {
+      const ncs = docsActivos.map((d) => d.numero_nc || d.numero_factura).filter(Boolean);
+      const afec = docsActivos.map((d) => d.numero_nc && d.numero_factura ? `FACT ${d.numero_factura}` : "").filter(Boolean);
+      const der = ncs.length > 0 ? `NC ${ncs.join(", ")}${afec.length ? " (" + afec.join(", ") + ")" : ""}` : "";
+      return [comp, der].filter(Boolean).join(" / ");
+    }
+    const facs = [...new Set(docsActivos.filter((d) => d.tipo_doc === "FACTURA").map((d) => d.numero_factura).filter(Boolean))];
+    const ncs = [...new Set(docsActivos.filter((d) => d.tipo_doc === "NC").map((d) => d.numero_nc).filter(Boolean))];
+    let der = facs.slice(0, 4).join(", ");
+    if (facs.length > 4) der += ` (+${facs.length - 4})`;
+    if (ncs.length > 0) der += `${der ? " - " : ""}NC ${ncs.join(", ")}`;
+    return [comp, der].filter(Boolean).join(" / ");
+  }
+
+  function ejecutarAuditoriaYCalculosCalc() {
+    actualizarNotasFilasDom();
+
+    const nroComp = ($("calc-nro-comp")?.value || "").trim();
+    const fechaComp = ($("calc-fecha-comp")?.value || "").trim();
+    const rifBenef = ($("calc-benef-rif")?.value || "").trim();
+    const totalPdfStr = ($("calc-total-pdf-bs")?.value || "").trim();
+    const totalPdfBs = totalPdfStr ? Math.abs(parseMontoFlex(totalPdfStr)) : 0;
+
+    // Autocompletar cliente Softland desde facturas o RIF si está vacío
+    let codCli = ($("calc-codigo-cliente")?.value || "").trim();
+    let nomCli = ($("calc-agente-nombre")?.value || "").trim();
+    const rifCli = ($("calc-agente-rif")?.value || "").trim();
+    if (!codCli) {
+      for (const d of calcState.docs) {
+        const fc = d.numero_factura ? buscarFacturaEnCarteraCalc(d.numero_factura) : null;
+        if (fc && fc.codigo_cliente) {
+          codCli = fc.codigo_cliente;
+          if ($("calc-codigo-cliente")) $("calc-codigo-cliente").value = codCli;
+          if (!nomCli && fc.razon_social && $("calc-agente-nombre")) {
+            nomCli = fc.razon_social;
+            $("calc-agente-nombre").value = nomCli;
+          }
+          break;
+        }
+      }
+      if (!codCli && (rifCli || nomCli)) {
+        const cliMatch = buscarClienteEnCarteraCalc(rifCli, nomCli);
+        if (cliMatch && cliMatch.codigo) {
+          codCli = cliMatch.codigo;
+          if ($("calc-codigo-cliente")) $("calc-codigo-cliente").value = codCli;
+          if (!nomCli && cliMatch.nombre && $("calc-agente-nombre")) {
+            $("calc-agente-nombre").value = cliMatch.nombre;
+          }
+        }
+      }
+    }
+
+    const docsConDatos = calcState.docs.filter((d) => d.retenido_bs > 0 || d.base_bs > 0 || d.numero_factura || d.numero_nc);
+    const facturasRows = calcState.docs.filter((d) => d.tipo_doc === "FACTURA" && (d.retenido_bs > 0 || d.numero_factura));
+    const ncRows = calcState.docs.filter((d) => d.tipo_doc === "NC" && (d.retenido_bs > 0 || d.numero_nc || d.numero_factura));
+
+    let facBs = 0, facUsdExact = 0;
+    let ncBs = 0, ncUsdExact = 0;
+
+    calcState.docs.forEach((d) => {
+      const bs = Math.abs(Number(d.retenido_bs) || 0);
+      const usdEx = d.tasa_bcv > 0 ? bs / d.tasa_bcv : 0;
+      if (d.tipo_doc === "NC") {
+        ncBs += bs;
+        ncUsdExact += usdEx;
+      } else {
+        facBs += bs;
+        facUsdExact += usdEx;
+      }
+    });
+
+    const netoBs = facBs - ncBs;
+    const netoUsdExact = facUsdExact - ncUsdExact;
+
+    if ($("calc-docs-resumen")) {
+      $("calc-docs-resumen").textContent = `${facturasRows.length} factura(s)${ncRows.length > 0 ? ` · ${ncRows.length} nota(s) de crédito` : ""}`;
+    }
+    if ($("calc-tot-fac")) $("calc-tot-fac").innerHTML = `$${usd(facUsdExact)} <small>(Bs. ${fmtBs(facBs)})</small>`;
+    if ($("calc-tot-nc")) $("calc-tot-nc").innerHTML = `${ncUsdExact > 0 ? "−" : ""}$${usd(ncUsdExact)} <small>(Bs. ${fmtBs(ncBs)})</small>`;
+    if ($("calc-tot-neto")) $("calc-tot-neto").innerHTML = `${netoUsdExact < -0.004 ? "−" : ""}$${usd(Math.abs(netoUsdExact))} <small>(Bs. ${fmtBs(netoBs)})</small>`;
+
+    // Regla Softland exacta del usuario:
+    // - Si la N/C viene sola (sin facturas, o saldo neto negativo): Débito -> Otro Débito -> Subtipo Retención [IVA/Mun/ISLR]
+    // - Si hay Factura(s) (solas o con N/C): Crédito -> Otro Crédito -> Subtipo Retención [IVA/Mun/ISLR], aplicando el neto a la factura
+    const esSoloNcODebito = (ncRows.length > 0 && facturasRows.length === 0) || netoUsdExact < -0.004;
+    const subtipo = subtipoSoftlandTexto(calcState.tipoImpuesto);
+    const rutaEl = $("calc-softland-ruta");
+    if (rutaEl) {
+      if (esSoloNcODebito) {
+        rutaEl.className = "calc-softland-ruta debito";
+        rutaEl.innerHTML = `⚠ Nota de Crédito sola / saldo deudor &rarr; Pestaña <strong>Débito</strong> &rarr; Tipo Doc: <strong>Otro Débito</strong> &bull; Subtipo: <strong>${esc(subtipo)}</strong>`;
+      } else {
+        rutaEl.className = "calc-softland-ruta credito";
+        rutaEl.innerHTML = `Pestaña <strong>Crédito</strong> &rarr; Tipo Doc: <strong>Otro Crédito</strong> &bull; Subtipo: <strong>${esc(subtipo)}</strong>${ncRows.length > 0 ? " <em>(Monto neto con N/C aplicada a la factura)</em>" : ""}`;
+      }
+    }
+
+    const montoAbsUsd = Math.abs(netoUsdExact);
+    const tasaDoc = montoAbsUsd > 0.000001 ? Math.abs(netoBs) / montoAbsUsd : (calcState.docs[0]?.tasa_bcv || 0);
+
+    if ($("sf-val-cliente")) $("sf-val-cliente").textContent = codCli || "—";
+    if (!calcState.conceptoEditadoManual && $("sf-val-concepto")) {
+      $("sf-val-concepto").value = construirConceptoSugerido(nroComp, docsConDatos, esSoloNcODebito);
+    }
+    if ($("sf-val-monto")) $("sf-val-monto").textContent = fmtDot2(montoAbsUsd);
+    if ($("sf-val-tasa")) $("sf-val-tasa").textContent = fmtDot4(tasaDoc);
+    if ($("sf-val-fecha-ret")) $("sf-val-fecha-ret").textContent = fechaComp ? fecha(fechaComp) : "—";
+    if ($("sf-val-nro-comp")) $("sf-val-nro-comp").textContent = nroComp || "—";
+
+    // Construir lista de Aplicación en Softland factura por factura (descontando N/C en su factura afectada)
+    const apliWrap = $("calc-aplicacion-wrap");
+    const apliLista = $("calc-aplicacion-lista");
+    if (apliWrap && apliLista) {
+      if (!esSoloNcODebito && facturasRows.length > 0) {
+        const mapaFacturas = facturasRows.map((f, idx) => ({
+          key: normNumDocCalc(f.numero_factura) || `ROW_${idx}`,
+          numero: f.numero_factura || `(Sin N° #${idx + 1})`,
+          fecha: f.fecha_emision,
+          tasa: f.tasa_bcv,
+          usdBruto: f.tasa_bcv > 0 ? f.retenido_bs / f.tasa_bcv : 0,
+          usdNcDescontado: 0,
+          ncsAplicadas: [],
+        }));
+
+        ncRows.forEach((nc) => {
+          const usdNc = nc.tasa_bcv > 0 ? nc.retenido_bs / nc.tasa_bcv : 0;
+          if (!(usdNc > 0)) return;
+          const kAfec = normNumDocCalc(nc.numero_factura);
+          let target = kAfec ? mapaFacturas.find((m) => m.key === kAfec) : null;
+          if (!target) {
+            // Si hay 1 sola factura o la N/C no especificó factura afectada, aplicar sobre la factura de mayor monto
+            target = [...mapaFacturas].sort((a, b) => (b.usdBruto - b.usdNcDescontado) - (a.usdBruto - a.usdNcDescontado))[0];
+          }
+          if (target) {
+            target.usdNcDescontado += usdNc;
+            target.ncsAplicadas.push(nc.numero_nc || "N/C");
+          }
+        });
+
+        apliWrap.hidden = false;
+        if ($("calc-aplicacion-nota")) {
+          $("calc-aplicacion-nota").textContent = ncRows.length > 0
+            ? "La(s) Nota(s) de Crédito ya fueron descontadas sobre la factura correspondiente para aplicar el neto en Softland."
+            : `Haz clic en "Copiar $" en cada una de las ${mapaFacturas.length} factura(s) dentro de la ventana Aplicación de Softland.`;
+        }
+        apliLista.innerHTML = mapaFacturas.map((m) => {
+          const netoFac = Math.max(0, m.usdBruto - m.usdNcDescontado);
+          const montoStr = fmtDot2(netoFac);
+          const checked = calcState.aplicadasCheck.has(m.numero) ? "checked" : "";
+          const clsApli = calcState.aplicadasCheck.has(m.numero) ? "aplicada" : "";
+          const fc = buscarFacturaEnCarteraCalc(m.numero);
+          const extraNc = m.ncsAplicadas.length > 0
+            ? ` · <strong style="color:var(--aviso-c);">N/C descontada (${esc(m.ncsAplicadas.join(", "))}: −$${fmtDot2(m.usdNcDescontado)})</strong>`
+            : "";
+          const extraSaldo = fc ? ` · Saldo cartera: $${usd(fc.saldo_usd)}` : "";
+          return `<div class="calc-apli-row ${clsApli}">
+            <input type="checkbox" data-apli-check="${esc(m.numero)}" ${checked} title="Marcar como ya aplicada en Softland">
+            <div>
+              <strong>Factura ${esc(m.numero)}</strong>
+              <span style="color:var(--tx-3); font-size:11.5px;"> · Emisión ${m.fecha ? fecha(m.fecha) : "—"} (Tasa ${fmtDot4(m.tasa)})${extraSaldo}${extraNc}</span>
+            </div>
+            <span class="calc-apli-monto">$${montoStr}</span>
+            <button type="button" class="btn-sf-copy" data-copy-text="${esc(m.numero)}">Copiar Fact.</button>
+            <button type="button" class="btn-sf-copy primario" data-copy-text="${montoStr}">Copiar $</button>
+          </div>`;
+        }).join("");
+      } else {
+        apliWrap.hidden = true;
+        apliLista.innerHTML = "";
+      }
+    }
+
+    // ---------------- AUDITORÍA AUTOMÁTICA ----------------
+    const auditBox = $("calc-auditoria-box");
+    const auditTit = $("calc-audit-titulo");
+    const auditBadge = $("calc-audit-badge");
+    const auditLista = $("calc-audit-lista");
+    if (!auditBox || !auditLista) return;
+
+    if (docsConDatos.length === 0) {
+      auditBox.className = "calc-audit-box neutro";
+      if (auditTit) auditTit.textContent = "Auditoría de Comprobante y Fechas";
+      if (auditBadge) auditBadge.textContent = "Esperando datos";
+      auditLista.innerHTML = `<li>Sube un comprobante PDF/imagen o ingresa los datos manualmente para verificar cálculos, tasas BCV a fecha de factura y cruce con cartera.</li>`;
+      return;
+    }
+
+    const hallazgos = []; // { nivel: "ok"|"warn"|"err", html: string }
+
+    // 1. Validar RIF Beneficiario (BEVAL J-31159221-0)
+    const rifBenefDig = rifBenef.replace(/[^0-9]/g, "");
+    const rifBevalDig = (C.RIF_EMPRESA || "J-31159221-0").replace(/[^0-9]/g, "");
+    if (rifBenefDig && rifBenefDig !== rifBevalDig) {
+      hallazgos.push({
+        nivel: "err",
+        html: `El RIF del beneficiario en el comprobante (<strong>${esc(rifBenef)}</strong>) NO coincide con BEVAL (<strong>${esc(C.RIF_EMPRESA || "J-31159221-0")}</strong>). Verifica que el comprobante no sea de otra empresa.`
+      });
+    } else {
+      hallazgos.push({
+        nivel: "ok",
+        html: `Beneficiario verificado: <strong>BEVAL (${esc(C.RIF_EMPRESA || "J-31159221-0")})</strong>.`
+      });
+    }
+
+    // 2. Validar Notas de Crédito presentes
+    if (ncRows.length > 0) {
+      const detalleNcs = ncRows.map((nc) => `N/C <strong>${esc(nc.numero_nc || "S/N")}</strong>${nc.numero_factura ? ` (afecta Fact. ${esc(nc.numero_factura)})` : ""}: −Bs. ${fmtBs(nc.retenido_bs)} (−$${fmtDot2(nc.tasa_bcv > 0 ? nc.retenido_bs / nc.tasa_bcv : 0)})`).join("; ");
+      hallazgos.push({
+        nivel: "warn",
+        html: esSoloNcODebito
+          ? `<strong>Nota de Crédito detectada sola:</strong> ${detalleNcs}. En Softland debe cargarse en <strong>Débito &rarr; Otro Débito (${esc(subtipo)})</strong>.`
+          : `<strong>Nota de Crédito incluida junto con factura:</strong> ${detalleNcs}. Se descontó automáticamente para aplicar el neto (<strong>$${fmtDot2(montoAbsUsd)}</strong>) a la factura.`
+      });
+    }
+
+    // 3. Validar cada renglón: matemática Base × %, tasa BCV, fechas y cruce con cartera
+    let filasMatematicaOk = 0;
+    let filasConBase = 0;
+    calcState.docs.forEach((d, idx) => {
+      const etqFila = d.tipo_doc === "NC"
+        ? `N/C ${d.numero_nc || `#${idx + 1}`}`
+        : `Factura ${d.numero_factura || `#${idx + 1}`}`;
+
+      if (d.retenido_bs > 0 && !(d.tasa_bcv > 0)) {
+        hallazgos.push({
+          nivel: "err",
+          html: `${esc(etqFila)}: falta la <strong>Fecha de Emisión</strong> o la <strong>Tasa BCV</strong> para convertir Bs. ${fmtBs(d.retenido_bs)} a dólares.`
+        });
+      }
+
+      if (d.base_bs > 0 && d.porcentaje > 0 && d.retenido_bs > 0) {
+        filasConBase++;
+        const esperado = calcularRetenidoTeoricoBs(d, calcState.tipoImpuesto);
+        const diff = Math.abs(esperado - d.retenido_bs);
+        if (diff <= 0.08) {
+          filasMatematicaOk++;
+        } else {
+          // Detectar error típico: aplicaron el % sobre el monto total con IVA (Base * 1.16)
+          const sobreTotalIva = Math.round(d.base_bs * 1.16 * (d.porcentaje / 100) * 100) / 100;
+          const pistaTotal = calcState.tipoImpuesto !== "IVA" && Math.abs(sobreTotalIva - d.retenido_bs) <= 0.15
+            ? " (parece que el cliente calculó la retención sobre el total con IVA en lugar de la base imponible)"
+            : "";
+          hallazgos.push({
+            nivel: "err",
+            html: `${esc(etqFila)}: discrepancia en cálculo del comprobante. Con Base Bs. ${fmtBs(d.base_bs)} al ${d.porcentaje}% corresponde <strong>Bs. ${fmtBs(esperado)}</strong>, pero indica <strong>Bs. ${fmtBs(d.retenido_bs)}</strong> (dif. Bs. ${fmtBs(diff)})${pistaTotal}.`
+          });
+        }
+      }
+
+      if (fechaComp && d.fecha_emision && fechaComp < d.fecha_emision) {
+        hallazgos.push({
+          nivel: "err",
+          html: `${esc(etqFila)}: la fecha del comprobante (${fecha(fechaComp)}) es <strong>anterior</strong> a la fecha de emisión del documento (${fecha(d.fecha_emision)}).`
+        });
+      }
+
+      if (d.numero_factura && d.tipo_doc === "FACTURA") {
+        const fc = buscarFacturaEnCarteraCalc(d.numero_factura);
+        if (fc) {
+          if (fc.fecha_emision && d.fecha_emision && fc.fecha_emision !== d.fecha_emision) {
+            hallazgos.push({
+              nivel: "err",
+              html: `Factura <strong>${esc(d.numero_factura)}</strong>: la fecha en el comprobante (${fecha(d.fecha_emision)}) NO coincide con la fecha real en Softland/Sheets (<strong>${fecha(fc.fecha_emision)}</strong>). <button type="button" class="btn-audit-fix" data-fix-fecha-id="${d.id}" data-fix-fecha="${esc(fc.fecha_emision)}">Usar ${fecha(fc.fecha_emision)}</button>`
+            });
+          } else if (fc.fecha_emision && !d.fecha_emision) {
+            hallazgos.push({
+              nivel: "warn",
+              html: `Factura <strong>${esc(d.numero_factura)}</strong> encontrada en cartera con fecha ${fecha(fc.fecha_emision)}. <button type="button" class="btn-audit-fix" data-fix-fecha-id="${d.id}" data-fix-fecha="${esc(fc.fecha_emision)}">Aplicar fecha</button>`
+            });
+          }
+
+          if (fc.estado === "RETENCION CARGADA NO APLICADA" || (fc.retencion && fc.retencion !== "S/C" && fc.retencion !== "SIN RETENCION")) {
+            hallazgos.push({
+              nivel: "warn",
+              html: `Factura <strong>${esc(d.numero_factura)}</strong> ya figura en "Por Procesar" en el portal${fc.retencion ? ` (Comp. ${esc(fc.retencion)})` : ""}. Verifica no duplicarla en Softland.`
+            });
+          }
+
+          if (calcState.tipoImpuesto === "IVA" && d.tasa_bcv > 0 && d.retenido_bs > 0 && fc.monto_estimado > 0) {
+            const usdCalc = d.retenido_bs / d.tasa_bcv;
+            const diffUsd = Math.abs(usdCalc - fc.monto_estimado);
+            if (diffUsd <= 0.65) {
+              hallazgos.push({
+                nivel: "ok",
+                html: `Factura <strong>${esc(d.numero_factura)}</strong>: retención IVA ($${fmtDot2(usdCalc)}) cuadra con el estimado 75% de cartera ($${usd(fc.monto_estimado)}).`
+              });
+            } else if (d.porcentaje === 75) {
+              hallazgos.push({
+                nivel: "warn",
+                html: `Factura <strong>${esc(d.numero_factura)}</strong>: retención calculada ($${fmtDot2(usdCalc)}) difiere en $${fmtDot2(diffUsd)} respecto al estimado 75% en cartera ($${usd(fc.monto_estimado)}).`
+              });
+            }
+          }
+        }
+      }
+    });
+
+    if (filasConBase > 0 && filasMatematicaOk === filasConBase) {
+      hallazgos.push({
+        nivel: "ok",
+        html: `Cálculo matemático verificado en ${filasMatematicaOk === 1 ? "la línea" : `las ${filasMatematicaOk} líneas`} (Base &times; % = Retenido Bs. exacto).`
+      });
+    }
+
+    // 4. Cuadre contra el Total Impuesto Retenido impreso al pie del PDF
+    if (totalPdfBs > 0) {
+      const diffTotal = Math.abs(Math.abs(netoBs) - totalPdfBs);
+      if (diffTotal <= 0.08) {
+        hallazgos.push({
+          nivel: "ok",
+          html: `Suma neta de líneas (Bs. ${fmtBs(Math.abs(netoBs))}) cuadra exacto con el Total del PDF (Bs. ${fmtBs(totalPdfBs)}).`
+        });
+      } else {
+        hallazgos.push({
+          nivel: "err",
+          html: `La suma neta de las líneas (<strong>Bs. ${fmtBs(Math.abs(netoBs))}</strong>) NO cuadra con el Total impreso en el PDF (<strong>Bs. ${fmtBs(totalPdfBs)}</strong>) — diferencia de Bs. ${fmtBs(diffTotal)}.`
+        });
+      }
+    }
+
+    const tieneErr = hallazgos.some((h) => h.nivel === "err");
+    const tieneWarn = hallazgos.some((h) => h.nivel === "warn");
+
+    if (tieneErr) {
+      auditBox.className = "calc-audit-box err";
+      if (auditTit) auditTit.textContent = "Discrepancia detectada en el comprobante";
+      if (auditBadge) auditBadge.textContent = "Revisar antes de cargar";
+    } else if (tieneWarn) {
+      auditBox.className = "calc-audit-box warn";
+      if (auditTit) auditTit.textContent = "Cálculo listo con observaciones importantes";
+      if (auditBadge) auditBadge.textContent = "Verificar aviso";
+    } else {
+      auditBox.className = "calc-audit-box ok";
+      if (auditTit) auditTit.textContent = "Todo acorde · Sin discrepancias";
+      if (auditBadge) auditBadge.textContent = "100% Verificado";
+    }
+
+    auditLista.innerHTML = hallazgos.map((h) => `<li class="item-${h.nivel}">${h.html}</li>`).join("");
+  }
+
+  // ---------------- VISOR DE DOCUMENTO (ZOOM + PAGINACIÓN) ----------------
+  function renderizarPaginaVisorCalc() {
+    const scrollWrap = $("calc-preview-scroll");
+    const canvas = $("calc-preview-canvas");
+    const drop = $("calc-dropzone");
+    const pagWrap = $("calc-pag-wrap");
+    const pagLbl = $("calc-pag-lbl");
+    const zoomLbl = $("calc-zoom-lbl");
+
+    if (zoomLbl) zoomLbl.textContent = `${Math.round(calcState.zoom * 100)}%`;
+
+    if (!calcState.paginasCanvas || calcState.paginasCanvas.length === 0) {
+      if (scrollWrap) scrollWrap.hidden = true;
+      if (drop) drop.hidden = false;
+      if (pagWrap) pagWrap.hidden = true;
+      return;
+    }
+
+    if (drop) drop.hidden = true;
+    if (scrollWrap) scrollWrap.hidden = false;
+    const totalPags = calcState.paginasCanvas.length;
+    if (calcState.paginaActual >= totalPags) calcState.paginaActual = totalPags - 1;
+    if (calcState.paginaActual < 0) calcState.paginaActual = 0;
+
+    if (pagWrap) pagWrap.hidden = totalPags <= 1;
+    if (pagLbl) pagLbl.textContent = `${calcState.paginaActual + 1} / ${totalPags}`;
+
+    const srcCanvas = calcState.paginasCanvas[calcState.paginaActual];
+    if (canvas && srcCanvas) {
+      canvas.width = srcCanvas.width;
+      canvas.height = srcCanvas.height;
+      canvas.style.width = `${Math.round(calcState.zoom * 100)}%`;
+      canvas.style.height = "auto";
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(srcCanvas, 0, 0);
+    }
+  }
+
+  // ---------------- PARSER LOCAL POSICIONAL (PDF.js Y/X + OCR) ----------------
+  function reconstruirLineasPosicionalesPdf(items) {
+    const limpios = (items || [])
+      .filter((it) => it && typeof it.str === "string" && it.str.trim() !== "" && Array.isArray(it.transform))
+      .map((it) => ({
+        str: it.str.trim(),
+        x: Number(it.transform[4]) || 0,
+        y: Number(it.transform[5]) || 0,
+      }));
+    limpios.sort((a, b) => (Math.abs(b.y - a.y) > 4.2 ? b.y - a.y : a.x - b.x));
+
+    const filas = [];
+    for (const item of limpios) {
+      const ultima = filas[filas.length - 1];
+      if (ultima && Math.abs(ultima.y - item.y) <= 4.2) {
+        ultima.items.push(item);
+      } else {
+        filas.push({ y: item.y, items: [item] });
+      }
+    }
+    return filas.map((f) => {
+      f.items.sort((a, b) => a.x - b.x);
+      return f.items.map((x) => x.str).join(" ").replace(/\s+/g, " ").trim();
+    }).filter(Boolean);
+  }
+
+  function extraerDatosLocalComprobante(textoCompleto, lineas) {
+    const res = {
+      tipo_impuesto: "IVA",
+      nro_comprobante: "",
+      fecha_comprobante: "",
+      agente_nombre: "",
+      agente_rif: "",
+      beneficiario_rif: "J-31159221-0",
+      total_retenido_pdf_bs: 0,
+      documentos: [],
+    };
+
+    const txt = String(textoCompleto || "");
+    if (/IMPUESTO\s+MUNICIPAL|ACTIVIDAD(?:ES)?\s+ECON[OÓ]MICA|ALCALD[IÍ]A|PATENTE\s+DE\s+INDUSTRIA/i.test(txt)) {
+      res.tipo_impuesto = "MUNICIPAL";
+    } else if (/I\.?\s*S\.?\s*L\.?\s*R|IMPUESTO\s+SOBRE\s+LA\s+RENTA|DECRETO\s+1\.?808/i.test(txt)) {
+      res.tipo_impuesto = "ISLR";
+    } else {
+      res.tipo_impuesto = "IVA";
+    }
+
+    // 1. Nro comprobante y Fecha comprobante
+    const mSeniat14 = txt.match(/\b(20\d{2}(?:0[1-9]|1[0-2])\d{8})\b/);
+    const mCompExpl = txt.match(/(?:NRO\.?|N[°º]|NUMERO\s+DE)\s*COMPROBANTE\s*[:#-]?\s*([0-9]{4,20})\b/i);
+    if (mSeniat14) {
+      res.nro_comprobante = mSeniat14[1];
+    } else if (mCompExpl && !/^(?:DE|FECHA|PERIODO)$/i.test(mCompExpl[1])) {
+      res.nro_comprobante = mCompExpl[1];
+    }
+
+    const mFechaExpl = txt.match(/(?:1\.\s*FECHA|FECHA\s+DE\s+EMISI[OÓ]N|FECHA\s+COMPROBANTE)\s*[:#-]?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{4})/i);
+    if (mFechaExpl) {
+      res.fecha_comprobante = parseFechaIso(mFechaExpl[1]);
+    }
+
+    // Buscar par (Fecha + Nro Comprobante) en líneas posicionales (típico Municipal y formatos SENIAT en cajas)
+    for (let i = 0; i < lineas.length; i++) {
+      const ln = lineas[i];
+      // Ej: "20251200000067 18/12/2025 12-2025 18/12/2025"
+      const mCajaIva = ln.match(/\b(20\d{12})\s+(\d{1,2}[/-]\d{1,2}[/-]\d{4})\b/);
+      if (mCajaIva) {
+        if (!res.nro_comprobante) res.nro_comprobante = mCajaIva[1];
+        if (!res.fecha_comprobante) res.fecha_comprobante = parseFechaIso(mCajaIva[2]);
+      }
+      // Ej Municipal: "18/09/2026 00004415" cerca de cabecera
+      if (i < 15) {
+        const mParMun = ln.match(/^(\d{1,2}[/-]\d{1,2}[/-]\d{4})\s+(\d{4,14})(?:\s|$)/);
+        if (mParMun && !ln.includes(",")) {
+          if (!res.fecha_comprobante) res.fecha_comprobante = parseFechaIso(mParMun[1]);
+          if (!res.nro_comprobante) res.nro_comprobante = mParMun[2];
+        }
+      }
+    }
+
+    // 2. RIFs (Agente vs Beneficiario)
+    const rifs = [];
+    const reRif = /\b([JVEGP])\s*[-.]?\s*(\d{7,9})\s*[-.]?\s*(\d)\b/gi;
+    let mR;
+    while ((mR = reRif.exec(txt)) !== null) {
+      const norm = `${mR[1].toUpperCase()}-${mR[2].padStart(8, "0")}-${mR[3]}`;
+      if (!rifs.includes(norm)) rifs.push(norm);
+    }
+    const bevalNorm = "J-31159221-0";
+    if (rifs.includes(bevalNorm)) {
+      res.beneficiario_rif = bevalNorm;
+      res.agente_rif = rifs.find((r) => r !== bevalNorm) || "";
+    } else if (rifs.length >= 2) {
+      res.agente_rif = rifs[0];
+      res.beneficiario_rif = rifs[1];
+    } else if (rifs.length === 1) {
+      res.agente_rif = rifs[0];
+    }
+
+    // Nombre del Agente de Retención
+    for (let i = 0; i < lineas.length; i++) {
+      const ln = lineas[i];
+      if (/AGENTE\s+DE\s+RETENCI[OÓ]N/i.test(ln) && !/DIRECCI[OÓ]N/i.test(ln)) {
+        const mInline = ln.match(/RAZ[OÓ]N\s+SOCIAL\s*:\s*(.+)$/i);
+        if (mInline && mInline[1].trim().length > 3) {
+          res.agente_nombre = mInline[1].replace(/\bR\.?I\.?F\.?.*$/i, "").trim();
+          break;
+        }
+        const sig = lineas[i + 1] || "";
+        if (sig && !/DIRECCI[OÓ]N|SUJETO\s+RETENIDO|BENEFICIARIO/i.test(sig)) {
+          const limpio = sig.replace(/\b[JVEGP]\s*[-.]?\s*\d{7,9}\s*[-.]?\s*\d\b/gi, "").replace(/NOMBRE\s+O\s+RAZ[OÓ]N\s+SOCIAL\s*:?/i, "").trim();
+          if (limpio.length > 3) {
+            res.agente_nombre = limpio;
+            break;
+          }
+        }
+      }
+    }
+
+    // 3. Total retenido al pie del PDF
+    for (const ln of lineas) {
+      const mTot = ln.match(/TOTAL\s+(?:IMPUESTO\s+RETENIDO|IVA\s+RETENIDO|RETENIDO|GENERAL)\b.*?(-?\d{1,3}(?:\.\d{3})*,\d{2})/i)
+        || ln.match(/^Totales\b.*?(-?\d{1,3}(?:\.\d{3})*,\d{2})\s*$/i);
+      if (mTot) {
+        res.total_retenido_pdf_bs = Math.abs(parseMontoFlex(mTot[1]));
+      }
+    }
+
+    // 4. Filas de la tabla de documentos (Facturas y Notas de Crédito)
+    for (const ln of lineas) {
+      if (/^(?:Totales|TOTAL|0\.\s*NRO|1\.\s*FECHA|NRO\.?\s*COMPROBANTE)/i.test(ln)) continue;
+      if (/GACETA\s+OFICIAL|PROVIDENCIA\s+ADMINISTRATIVA/i.test(ln)) continue;
+
+      const mFecha = ln.match(/\b(\d{1,2}[/-]\d{1,2}[/-]\d{4})\b/);
+      if (!mFecha) continue;
+
+      // Extraer todos los montos con coma decimal y 2 decimales (ej. 635.955,85 o 0,16 o 1,25%)
+      const matchesDec = [...ln.matchAll(/(-?\d{1,3}(?:\.\d{3})+,\d{2,4}|-?\d+,\d{2,4})(%?)/g)];
+      if (matchesDec.length < 2) continue;
+
+      const montosMoneda = [];
+      let pctExplicito = 0;
+      matchesDec.forEach((m) => {
+        const val = parseMontoFlex(m[1]);
+        const tienePct = m[2] === "%";
+        if (tienePct) {
+          pctExplicito = Math.abs(val);
+        } else if (Math.abs(val - 0.16) < 0.0001 && montosMoneda.length >= 2) {
+          // Alícuota 0,16 en formato decimal (ej. CHEVECARS)
+        } else {
+          montosMoneda.push(val);
+        }
+      });
+      if (montosMoneda.length < 2) continue;
+
+      const fechaFila = parseFechaIso(mFecha[1]);
+      const retRaw = montosMoneda[montosMoneda.length - 1];
+      const retenidoBs = Math.abs(retRaw);
+      if (!(retenidoBs > 0)) continue;
+
+      // Aislar tokens antes del primer monto monetario grande para identificar N° Factura, Control y N° N/C
+      const primerMontoIdx = ln.indexOf(matchesDec[0][0]);
+      const prefijo = (primerMontoIdx > 0 ? ln.slice(0, primerMontoIdx) : ln)
+        .replace(mFecha[0], " ")
+        .replace(/\b\d{2}-\d{5,10}\b/g, " ") // quitar N° de control 00-00350449
+        .replace(/\b0[123]\s*-\s*Reg\b/gi, (m) => ` __TR_${m.replace(/\s+/g, "")}__ `);
+
+      const esTransNc = /__TR_03-Reg__|\bN\/C\b|\bNOTA\s+DE\s+CR|\bNC[-:\s#]?\d+/i.test(ln) || retRaw < 0;
+      const tokensDoc = prefijo
+        .split(/\s+/)
+        .map((t) => t.replace(/^[^A-Z0-9]+|[^A-Z0-9-]+$/gi, ""))
+        .filter((t) => t && !/^__TR_/i.test(t) && t !== "0");
+
+      // Si el primer token es el número de operación corto (1, 2, 3..20) y hay más tokens con dígitos largos, descartar oper
+      if (tokensDoc.length >= 2 && /^\d{1,2}$/.test(tokensDoc[0]) && /\d{4,}/.test(tokensDoc[1])) {
+        tokensDoc.shift();
+      }
+
+      let tipoDoc = esTransNc ? "NC" : "FACTURA";
+      let numFactura = "";
+      let numNc = "";
+
+      if (tokensDoc.length >= 2) {
+        // Si hay dos números de documento distintos en la misma línea (ej. Nota de Crédito + Factura Afectada)
+        const docsLargos = tokensDoc.filter((t) => /\d{3,}/.test(t));
+        if (docsLargos.length >= 2) {
+          tipoDoc = "NC";
+          numNc = docsLargos[0];
+          numFactura = docsLargos[docsLargos.length - 1];
+        } else if (docsLargos.length === 1) {
+          if (tipoDoc === "NC") numNc = docsLargos[0];
+          else numFactura = docsLargos[0];
+        }
+      } else if (tokensDoc.length === 1) {
+        if (tipoDoc === "NC") numNc = tokensDoc[0];
+        else numFactura = tokensDoc[0];
+      }
+
+      // Deducción matemática exacta de Base Imponible y % de Retención
+      let baseBs = 0;
+      let alicuotaIva = 16;
+      let pctRet = pctExplicito || porcentajePorDefectoImpuesto(res.tipo_impuesto);
+
+      const candidatos = montosMoneda.slice(0, -1).map((x) => Math.abs(x)).filter((x) => x > 0);
+      if (res.tipo_impuesto === "IVA") {
+        // Buscar par (Base, IVA) tal que Base * 0.16 ≈ IVA y IVA * (0.75 o 1.0) ≈ retenidoBs
+        let hallado = false;
+        for (const b of candidatos) {
+          for (const iv of candidatos) {
+            if (b <= iv) continue;
+            if (Math.abs(b * 0.16 - iv) <= Math.max(0.15, b * 0.002)) {
+              const ratioRet = iv > 0 ? Math.round((retenidoBs / iv) * 100) : 75;
+              if (ratioRet === 75 || ratioRet === 100 || Math.abs(iv * (ratioRet / 100) - retenidoBs) <= 0.15) {
+                baseBs = b;
+                alicuotaIva = 16;
+                pctRet = (ratioRet === 100) ? 100 : 75;
+                hallado = true;
+                break;
+              }
+            }
+          }
+          if (hallado) break;
+        }
+        if (!hallado && candidatos.length > 0) {
+          baseBs = candidatos.find((b) => Math.abs(b * 0.12 - retenidoBs) <= 0.25) || candidatos[candidatos.length - 1];
+        }
+      } else {
+        // MUNICIPAL o ISLR: Base * (pct / 100) ≈ retenidoBs
+        if (pctExplicito > 0) {
+          const matchBase = candidatos.find((b) => Math.abs(b * (pctExplicito / 100) - retenidoBs) <= 0.25);
+          baseBs = matchBase || candidatos[candidatos.length - 1] || 0;
+          pctRet = pctExplicito;
+        } else {
+          // Buscar entero/decimal común de porcentaje en la línea (ej. 1, 2, 3, 5)
+          baseBs = candidatos[candidatos.length - 1] || 0;
+          if (baseBs > 0) {
+            pctRet = Math.round((retenidoBs / baseBs) * 10000) / 100;
+          }
+        }
+      }
+
+      res.documentos.push({
+        tipo_doc: tipoDoc,
+        numero_factura: numFactura,
+        numero_nc: numNc,
+        fecha_emision: fechaFila,
+        base_bs: baseBs,
+        alicuota_iva: alicuotaIva,
+        porcentaje: pctRet,
+        retenido_bs: retenidoBs,
+      });
+    }
+
+    if (!res.fecha_comprobante && res.documentos[0]?.fecha_emision) {
+      res.fecha_comprobante = res.documentos[0].fecha_emision;
+    }
+    return res;
+  }
+
+  // ---------------- LECTOR MULTIMODAL IA GEMINI VISION ----------------
+  async function analizarComprobanteConGeminiIA(canvases, textoAuxiliar) {
+    const apiKey = obtenerGeminiKey();
+    if (!apiKey) throw new Error("API Key de Gemini no configurada.");
+    const modelo = obtenerGeminiModel() || "gemini-2.5-flash";
+
+    const parts = [];
+    const prompt = `Eres un auditor fiscal experto en Venezuela y en el ERP Softland para la empresa BEVAL (RIF J-31159221-0).
+Analiza la(s) imagen(es) de este comprobante de retención (y el texto auxiliar si existe) y devuelve EXCLUSIVAMENTE un JSON válido con esta estructura exacta:
+{
+  "tipo_impuesto": "IVA" | "MUNICIPAL" | "ISLR",
+  "nro_comprobante": "string exacto respetando ceros a la izquierda",
+  "fecha_comprobante": "YYYY-MM-DD",
+  "agente_nombre": "razón social del cliente agente de retención",
+  "agente_rif": "J-XXXXXXXX-X",
+  "beneficiario_rif": "J-XXXXXXXX-X del sujeto retenido / beneficiario",
+  "total_retenido_pdf_bs": numero_en_bolivares_del_total_retenido,
+  "documentos": [
+    {
+      "tipo_doc": "FACTURA" | "NC",
+      "numero_factura": "número de factura (o número de factura afectada si es NC)",
+      "numero_nc": "número de nota de crédito si tipo_doc es NC, si no cadena vacía",
+      "fecha_emision": "YYYY-MM-DD (fecha de emisión de esa factura o NC)",
+      "base_bs": numero_base_imponible_en_bs,
+      "alicuota_iva": 16,
+      "porcentaje": numero_porcentaje_retencion (ej: 75 o 100 en IVA; 1.25 en Municipal; 1, 2, 3 o 5 en ISLR),
+      "sustraendo_bs": 0,
+      "retenido_bs": numero_positivo_valor_retenido_de_esa_linea_en_bs
+    }
+  ]
+}
+Reglas estrictas:
+- Extrae TODAS las filas de la tabla (aunque sean 10 o más facturas/notas de crédito). No incluyas la fila de Totales como documento.
+- Si una línea tiene Número de Nota de Crédito o es Tipo Trans 03 / NC / valor negativo, pon "tipo_doc": "NC", coloca el número de la nota en "numero_nc" y la factura afectada en "numero_factura", y pon "retenido_bs" como número positivo.
+- Convierte todos los montos con formato venezolano (1.234,56) a número JSON estándar (1234.56).`;
+
+    parts.push({ text: prompt });
+    if (textoAuxiliar && textoAuxiliar.trim()) {
+      parts.push({ text: `Texto digital extraído como apoyo:\n${textoAuxiliar.slice(0, 12000)}` });
+    }
+    for (const c of (canvases || []).slice(0, 4)) {
+      const dataUrl = c.toDataURL("image/jpeg", 0.88);
+      const b64 = dataUrl.split(",")[1];
+      if (b64) {
+        parts.push({ inline_data: { mime_type: "image/jpeg", data: b64 } });
+      }
+    }
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts }],
+        generationConfig: {
+          temperature: 0.0,
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+    if (!resp.ok) {
+      const errTxt = await resp.text().catch(() => "");
+      throw new Error(`Gemini HTTP ${resp.status}: ${errTxt.slice(0, 180)}`);
+    }
+    const json = await resp.json();
+    const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const limpio = rawText.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
+    return JSON.parse(limpio);
+  }
+
+  function aplicarResultadoExtraccionCalc(datos, motorEtiqueta) {
+    if (!datos) return;
+    calcState.conceptoEditadoManual = false;
+    calcState.aplicadasCheck.clear();
+
+    if (datos.tipo_impuesto && ["IVA", "MUNICIPAL", "ISLR"].includes(datos.tipo_impuesto)) {
+      calcState.tipoImpuesto = datos.tipo_impuesto;
+      document.querySelectorAll("#calc-tipo-impuesto .calc-imp-btn").forEach((b) => {
+        b.classList.toggle("activa", b.dataset.imp === datos.tipo_impuesto);
+      });
+      if ($("th-calc-pct")) $("th-calc-pct").textContent = datos.tipo_impuesto === "IVA" ? "% Ret. IVA" : "% Ret.";
+    }
+
+    if ($("calc-nro-comp")) $("calc-nro-comp").value = datos.nro_comprobante || "";
+    if ($("calc-fecha-comp")) $("calc-fecha-comp").value = parseFechaIso(datos.fecha_comprobante || "");
+    if ($("calc-codigo-cliente")) $("calc-codigo-cliente").value = "";
+    if ($("calc-agente-nombre")) $("calc-agente-nombre").value = datos.agente_nombre || "";
+    if ($("calc-agente-rif")) $("calc-agente-rif").value = datos.agente_rif ? normRifCalc(datos.agente_rif) : "";
+    if ($("calc-benef-rif")) $("calc-benef-rif").value = datos.beneficiario_rif ? normRifCalc(datos.beneficiario_rif) : "J-31159221-0";
+    if ($("calc-total-pdf-bs")) {
+      $("calc-total-pdf-bs").value = datos.total_retenido_pdf_bs > 0 ? fmtBs(datos.total_retenido_pdf_bs) : "";
+    }
+
+    const listaDocs = Array.isArray(datos.documentos) && datos.documentos.length > 0
+      ? datos.documentos.map((d) => crearFilaDocCalc({
+          ...d,
+          fecha_emision: parseFechaIso(d.fecha_emision || ""),
+        }))
+      : [crearFilaDocCalc({ tipo_doc: "FACTURA" })];
+
+    calcState.docs = listaDocs;
+
+    const badgeMotor = $("calc-motor-usado");
+    if (badgeMotor) {
+      badgeMotor.hidden = false;
+      badgeMotor.textContent = motorEtiqueta;
+    }
+
+    renderTablaDocsCalc();
+    ejecutarAuditoriaYCalculosCalc();
+  }
+
+  async function procesarArchivoCalculadora(file, forzarSoloIA = false) {
+    if (!file) return;
+    await cargarTasasBcvEnVivo(false);
+
+    calcState.ultimoArchivo = file;
+    if ($("calc-archivo-nombre")) $("calc-archivo-nombre").textContent = file.name || "Imagen pegada";
+    if ($("calc-dropzone")) $("calc-dropzone").hidden = true;
+    if ($("calc-preview-scroll")) $("calc-preview-scroll").hidden = true;
+    if ($("calc-procesando")) $("calc-procesando").hidden = false;
+    if ($("calc-procesando-titulo")) $("calc-procesando-titulo").textContent = "Analizando comprobante...";
+    if ($("calc-procesando-txt")) $("calc-procesando-txt").textContent = "Renderizando páginas y extrayendo tabla de retención...";
+
+    const nombreLower = (file.name || "").toLowerCase();
+    const esPdf = file.type === "application/pdf" || nombreLower.endsWith(".pdf");
+    const paginasCanvas = [];
+    let lineasPos = [];
+    let textoExtraido = "";
+
+    try {
+      if (esPdf && window.pdfjsLib) {
+        const buf = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+        for (let p = 1; p <= pdf.numPages; p++) {
+          const page = await pdf.getPage(p);
+          const content = await page.getTextContent();
+          const lns = reconstruirLineasPosicionalesPdf(content.items);
+          lineasPos.push(...lns);
+
+          const vp = page.getViewport({ scale: 2.0 });
+          const c = document.createElement("canvas");
+          c.width = vp.width;
+          c.height = vp.height;
+          await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+          paginasCanvas.push(c);
+        }
+        textoExtraido = lineasPos.join("\n");
+      } else if (file.type.startsWith("image/") || /\.(png|jpe?g|webp|bmp)$/i.test(nombreLower)) {
+        const imgUrl = URL.createObjectURL(file);
+        const img = await new Promise((res, rej) => {
+          const i = new Image();
+          i.onload = () => res(i);
+          i.onerror = rej;
+          i.src = imgUrl;
+        });
+        const c = document.createElement("canvas");
+        c.width = img.width;
+        c.height = img.height;
+        c.getContext("2d").drawImage(img, 0, 0);
+        URL.revokeObjectURL(imgUrl);
+        paginasCanvas.push(c);
+      }
+
+      // Si no hay texto digital (escaneo/foto) y NO hay llave Gemini, correr OCR óptico Tesseract
+      const tieneGemini = Boolean(obtenerGeminiKey());
+      if (textoExtraido.trim().length < 25 && !tieneGemini && paginasCanvas.length > 0 && window.Tesseract) {
+        for (let idx = 0; idx < paginasCanvas.length; idx++) {
+          if ($("calc-procesando-txt")) {
+            $("calc-procesando-txt").textContent = `Leyendo imagen escaneada con OCR óptico (página ${idx + 1} de ${paginasCanvas.length})...`;
+          }
+          const rOcr = await Tesseract.recognize(paginasCanvas[idx], "spa");
+          if (rOcr?.data?.text) {
+            const nuevas = rOcr.data.text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+            lineasPos.push(...nuevas);
+          }
+        }
+        textoExtraido = lineasPos.join("\n");
+      }
+
+      calcState.paginasCanvas = paginasCanvas;
+      calcState.paginaActual = 0;
+      calcState.zoom = 1.0;
+      calcState.ultimoTextoPosicional = textoExtraido;
+      calcState.ultimasLineasPosicionales = lineasPos;
+
+      if ($("calc-raw-details")) {
+        $("calc-raw-details").hidden = !textoExtraido.trim();
+        if ($("calc-raw-text")) $("calc-raw-text").textContent = textoExtraido;
+      }
+      if ($("btn-calc-reanalizar-ia")) $("btn-calc-reanalizar-ia").hidden = paginasCanvas.length === 0;
+
+      let datosFinales = null;
+      let etiquetaMotor = "Lector Local Posicional";
+
+      if (tieneGemini && (forzarSoloIA || paginasCanvas.length > 0)) {
+        try {
+          if ($("calc-procesando-titulo")) $("calc-procesando-titulo").textContent = "Analizando con IA Gemini Vision...";
+          datosFinales = await analizarComprobanteConGeminiIA(paginasCanvas, textoExtraido);
+          etiquetaMotor = "✦ IA Gemini Vision";
+        } catch (errIa) {
+          console.warn("Aviso lector IA Gemini (usando respaldo local):", errIa);
+          if (forzarSoloIA) aviso(`No se pudo consultar Gemini IA: ${errIa.message}`);
+        }
+      }
+
+      if (!datosFinales) {
+        datosFinales = extraerDatosLocalComprobante(textoExtraido, lineasPos);
+        etiquetaMotor = textoExtraido.trim().length >= 25 ? "Lector Local Posicional" : "Modo Manual (Imagen escaneada)";
+      }
+
+      aplicarResultadoExtraccionCalc(datosFinales, etiquetaMotor);
+      aviso(`Comprobante leído (${datosFinales.tipo_impuesto} · ${datosFinales.documentos?.length || 0} doc.)`);
+    } catch (err) {
+      console.error("Error procesando comprobante en calculadora:", err);
+      aviso("No se pudo procesar el archivo: " + (err.message || err));
+    } finally {
+      if ($("calc-procesando")) $("calc-procesando").hidden = true;
+      renderizarPaginaVisorCalc();
+    }
+  }
+
+  function limpiarModuloCalculadora() {
+    calcState.paginasCanvas = [];
+    calcState.paginaActual = 0;
+    calcState.zoom = 1.0;
+    calcState.ultimoArchivo = null;
+    calcState.conceptoEditadoManual = false;
+    calcState.aplicadasCheck.clear();
+    if ($("calc-file-input")) $("calc-file-input").value = "";
+    if ($("calc-archivo-nombre")) $("calc-archivo-nombre").textContent = "Modo cálculo manual";
+    if ($("calc-motor-usado")) $("calc-motor-usado").hidden = true;
+    if ($("btn-calc-reanalizar-ia")) $("btn-calc-reanalizar-ia").hidden = true;
+    if ($("calc-raw-details")) $("calc-raw-details").hidden = true;
+    if ($("calc-nro-comp")) $("calc-nro-comp").value = "";
+    if ($("calc-fecha-comp")) $("calc-fecha-comp").value = "";
+    if ($("calc-codigo-cliente")) $("calc-codigo-cliente").value = "";
+    if ($("calc-agente-nombre")) $("calc-agente-nombre").value = "";
+    if ($("calc-agente-rif")) $("calc-agente-rif").value = "";
+    if ($("calc-benef-rif")) $("calc-benef-rif").value = C.RIF_EMPRESA || "J-31159221-0";
+    if ($("calc-total-pdf-bs")) $("calc-total-pdf-bs").value = "";
+    if ($("sf-val-concepto")) $("sf-val-concepto").value = "";
+
+    calcState.docs = [crearFilaDocCalc({ tipo_doc: "FACTURA" })];
+    renderizarPaginaVisorCalc();
+    renderTablaDocsCalc();
+    ejecutarAuditoriaYCalculosCalc();
+  }
+
+  async function copiarTextoSoftland(texto, btnEl) {
+    const val = String(texto ?? "").trim();
+    if (!val || val === "—") {
+      aviso("No hay dato para copiar aún");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(val);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = val;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    if (btnEl) {
+      const orig = btnEl.textContent;
+      btnEl.classList.add("copiado-ok");
+      btnEl.textContent = "✓ Copiado";
+      setTimeout(() => {
+        btnEl.classList.remove("copiado-ok");
+        btnEl.textContent = orig;
+      }, 1100);
+    }
+    aviso(`Copiado para Softland: ${val}`);
+  }
+
+  function iniciarModuloCalculadora() {
+    actualizarBadgeEstadoIA();
+    cargarTasasBcvEnVivo(false);
+    if (!calcState.iniciado) {
+      calcState.iniciado = true;
+      if (calcState.docs.length === 0) {
+        calcState.docs = [crearFilaDocCalc({ tipo_doc: "FACTURA" })];
+      }
+      renderTablaDocsCalc();
+      ejecutarAuditoriaYCalculosCalc();
+    } else {
+      ejecutarAuditoriaYCalculosCalc();
+    }
+  }
+
+  // Eventos del Módulo Cálculo Softland
+  $("btn-calc-refrescar-bcv")?.addEventListener("click", async () => {
+    calcState._bcvSyncOk = false;
+    await cargarTasasBcvEnVivo(true);
+    aviso("Tasas BCV sincronizadas en vivo");
+  });
+
+  $("btn-calc-config-ia")?.addEventListener("click", () => {
+    const dr = $("calc-ia-drawer");
+    if (dr) {
+      dr.hidden = !dr.hidden;
+      actualizarBadgeEstadoIA();
+    }
+  });
+
+  $("btn-calc-guardar-ia")?.addEventListener("click", () => {
+    const k = ($("calc-ia-key")?.value || "").trim();
+    const m = $("calc-ia-model")?.value || "gemini-2.5-flash";
+    try {
+      if (k) localStorage.setItem(STORAGE_KEY_GEMINI_API, k);
+      else localStorage.removeItem(STORAGE_KEY_GEMINI_API);
+      localStorage.setItem(STORAGE_KEY_GEMINI_MODEL, m);
+    } catch {}
+    actualizarBadgeEstadoIA();
+    const msg = $("calc-ia-msg");
+    if (msg) {
+      msg.hidden = false;
+      msg.textContent = k ? "✓ API Key de Gemini guardada localmente en este navegador." : "Se desactivó Gemini IA (usando lector local).";
+    }
+    aviso(k ? "Lector IA Gemini activado" : "Lector local activado");
+  });
+
+  $("btn-calc-borrar-ia")?.addEventListener("click", () => {
+    try { localStorage.removeItem(STORAGE_KEY_GEMINI_API); } catch {}
+    if ($("calc-ia-key")) $("calc-ia-key").value = "";
+    actualizarBadgeEstadoIA();
+    if ($("calc-ia-msg")) {
+      $("calc-ia-msg").hidden = false;
+      $("calc-ia-msg").textContent = "API Key eliminada de este navegador.";
+    }
+    aviso("API Key eliminada");
+  });
+
+  $("btn-calc-probar-ia")?.addEventListener("click", async () => {
+    const k = ($("calc-ia-key")?.value || "").trim() || obtenerGeminiKey();
+    const m = $("calc-ia-model")?.value || obtenerGeminiModel();
+    const msg = $("calc-ia-msg");
+    if (!k) {
+      if (msg) { msg.hidden = false; msg.textContent = "Pega primero tu API Key de Google Gemini."; }
+      return;
+    }
+    if (msg) { msg.hidden = false; msg.textContent = "Probando conexión con Gemini..."; }
+    try {
+      const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(k)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contents: [{ parts: [{ text: "Responde solo OK" }] }] }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      try {
+        localStorage.setItem(STORAGE_KEY_GEMINI_API, k);
+        localStorage.setItem(STORAGE_KEY_GEMINI_MODEL, m);
+      } catch {}
+      actualizarBadgeEstadoIA();
+      if (msg) msg.textContent = `✓ Conexión exitosa con ${m}. Listo para leer comprobantes con IA.`;
+    } catch (err) {
+      if (msg) msg.textContent = `✕ No se pudo conectar (${err.message}). Verifica la API Key.`;
+    }
+  });
+
+  $("btn-calc-subir-otro")?.addEventListener("click", () => $("calc-file-input")?.click());
+  $("calc-dropzone")?.addEventListener("click", () => $("calc-file-input")?.click());
+  $("btn-calc-limpiar")?.addEventListener("click", limpiarModuloCalculadora);
+
+  $("calc-file-input")?.addEventListener("change", (e) => {
+    if (e.target.files?.[0]) procesarArchivoCalculadora(e.target.files[0], false);
+  });
+
+  $("calc-dropzone")?.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    $("calc-dropzone")?.classList.add("arrastrando");
+  });
+  $("calc-dropzone")?.addEventListener("dragleave", () => {
+    $("calc-dropzone")?.classList.remove("arrastrando");
+  });
+  $("calc-dropzone")?.addEventListener("drop", (e) => {
+    e.preventDefault();
+    $("calc-dropzone")?.classList.remove("arrastrando");
+    if (e.dataTransfer?.files?.[0]) procesarArchivoCalculadora(e.dataTransfer.files[0], false);
+  });
+
+  // Pegar imagen con Ctrl+V cuando se está en la pestaña Cálculo Softland
+  document.addEventListener("paste", (e) => {
+    if (estado.tabActiva !== "calculadora") return;
+    const items = e.clipboardData?.items || [];
+    for (const it of items) {
+      if (it.type && it.type.startsWith("image/")) {
+        const blob = it.getAsFile();
+        if (blob) {
+          e.preventDefault();
+          procesarArchivoCalculadora(blob, false);
+          return;
+        }
+      }
+    }
+  });
+
+  $("btn-calc-zoom-in")?.addEventListener("click", () => {
+    calcState.zoom = Math.min(2.4, Math.round((calcState.zoom + 0.2) * 10) / 10);
+    renderizarPaginaVisorCalc();
+  });
+  $("btn-calc-zoom-out")?.addEventListener("click", () => {
+    calcState.zoom = Math.max(0.6, Math.round((calcState.zoom - 0.2) * 10) / 10);
+    renderizarPaginaVisorCalc();
+  });
+  $("btn-calc-pag-ant")?.addEventListener("click", () => {
+    if (calcState.paginaActual > 0) {
+      calcState.paginaActual--;
+      renderizarPaginaVisorCalc();
+    }
+  });
+  $("btn-calc-pag-sig")?.addEventListener("click", () => {
+    if (calcState.paginaActual + 1 < calcState.paginasCanvas.length) {
+      calcState.paginaActual++;
+      renderizarPaginaVisorCalc();
+    }
+  });
+  $("btn-calc-reanalizar-ia")?.addEventListener("click", () => {
+    if (!obtenerGeminiKey()) {
+      const dr = $("calc-ia-drawer");
+      if (dr) dr.hidden = false;
+      aviso("Configura primero tu API Key de Gemini para re-leer con IA");
+      return;
+    }
+    if (calcState.ultimoArchivo) procesarArchivoCalculadora(calcState.ultimoArchivo, true);
+  });
+
+  $("calc-tipo-impuesto")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".calc-imp-btn");
+    if (!btn) return;
+    setTipoImpuestoCalc(btn.dataset.imp, true);
+  });
+
+  ["calc-nro-comp", "calc-fecha-comp", "calc-codigo-cliente", "calc-agente-nombre", "calc-agente-rif", "calc-benef-rif", "calc-total-pdf-bs"].forEach((id) => {
+    $(id)?.addEventListener("input", () => ejecutarAuditoriaYCalculosCalc());
+  });
+
+  $("sf-val-concepto")?.addEventListener("input", () => {
+    calcState.conceptoEditadoManual = Boolean(($("sf-val-concepto")?.value || "").trim());
+  });
+
+  $("btn-calc-add-factura")?.addEventListener("click", () => {
+    calcState.docs.push(crearFilaDocCalc({ tipo_doc: "FACTURA" }));
+    renderTablaDocsCalc();
+    ejecutarAuditoriaYCalculosCalc();
+  });
+
+  $("btn-calc-add-nc")?.addEventListener("click", () => {
+    const primeraFac = calcState.docs.find((d) => d.tipo_doc === "FACTURA" && d.numero_factura)?.numero_factura || "";
+    calcState.docs.push(crearFilaDocCalc({ tipo_doc: "NC", numero_factura: primeraFac }));
+    renderTablaDocsCalc();
+    ejecutarAuditoriaYCalculosCalc();
+  });
+
+  // Edición en vivo en la tabla sin perder foco del cursor
+  $("calc-tbody-docs")?.addEventListener("input", (e) => {
+    const inp = e.target;
+    const field = inp?.dataset?.calcField;
+    if (!field || field === "tipo_doc") return;
+    const tr = inp.closest("tr[data-doc-id]");
+    if (!tr) return;
+    const doc = calcState.docs.find((x) => x.id === Number(tr.dataset.docId));
+    if (!doc) return;
+
+    if (field === "numero_factura") {
+      doc.numero_factura = inp.value.trim();
+      // En modo manual: si escribe el N° de factura y aún no puso fecha, autocompletar fecha y cliente desde cartera
+      const fc = buscarFacturaEnCarteraCalc(doc.numero_factura);
+      if (fc && !doc.fecha_emision && fc.fecha_emision && doc.tipo_doc === "FACTURA") {
+        doc.fecha_emision = fc.fecha_emision;
+        const fInput = tr.querySelector('input[data-calc-field="fecha_emision"]');
+        if (fInput) fInput.value = fc.fecha_emision;
+        if (!doc.tasa_manual) {
+          const info = buscarTasaBcvPorFecha(doc.fecha_emision);
+          doc.tasa_bcv = info.tasa;
+          doc.tasa_exacta = info.exacta;
+          doc.fecha_tasa_usada = info.fechaTasa;
+          const tInput = tr.querySelector('input[data-calc-field="tasa_bcv"]');
+          if (tInput) tInput.value = info.tasa > 0 ? fmtDot4(info.tasa) : "";
+        }
+      }
+    } else if (field === "numero_nc") {
+      doc.numero_nc = inp.value.trim();
+    } else if (field === "fecha_emision") {
+      doc.fecha_emision = inp.value;
+      doc.tasa_manual = false;
+      const info = buscarTasaBcvPorFecha(doc.fecha_emision);
+      doc.tasa_bcv = info.tasa;
+      doc.tasa_exacta = info.exacta;
+      doc.fecha_tasa_usada = info.fechaTasa;
+      const tInput = tr.querySelector('input[data-calc-field="tasa_bcv"]');
+      if (tInput) tInput.value = info.tasa > 0 ? fmtDot4(info.tasa) : "";
+    } else if (field === "tasa_bcv") {
+      doc.tasa_bcv = Math.abs(parseMontoFlex(inp.value));
+      doc.tasa_manual = inp.value.trim() !== "";
+    } else if (field === "base_bs") {
+      doc.base_bs = Math.abs(parseMontoFlex(inp.value));
+    } else if (field === "porcentaje") {
+      doc.porcentaje = Math.abs(parseMontoFlex(inp.value));
+    } else if (field === "retenido_bs") {
+      doc.retenido_bs = Math.abs(parseMontoFlex(inp.value));
+    }
+    ejecutarAuditoriaYCalculosCalc();
+  });
+
+  $("calc-tbody-docs")?.addEventListener("change", (e) => {
+    const el = e.target;
+    if (el?.dataset?.calcField === "tipo_doc") {
+      const tr = el.closest("tr[data-doc-id]");
+      const doc = calcState.docs.find((x) => x.id === Number(tr?.dataset?.docId));
+      if (doc) {
+        doc.tipo_doc = el.value === "NC" ? "NC" : "FACTURA";
+        renderTablaDocsCalc();
+        ejecutarAuditoriaYCalculosCalc();
+      }
+    }
+  });
+
+  $("calc-tbody-docs")?.addEventListener("click", (e) => {
+    const btnDel = e.target.closest("[data-calc-del]");
+    if (btnDel) {
+      const id = Number(btnDel.dataset.calcDel);
+      calcState.docs = calcState.docs.filter((x) => x.id !== id);
+      if (calcState.docs.length === 0) calcState.docs.push(crearFilaDocCalc({ tipo_doc: "FACTURA" }));
+      renderTablaDocsCalc();
+      ejecutarAuditoriaYCalculosCalc();
+      return;
+    }
+    const btnEq = e.target.closest("[data-calc-autoret]");
+    if (btnEq) {
+      const id = Number(btnEq.dataset.calcAutoret);
+      const doc = calcState.docs.find((x) => x.id === id);
+      if (doc) {
+        if (!(doc.base_bs > 0)) {
+          aviso("Ingresa primero la Base Imponible (Bs.) para calcular la retención");
+          return;
+        }
+        doc.retenido_bs = calcularRetenidoTeoricoBs(doc, calcState.tipoImpuesto);
+        renderTablaDocsCalc();
+        ejecutarAuditoriaYCalculosCalc();
+      }
+      return;
+    }
+    const pillUsd = e.target.closest("[data-role='usd-pill']");
+    if (pillUsd) {
+      copiarTextoSoftland(pillUsd.dataset.copyRaw, pillUsd);
+    }
+  });
+
+  // Botón de auto-corrección de fecha desde auditoría
+  $("calc-audit-lista")?.addEventListener("click", (e) => {
+    const btnFix = e.target.closest("[data-fix-fecha-id]");
+    if (!btnFix) return;
+    const id = Number(btnFix.dataset.fixFechaId);
+    const nuevaFecha = btnFix.dataset.fixFecha;
+    const doc = calcState.docs.find((x) => x.id === id);
+    if (doc && nuevaFecha) {
+      doc.fecha_emision = nuevaFecha;
+      doc.tasa_manual = false;
+      const info = buscarTasaBcvPorFecha(nuevaFecha);
+      doc.tasa_bcv = info.tasa;
+      doc.tasa_exacta = info.exacta;
+      doc.fecha_tasa_usada = info.fechaTasa;
+      renderTablaDocsCalc();
+      ejecutarAuditoriaYCalculosCalc();
+      aviso(`Fecha actualizada a ${fecha(nuevaFecha)} (Tasa BCV: ${fmtDot4(info.tasa)})`);
+    }
+  });
+
+  // Botones de copiado de las tarjetas Softland y lista de Aplicación
+  $("tab-calculadora")?.addEventListener("click", (e) => {
+    const btnTile = e.target.closest("[data-sf-copy]");
+    if (btnTile) {
+      const el = $(btnTile.dataset.sfCopy);
+      if (el) copiarTextoSoftland(el.textContent, btnTile);
+      return;
+    }
+    const btnInp = e.target.closest("[data-sf-copy-input]");
+    if (btnInp) {
+      const inp = $(btnInp.dataset.sfCopyInput);
+      if (inp) copiarTextoSoftland(inp.value, btnInp);
+      return;
+    }
+    const btnTxt = e.target.closest("[data-copy-text]");
+    if (btnTxt) {
+      copiarTextoSoftland(btnTxt.dataset.copyText, btnTxt);
+      return;
+    }
+  });
+
+  $("calc-aplicacion-lista")?.addEventListener("change", (e) => {
+    const chk = e.target.closest("[data-apli-check]");
+    if (!chk) return;
+    const num = chk.dataset.apliCheck;
+    if (chk.checked) calcState.aplicadasCheck.add(num);
+    else calcState.aplicadasCheck.delete(num);
+    chk.closest(".calc-apli-row")?.classList.toggle("aplicada", chk.checked);
   });
 
   iniciar().catch((err) => {

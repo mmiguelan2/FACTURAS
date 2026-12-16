@@ -168,6 +168,11 @@
         <span class="sb-txt">Papelera</span>
         <span class="tab-badge badge-papelera" id="badge-papelera">0</span>
       </button>
+      <button data-tab="calculadora" class="solo-admin" data-titulo="Cálculo y Auditoría Softland" data-atajo="6">
+        <svg viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2.5"/><path d="M8 6h8"/><path d="M8 10h2M14 10h2M8 14h2M14 14h2M8 18h8"/></svg>
+        <span class="sb-txt">Cálculo Softland</span>
+        <span class="tab-badge badge-ia-nav">IA</span>
+      </button>
     </nav>
 
     <div class="sb-seccion">Herramientas</div>
@@ -598,6 +603,269 @@
           </thead>
           <tbody></tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- ==============================================
+         TAB 6: CÁLCULO Y AUDITORÍA DE COMPROBANTES PARA SOFTLAND
+         ============================================== -->
+    <section class="tab solo-admin" id="tab-calculadora" hidden>
+      <!-- Barra superior de estado BCV, configuración IA y acciones rápidas -->
+      <div class="calc-topbar">
+        <div class="calc-topbar-izq">
+          <span class="calc-pill-status" id="calc-bcv-status" title="Conectado a la hoja maestra BCV!A:B en vivo">
+            <i class="calc-dot ok"></i>
+            <span id="calc-bcv-txt">Tasas BCV: sincronizando...</span>
+          </span>
+          <button type="button" class="btn btn-sm" id="btn-calc-refrescar-bcv" title="Actualizar histórico de tasas BCV ahora">↻ Tasas BCV</button>
+          <span class="calc-pill-status" id="calc-ia-status">
+            <i class="calc-dot" id="calc-ia-dot"></i>
+            <span id="calc-ia-txt">Lector: Local Inteligente</span>
+          </span>
+          <button type="button" class="btn btn-sm" id="btn-calc-config-ia" title="Configurar llave privada de Gemini Vision para máxima precisión en fotos y tablas">⚙ Lector IA (Gemini)</button>
+        </div>
+        <div class="calc-topbar-der">
+          <button type="button" class="btn primario" id="btn-calc-subir-otro">Subir Comprobante (PDF / Imagen)</button>
+          <button type="button" class="btn" id="btn-calc-limpiar" title="Limpiar visor y dejar tabla lista para cálculo manual">Limpiar / Manual</button>
+        </div>
+      </div>
+
+      <!-- Panel desplegable para configurar API Key privada de Gemini en localStorage -->
+      <div id="calc-ia-drawer" class="calc-ia-drawer" hidden>
+        <div class="calc-ia-drawer-info">
+          <strong>Lector IA con Visión (Google Gemini)</strong>
+          <p>Activa lectura multimodal de alta precisión para fotos de WhatsApp, escaneos torcidos, comprobantes de 10+ facturas y Notas de Crédito. Tu API Key se guarda <b>únicamente en este navegador</b> (nunca se sube a GitHub).</p>
+        </div>
+        <div class="calc-ia-drawer-Controles">
+          <input type="password" id="calc-ia-key" class="input-moderno" placeholder="Pega tu Gemini API Key (AIza...)" autocomplete="off">
+          <select id="calc-ia-model" class="input-moderno">
+            <option value="gemini-2.5-flash">Gemini 2.5 Flash (Recomendado · Alta precisión)</option>
+            <option value="gemini-2.0-flash">Gemini 2.0 Flash (Rápido)</option>
+          </select>
+          <button type="button" class="btn primario" id="btn-calc-guardar-ia">Guardar IA</button>
+          <button type="button" class="btn" id="btn-calc-probar-ia">Probar</button>
+          <button type="button" class="btn" id="btn-calc-borrar-ia">Quitar</button>
+        </div>
+        <div id="calc-ia-msg" class="calc-ia-msg" hidden></div>
+      </div>
+
+      <!-- Espacio dividido: Visor Izquierda + Auditoría / Tabla / Softland Derecha -->
+      <div class="calc-grid">
+        <!-- COLUMNA IZQUIERDA: VISOR DEL COMPROBANTE -->
+        <aside class="calc-visor-panel">
+          <div class="calc-visor-bar">
+            <div class="calc-visor-meta">
+              <strong id="calc-archivo-nombre">Sin documento cargado</strong>
+              <span class="calc-motor-badge" id="calc-motor-usado" hidden>—</span>
+            </div>
+            <div class="calc-visor-controles">
+              <div id="calc-pag-wrap" class="calc-pag-wrap" hidden>
+                <button type="button" class="btn-visor-ico" id="btn-calc-pag-ant" title="Página anterior">‹</button>
+                <span id="calc-pag-lbl">1 / 1</span>
+                <button type="button" class="btn-visor-ico" id="btn-calc-pag-sig" title="Página siguiente">›</button>
+              </div>
+              <button type="button" class="btn-visor-ico" id="btn-calc-zoom-out" title="Alejar">−</button>
+              <span id="calc-zoom-lbl" class="calc-zoom-lbl">100%</span>
+              <button type="button" class="btn-visor-ico" id="btn-calc-zoom-in" title="Acercar">+</button>
+              <button type="button" class="btn btn-sm" id="btn-calc-reanalizar-ia" title="Volver a analizar documento con IA" hidden>✦ Re-leer IA</button>
+            </div>
+          </div>
+
+          <input type="file" id="calc-file-input" accept=".pdf,image/*" hidden>
+
+          <div id="calc-dropzone" class="calc-dropzone" tabindex="0">
+            <div class="calc-drop-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6M9.5 14.5L12 12l2.5 2.5"/></svg>
+            </div>
+            <h4>Arrastra el comprobante aquí o haz clic para seleccionarlo</h4>
+            <p>Acepta PDF digital, PDF escaneado o imagen (JPG/PNG). También puedes pegar una captura directo con <kbd>Ctrl</kbd>+<kbd>V</kbd>.</p>
+            <small>¿Solo necesitas calcular rápido? Escribe directo las facturas y montos en la tabla de la derecha.</small>
+          </div>
+
+          <div id="calc-procesando" class="calc-procesando" hidden>
+            <div class="calc-spinner"></div>
+            <strong id="calc-procesando-titulo">Analizando comprobante...</strong>
+            <p id="calc-procesando-txt">Extrayendo tipo de impuesto, facturas, notas de crédito y montos.</p>
+          </div>
+
+          <div id="calc-preview-scroll" class="calc-preview-scroll" hidden>
+            <canvas id="calc-preview-canvas"></canvas>
+          </div>
+
+          <details id="calc-raw-details" class="calc-raw-details" hidden>
+            <summary>Ver texto extraído del documento (auditoría de lectura)</summary>
+            <pre id="calc-raw-text"></pre>
+          </details>
+        </aside>
+
+        <!-- COLUMNA DERECHA: CLASIFICACIÓN, AUDITORÍA, TABLA MULTILÍNEA Y COPIADO SOFTLAND -->
+        <div class="calc-datos-panel">
+          <!-- 1. Clasificación del Impuesto y Cabecera -->
+          <div class="calc-card">
+            <div class="calc-card-head">
+              <span class="calc-step-tag">1 · Tipo de Retención y Datos del Comprobante</span>
+              <div class="calc-impuestos-switch" id="calc-tipo-impuesto" role="radiogroup" aria-label="Tipo de retención">
+                <button type="button" class="calc-imp-btn activa" data-imp="IVA">IVA</button>
+                <button type="button" class="calc-imp-btn" data-imp="MUNICIPAL">Impuesto Municipal</button>
+                <button type="button" class="calc-imp-btn" data-imp="ISLR">ISLR</button>
+              </div>
+            </div>
+
+            <div class="calc-cabecera-grid">
+              <label>N° Comprobante
+                <input type="text" id="calc-nro-comp" class="input-moderno" placeholder="Ej: 00004440 o 20261000005645">
+              </label>
+              <label>Fecha Comprobante (UDF)
+                <input type="date" id="calc-fecha-comp" class="input-moderno">
+              </label>
+              <label>Código Softland Cliente
+                <input type="text" id="calc-codigo-cliente" class="input-moderno" placeholder="Ej: 01-61-257 (auto)">
+              </label>
+              <label class="span-2">Agente de Retención (Cliente)
+                <input type="text" id="calc-agente-nombre" class="input-moderno" placeholder="Razón social del cliente">
+              </label>
+              <label>RIF Cliente
+                <input type="text" id="calc-agente-rif" class="input-moderno" placeholder="J-00000000-0">
+              </label>
+              <label>RIF Beneficiario (Beval)
+                <input type="text" id="calc-benef-rif" class="input-moderno" value="J-31159221-0">
+              </label>
+              <label>Total Retenido en PDF (Bs.)
+                <input type="text" id="calc-total-pdf-bs" class="input-moderno" placeholder="Para validar suma del PDF">
+              </label>
+            </div>
+          </div>
+
+          <!-- 2. Semáforo de Auditoría Automática ("¿Todo está acorde?") -->
+          <div id="calc-auditoria-box" class="calc-audit-box neutro">
+            <div class="calc-audit-head">
+              <strong id="calc-audit-titulo">Auditoría de Comprobante y Fechas</strong>
+              <span id="calc-audit-badge" class="calc-audit-pill">Esperando datos</span>
+            </div>
+            <ul id="calc-audit-lista" class="calc-audit-lista">
+              <li>Sube un comprobante o agrega facturas abajo para validar cálculos, tasas BCV a fecha de factura y cruce con cartera.</li>
+            </ul>
+          </div>
+
+          <!-- 3. Tabla Multilínea (Facturas + Notas de Crédito, 1 a 10+ documentos) -->
+          <div class="calc-card">
+            <div class="calc-card-head">
+              <div>
+                <span class="calc-step-tag">2 · Documentos Afectados (Cálculo siempre a Fecha de Emisión de la Factura)</span>
+                <small class="calc-sub-hint" id="calc-docs-resumen">0 documentos</small>
+              </div>
+              <div class="calc-docs-btns">
+                <button type="button" class="btn btn-sm" id="btn-calc-add-factura">+ Factura</button>
+                <button type="button" class="btn btn-sm calc-btn-nc" id="btn-calc-add-nc">+ Nota de Crédito (N/C)</button>
+              </div>
+            </div>
+
+            <div class="tabla-wrap calc-tabla-wrap">
+              <table class="calc-tabla" id="calc-tabla-docs">
+                <thead>
+                  <tr>
+                    <th style="width: 10%;">Tipo</th>
+                    <th style="width: 14%;">N° Fact/NC</th>
+                    <th style="width: 16%;">Fecha Fact.</th>
+                    <th class="num" style="width: 11%;">Tasa BCV</th>
+                    <th class="num" style="width: 13%;">Base (Bs.)</th>
+                    <th class="num" style="width: 8%;" id="th-calc-pct">% Ret.</th>
+                    <th class="num" style="width: 15%;">Retenido Bs.</th>
+                    <th class="num" style="width: 10%;">Monto ($)</th>
+                    <th style="width: 3%;"></th>
+                  </tr>
+                </thead>
+                <tbody id="calc-tbody-docs"></tbody>
+              </table>
+            </div>
+
+            <div class="calc-totales-strip">
+              <div class="calc-tot-item">
+                <span>Facturas (+)</span>
+                <strong id="calc-tot-fac">$0,00 <small>(Bs. 0,00)</small></strong>
+              </div>
+              <div class="calc-tot-item calc-tot-nc" id="calc-tot-nc-box">
+                <span>Notas de Crédito (−)</span>
+                <strong id="calc-tot-nc">$0,00 <small>(Bs. 0,00)</small></strong>
+              </div>
+              <div class="calc-tot-item calc-tot-neto">
+                <span>Total Neto Retenido</span>
+                <strong id="calc-tot-neto">$0,00 <small>(Bs. 0,00)</small></strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. Panel "Listo para Copiar y Pegar en Softland" -->
+          <div class="calc-card calc-softland-card">
+            <div class="calc-softland-head">
+              <div>
+                <span class="calc-step-tag">3 · Listo para Copiar y Pegar en Softland (1 clic)</span>
+                <div id="calc-softland-ruta" class="calc-softland-ruta credito">
+                  Pestaña <strong>Crédito</strong> &rarr; Tipo Doc: <strong>Otro Crédito</strong> &bull; Subtipo: <strong>Retención I.V.A.</strong>
+                </div>
+              </div>
+            </div>
+
+            <div class="calc-copy-grid">
+              <div class="calc-copy-tile">
+                <span class="calc-copy-lbl">Cliente Softland</span>
+                <div class="calc-copy-row">
+                  <code id="sf-val-cliente">—</code>
+                  <button type="button" class="btn-sf-copy" data-sf-copy="sf-val-cliente">Copiar</button>
+                </div>
+              </div>
+
+              <div class="calc-copy-tile span-2">
+                <span class="calc-copy-lbl">Concepto (Comprobante / Factura)</span>
+                <div class="calc-copy-row">
+                  <input type="text" id="sf-val-concepto" class="calc-sf-input" value="" placeholder="00004440 / 03399078">
+                  <button type="button" class="btn-sf-copy" data-sf-copy-input="sf-val-concepto">Copiar</button>
+                </div>
+              </div>
+
+              <div class="calc-copy-tile destacado">
+                <span class="calc-copy-lbl">Monto Documento ($)</span>
+                <div class="calc-copy-row">
+                  <code id="sf-val-monto">0.00</code>
+                  <button type="button" class="btn-sf-copy primario" data-sf-copy="sf-val-monto">Copiar $</button>
+                </div>
+              </div>
+
+              <div class="calc-copy-tile destacado">
+                <span class="calc-copy-lbl">Tasa para el Documento</span>
+                <div class="calc-copy-row">
+                  <code id="sf-val-tasa">0.0000</code>
+                  <button type="button" class="btn-sf-copy primario" data-sf-copy="sf-val-tasa">Copiar Tasa</button>
+                </div>
+              </div>
+
+              <div class="calc-copy-tile">
+                <span class="calc-copy-lbl">UDF · Fecha Retención</span>
+                <div class="calc-copy-row">
+                  <code id="sf-val-fecha-ret">—</code>
+                  <button type="button" class="btn-sf-copy" data-sf-copy="sf-val-fecha-ret">Copiar</button>
+                </div>
+              </div>
+
+              <div class="calc-copy-tile">
+                <span class="calc-copy-lbl">UDF · N° Comprobante Retención</span>
+                <div class="calc-copy-row">
+                  <code id="sf-val-nro-comp">—</code>
+                  <button type="button" class="btn-sf-copy" data-sf-copy="sf-val-nro-comp">Copiar</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Desglose de Aplicación factura por factura (neto cuando hay Factura + N/C o 10 facturas) -->
+            <div id="calc-aplicacion-wrap" class="calc-aplicacion-wrap" hidden>
+              <div class="calc-aplicacion-head">
+                <strong>Aplicación en Softland por Factura</strong>
+                <small id="calc-aplicacion-nota">Marca cada factura a medida que la apliques en la ventana "Aplicación" de Softland.</small>
+              </div>
+              <div class="calc-aplicacion-lista" id="calc-aplicacion-lista"></div>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   </main>
