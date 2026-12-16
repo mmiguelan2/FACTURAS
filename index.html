@@ -688,10 +688,9 @@
         <!-- Filtros y cola de correos -->
         <div class="calc-mail-toolbar">
           <div class="calc-mail-filtros" id="calc-mail-filtros">
-            <button type="button" class="calc-mail-ftab activa" data-mail-filtro="pendientes">Pendientes</button>
-            <button type="button" class="calc-mail-ftab" data-mail-filtro="todos">Todos</button>
-            <button type="button" class="calc-mail-ftab" data-mail-filtro="procesados">Procesados</button>
-            <button type="button" class="calc-mail-ftab" data-mail-filtro="rechazados">Rechazados</button>
+            <button type="button" class="calc-mail-ftab activa" data-mail-filtro="recibidos">Recibidos (No leídos)</button>
+            <button type="button" class="calc-mail-ftab" data-mail-filtro="todos">Todos Recibidos</button>
+            <button type="button" class="calc-mail-ftab" data-mail-filtro="descartados">Descartados</button>
           </div>
           <input type="search" id="calc-mail-buscar" class="input-moderno calc-mail-buscar" placeholder="Buscar remitente, asunto o factura...">
           <span id="calc-mail-conteo" class="calc-mail-conteo">0 correos</span>
@@ -717,6 +716,7 @@
           <button type="button" class="btn btn-sm" id="btn-mail-sig" title="Siguiente correo">Siguiente →</button>
           <button type="button" class="btn btn-sm calc-btn-aprobar" id="btn-mail-aprobar">✓ Aprobar y responder</button>
           <button type="button" class="btn btn-sm calc-btn-rechazar" id="btn-mail-rechazar">✕ Rechazar y responder</button>
+          <button type="button" class="btn btn-sm" id="btn-mail-descartar" title="Ocultar este correo para no verlo más (sin responder nada)">🗑 Descartar</button>
           <button type="button" class="btn btn-sm" id="btn-mail-cerrar-activo" title="Desvincular correo actual">×</button>
         </div>
       </div>

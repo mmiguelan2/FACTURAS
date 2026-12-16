@@ -9893,6 +9893,7 @@ Reglas estrictas:
   const STORAGE_KEY_MAIL_URL = "beval_calc_mail_webapp_url_v1";
   const STORAGE_KEY_MAIL_TOKEN = "beval_calc_mail_token_v1";
   const STORAGE_KEY_MAIL_NOTAS = "beval_calc_mail_notas_rapidas_v1";
+  const STORAGE_KEY_MAIL_DESCARTADOS = "beval_calc_mail_descartados_v1";
 
   const NOTAS_RAPIDAS_DEFAULT = {
     aprobado: [
@@ -9912,14 +9913,60 @@ Reglas estrictas:
 
   const mailState = {
     cuenta: "retenciones@beval.biz",
-    filtro: "pendientes",
+    filtro: "recibidos",
     busqueda: "",
     items: [],
+    descartados: new Set(),
     activoIdx: -1,
     activoAdjIdx: 0,
     cargando: false,
     modalModo: "aprobado", // "aprobado" | "rechazado"
   };
+
+  function cargarDescartadosMail() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(STORAGE_KEY_MAIL_DESCARTADOS) || "[]");
+      mailState.descartados = new Set(Array.isArray(arr) ? arr : []);
+    } catch {
+      mailState.descartados = new Set();
+    }
+  }
+  cargarDescartadosMail();
+
+  function guardarDescartadosMail() {
+    try {
+      localStorage.setItem(STORAGE_KEY_MAIL_DESCARTADOS, JSON.stringify([...mailState.descartados]));
+    } catch {}
+  }
+
+  function descartarCorreoSinResponder(idx) {
+    const item = mailState.items[idx];
+    if (!item) return;
+    mailState.descartados.add(item.threadId);
+    guardarDescartadosMail();
+    const eraActivo = idx === mailState.activoIdx;
+    if (eraActivo) {
+      const sig = mailState.items.findIndex((x, i) => i > idx && !mailState.descartados.has(x.threadId) && (x.adjuntos || []).length > 0);
+      if (sig >= 0) {
+        abrirCorreoEnCalculadora(sig, 0);
+      } else {
+        mailState.activoIdx = -1;
+        renderBarraCorreoActivo();
+      }
+    }
+    actualizarBadgeCorreoCalc();
+    renderListaCorreosCalc();
+    aviso(`Correo descartado (no se envió ninguna respuesta): ${item.subject}`);
+  }
+
+  function restaurarCorreoDescartado(threadId) {
+    if (!threadId) return;
+    mailState.descartados.delete(threadId);
+    guardarDescartadosMail();
+    actualizarBadgeCorreoCalc();
+    renderListaCorreosCalc();
+    aviso("Correo restaurado a Recibidos");
+  }
 
   function obtenerMailConfig() {
     try {
@@ -9971,9 +10018,9 @@ Reglas estrictas:
       } else if (mailState.cargando) {
         txt.textContent = "Correo: cargando...";
       } else {
-        const pend = mailState.items.filter((x) => x.estado === "pendiente").length;
+        const visibles = mailState.items.filter((x) => !mailState.descartados.has(x.threadId) && (x.adjuntos || []).length > 0).length;
         txt.textContent = mailState.items.length > 0
-          ? `${mailState.cuenta} · ${pend} pend.`
+          ? `${mailState.cuenta} · ${visibles} recib.`
           : `${mailState.cuenta} · Conectado`;
       }
     }
@@ -10024,9 +10071,17 @@ Reglas estrictas:
     if (!cont) return;
 
     const q = normalizarTexto(mailState.busqueda || "").toLowerCase();
+    const verDescartados = mailState.filtro === "descartados";
     const filtrados = mailState.items
       .map((item, origIdx) => ({ item, origIdx }))
       .filter(({ item }) => {
+        const estaDesc = mailState.descartados.has(item.threadId);
+        if (verDescartados) {
+          if (!estaDesc) return false;
+        } else {
+          if (estaDesc) return false;
+          if (!item.adjuntos || item.adjuntos.length === 0) return false;
+        }
         if (!q) return true;
         const blob = normalizarTexto(`${item.from} ${item.subject} ${item.snippet} ${(item.adjuntos || []).map((a) => a.name).join(" ")}`).toLowerCase();
         return blob.includes(q);
@@ -10040,14 +10095,17 @@ Reglas estrictas:
     }
 
     if (filtrados.length === 0) {
-      cont.innerHTML = `<div class="calc-mail-vacio">No hay correos en la vista <b>${esc(mailState.filtro)}</b>${q ? ` para "${esc(mailState.busqueda)}"` : ""}.</div>`;
+      cont.innerHTML = `<div class="calc-mail-vacio">No hay correos en <b>${verDescartados ? "Descartados" : "Recibidos"}</b>${q ? ` para "${esc(mailState.busqueda)}"` : ""}.</div>`;
       return;
     }
 
     cont.innerHTML = filtrados.map(({ item, origIdx }) => {
       const activo = origIdx === mailState.activoIdx;
       const nAdj = (item.adjuntos || []).length;
-      const etqEstado = item.estado === "aprobado" ? "✓ Procesado" : (item.estado === "rechazado" ? "✕ Rechazado" : "Pendiente");
+      const etqEstado = item.isUnread ? "No leído" : (item.estado === "aprobado" ? "✓ Procesado" : (item.estado === "rechazado" ? "✕ Rechazado" : "Leído"));
+      const btnAccion = verDescartados
+        ? `<button type="button" class="btn btn-sm" data-mail-restaurar="${esc(item.threadId)}" title="Volver a mostrar en Recibidos">Restaurar</button>`
+        : `<button type="button" class="btn btn-sm" data-mail-descartar-idx="${origIdx}" title="Descartar sin responder (no volver a ver)">✕ Descartar</button>`;
       return `<div class="calc-mail-item ${activo ? "activo" : ""}" data-mail-idx="${origIdx}">
         <div class="calc-mail-item-main">
           <div class="calc-mail-item-top">
@@ -10059,7 +10117,8 @@ Reglas estrictas:
         </div>
         <div class="calc-mail-item-der">
           <span class="calc-mail-badge">📎 ${nAdj} adj.</span>
-          <span class="calc-mail-badge ${esc(item.estado)}">${etqEstado}</span>
+          <span class="calc-mail-badge ${item.isUnread ? "pendiente" : esc(item.estado)}">${etqEstado}</span>
+          ${btnAccion}
         </div>
       </div>`;
     }).join("");
@@ -10113,13 +10172,17 @@ Reglas estrictas:
     actualizarBadgeCorreoCalc();
     renderListaCorreosCalc();
     try {
-      const res = await mailFetchApi({ action: "listar", filtro: mailState.filtro });
+      const apiPayload = mailState.filtro === "recibidos"
+        ? { action: "listar", filtro: "todos", q: "is:unread" }
+        : { action: "listar", filtro: "todos" };
+      const res = await mailFetchApi(apiPayload);
       if (res.correo) mailState.cuenta = res.correo;
       mailState.items = Array.isArray(res.items) ? res.items : [];
       mailState.activoIdx = -1;
       mailState.activoAdjIdx = 0;
       renderBarraCorreoActivo();
-      aviso(`Bandeja actualizada: ${mailState.items.length} correo(s)`);
+      const vis = mailState.items.filter((x) => !mailState.descartados.has(x.threadId) && (x.adjuntos || []).length > 0).length;
+      aviso(`Recibidos actualizados: ${vis} correo(s) con adjuntos`);
     } catch (err) {
       aviso("Error cargando bandeja: " + (err.message || err));
       if ($("calc-mail-lista")) {
@@ -10403,9 +10466,25 @@ Reglas estrictas:
   });
 
   $("calc-mail-lista")?.addEventListener("click", (e) => {
+    const btnDesc = e.target.closest("[data-mail-descartar-idx]");
+    if (btnDesc) {
+      e.stopPropagation();
+      descartarCorreoSinResponder(Number(btnDesc.dataset.mailDescartarIdx));
+      return;
+    }
+    const btnRest = e.target.closest("[data-mail-restaurar]");
+    if (btnRest) {
+      e.stopPropagation();
+      restaurarCorreoDescartado(btnRest.dataset.mailRestaurar);
+      return;
+    }
     const row = e.target.closest("[data-mail-idx]");
     if (!row) return;
     abrirCorreoEnCalculadora(Number(row.dataset.mailIdx), 0);
+  });
+
+  $("btn-mail-descartar")?.addEventListener("click", () => {
+    if (mailState.activoIdx >= 0) descartarCorreoSinResponder(mailState.activoIdx);
   });
 
   $("calc-mail-adjuntos-pills")?.addEventListener("click", (e) => {
