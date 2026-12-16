@@ -7718,6 +7718,8 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     paginasCanvas: [],
     paginaActual: 0,
     zoom: 1.0,
+    rotacion: 0,
+    visorAmpliado: false,
     ultimoArchivo: null,
     ultimoTextoPosicional: "",
     ultimasLineasPosicionales: [],
@@ -7776,11 +7778,34 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     return clean;
   }
 
+  const GEMINI_MODEL_DEFAULT = "gemini-3.5-flash";
+  const GEMINI_MODELOS_FALLBACK = [
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-latest",
+  ];
+  const GEMINI_MODELOS_RETIRADOS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite", "gemini-3.8-flash"];
+
   function obtenerGeminiKey() {
     try { return (localStorage.getItem(STORAGE_KEY_GEMINI_API) || "").trim(); } catch { return ""; }
   }
   function obtenerGeminiModel() {
-    try { return (localStorage.getItem(STORAGE_KEY_GEMINI_MODEL) || "gemini-2.5-flash").trim(); } catch { return "gemini-2.5-flash"; }
+    try {
+      const m = (localStorage.getItem(STORAGE_KEY_GEMINI_MODEL) || "").trim();
+      if (!m || GEMINI_MODELOS_RETIRADOS.includes(m)) return GEMINI_MODEL_DEFAULT;
+      return m;
+    } catch { return GEMINI_MODEL_DEFAULT; }
+  }
+
+  function normPeriodoFiscalCalc(v) {
+    const raw = String(v || "").trim();
+    if (!raw) return "";
+    const mYm = raw.match(/^(20\d{2})[-\/\s]?(0[1-9]|1[0-2])$/);
+    if (mYm) return `${mYm[1]}${mYm[2]}`;
+    const mMy = raw.match(/^(0[1-9]|1[0-2])[-\/\s]?(20\d{2})$/);
+    if (mMy) return `${mMy[2]}${mMy[1]}`;
+    return raw.replace(/\D/g, "").slice(0, 8);
   }
 
   function actualizarBadgeEstadoIA() {
@@ -7953,11 +7978,14 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       numero_nc: String(parcial.numero_nc || "").trim(),
       numero_control: String(parcial.numero_control || "").trim(),
       fecha_emision: fechaEm,
+      fecha_doc_original: parcial.fecha_doc_original || fechaEm,
+      fecha_heredada_factura: Boolean(parcial.fecha_heredada_factura),
       tasa_bcv: tasaInicial,
       tasa_manual: Boolean(parcial.tasa_manual),
       tasa_exacta: parcial.tasa_bcv > 0 ? true : infoTasa.exacta,
       fecha_tasa_usada: infoTasa.fechaTasa || fechaEm,
       monto_total_bs: Math.abs(Number(parcial.monto_total_bs) || 0),
+      iva_causado_bs: Math.abs(Number(parcial.iva_causado_bs) || 0),
       base_bs: Math.abs(Number(parcial.base_bs) || 0),
       alicuota_iva: Number(parcial.alicuota_iva) > 0 ? Number(parcial.alicuota_iva) : 16,
       porcentaje: parcial.porcentaje !== undefined && parcial.porcentaje !== null && Number(parcial.porcentaje) > 0
@@ -7966,6 +7994,82 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       sustraendo_bs: Math.abs(Number(parcial.sustraendo_bs) || 0),
       retenido_bs: Math.abs(Number(parcial.retenido_bs) || 0),
     };
+  }
+
+  // Las Notas de Crédito siempre usan la fecha (y tasa) de la factura afectada, no la fecha de la N/C
+  function sincronizarFechasYTasasNotasCredito(actualizarDom = true) {
+    const mapaFacturas = new Map();
+    calcState.docs.forEach((d) => {
+      if (d.tipo_doc === "FACTURA" && d.numero_factura) {
+        const k = normNumDocCalc(d.numero_factura);
+        if (k && d.fecha_emision) mapaFacturas.set(k, d);
+      }
+    });
+    const unicaFactura = calcState.docs.filter((d) => d.tipo_doc === "FACTURA");
+    const tbody = $("calc-tbody-docs");
+
+    calcState.docs.forEach((d) => {
+      if (d.tipo_doc !== "NC") return;
+      let fechaFact = "";
+      let tasaDeFact = 0;
+      let tasaManualDeFact = false;
+
+      const kAfec = normNumDocCalc(d.numero_factura);
+      const matchMismoComp = kAfec ? mapaFacturas.get(kAfec) : (unicaFactura.length === 1 ? unicaFactura[0] : null);
+      if (matchMismoComp && matchMismoComp.fecha_emision) {
+        if (!d.numero_factura && matchMismoComp.numero_factura) {
+          d.numero_factura = matchMismoComp.numero_factura;
+        }
+        fechaFact = matchMismoComp.fecha_emision;
+        if (matchMismoComp.tasa_manual && matchMismoComp.tasa_bcv > 0) {
+          tasaDeFact = matchMismoComp.tasa_bcv;
+          tasaManualDeFact = true;
+        }
+      } else if (kAfec) {
+        const fc = buscarFacturaEnCarteraCalc(d.numero_factura);
+        if (fc && fc.fecha_emision) {
+          fechaFact = fc.fecha_emision;
+        }
+      }
+
+      if (fechaFact) {
+        d.fecha_emision = fechaFact;
+        d.fecha_heredada_factura = true;
+        if (!d.tasa_manual) {
+          if (tasaManualDeFact && tasaDeFact > 0) {
+            d.tasa_bcv = tasaDeFact;
+            d.tasa_exacta = true;
+            d.fecha_tasa_usada = fechaFact;
+          } else {
+            const info = buscarTasaBcvPorFecha(fechaFact);
+            d.tasa_bcv = info.tasa;
+            d.tasa_exacta = info.exacta;
+            d.fecha_tasa_usada = info.fechaTasa || fechaFact;
+          }
+        }
+      } else {
+        d.fecha_heredada_factura = false;
+      }
+
+      if (actualizarDom && tbody) {
+        const tr = tbody.querySelector(`tr[data-doc-id="${d.id}"]`);
+        if (tr) {
+          const inpFac = tr.querySelector('input[data-calc-field="numero_factura"]');
+          if (inpFac && document.activeElement !== inpFac && inpFac.value !== d.numero_factura) {
+            inpFac.value = d.numero_factura;
+          }
+          const inpF = tr.querySelector('input[data-calc-field="fecha_emision"]');
+          if (inpF && document.activeElement !== inpF && inpF.value !== d.fecha_emision) {
+            inpF.value = d.fecha_emision;
+          }
+          const inpT = tr.querySelector('input[data-calc-field="tasa_bcv"]');
+          if (inpT && document.activeElement !== inpT) {
+            const targetTasa = d.tasa_bcv > 0 ? fmtDot4(d.tasa_bcv) : "";
+            if (inpT.value !== targetTasa) inpT.value = targetTasa;
+          }
+        }
+      }
+    });
   }
 
   function calcularRetenidoTeoricoBs(doc, tipoImp) {
@@ -8022,7 +8126,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         ? `<input type="text" class="calc-inp-cell" data-calc-field="numero_nc" value="${esc(d.numero_nc)}" placeholder="N° Nota Crédito">
            <div class="calc-nc-sub">
              <span>Afecta Fact:</span>
-             <input type="text" class="calc-inp-cell" data-calc-field="numero_factura" value="${esc(d.numero_factura)}" placeholder="N° Factura (opc.)">
+             <input type="text" class="calc-inp-cell" data-calc-field="numero_factura" value="${esc(d.numero_factura)}" placeholder="N° Factura (oblig.)">
            </div>`
         : `<input type="text" class="calc-inp-cell" data-calc-field="numero_factura" value="${esc(d.numero_factura)}" placeholder="Ej: 03399078">
            <small class="calc-cell-note" data-role="cartera-note"></small>`;
@@ -8145,10 +8249,28 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
       const fechaNote = tr.querySelector('[data-role="fecha-note"]');
       if (fechaNote) {
-        if (facCartera && facCartera.fecha_emision && d.fecha_emision && facCartera.fecha_emision !== d.fecha_emision && !esNc) {
+        if (esNc) {
+          if (!d.numero_factura) {
+            fechaNote.className = "calc-cell-note err";
+            fechaNote.textContent = "Falta Factura afectada";
+            fechaNote.title = "Toda Nota de Crédito debe relacionarse a una factura";
+          } else if (d.fecha_heredada_factura && d.fecha_doc_original && d.fecha_doc_original !== d.fecha_emision) {
+            fechaNote.className = "calc-cell-note ok";
+            fechaNote.textContent = `✓ De Fact. ${d.numero_factura}`;
+            fechaNote.title = `Se usa la fecha de la factura ${d.numero_factura} (${fecha(d.fecha_emision)}), ignorando la fecha de la N/C en PDF (${fecha(d.fecha_doc_original)})`;
+          } else if (d.fecha_heredada_factura) {
+            fechaNote.className = "calc-cell-note ok";
+            fechaNote.textContent = `✓ De Fact. ${d.numero_factura}`;
+            fechaNote.title = `Calculado con fecha real de la factura ${d.numero_factura}`;
+          } else {
+            fechaNote.className = "calc-cell-note warn";
+            fechaNote.textContent = "Usa fecha factura";
+            fechaNote.title = "Ingresa la fecha de emisión de la factura afectada";
+          }
+        } else if (facCartera && facCartera.fecha_emision && d.fecha_emision && facCartera.fecha_emision !== d.fecha_emision) {
           fechaNote.className = "calc-cell-note err";
           fechaNote.textContent = `Cartera: ${fecha(facCartera.fecha_emision)}`;
-        } else if (facCartera && facCartera.fecha_emision && d.fecha_emision === facCartera.fecha_emision && !esNc) {
+        } else if (facCartera && facCartera.fecha_emision && d.fecha_emision === facCartera.fecha_emision) {
           fechaNote.className = "calc-cell-note ok";
           fechaNote.textContent = "✓ Fecha coincide";
         } else {
@@ -8180,6 +8302,8 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
     const nroComp = ($("calc-nro-comp")?.value || "").trim();
     const fechaComp = ($("calc-fecha-comp")?.value || "").trim();
+    const periodoFiscalRaw = ($("calc-periodo-fiscal")?.value || "").trim();
+    const periodoFiscalNorm = normPeriodoFiscalCalc(periodoFiscalRaw);
     const rifBenef = ($("calc-benef-rif")?.value || "").trim();
     const totalPdfStr = ($("calc-total-pdf-bs")?.value || "").trim();
     const totalPdfBs = totalPdfStr ? Math.abs(parseMontoFlex(totalPdfStr)) : 0;
@@ -8350,6 +8474,53 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
     const hallazgos = []; // { nivel: "ok"|"warn"|"err", html: string }
 
+    // 0. Validación estricta de N° de Comprobante (máximo 14 dígitos SENIAT, prefijo AAAAMM vs Fecha Comprobante y Período)
+    const compSoloDig = nroComp.replace(/\D/g, "");
+    const fechaCompYm = /^\d{4}-\d{2}-\d{2}$/.test(fechaComp) ? (fechaComp.slice(0, 4) + fechaComp.slice(5, 7)) : "";
+
+    if (nroComp) {
+      if (compSoloDig.length > 14) {
+        hallazgos.push({
+          nivel: "err",
+          html: `<strong>N° Comprobante inválido (${compSoloDig.length} dígitos):</strong> "${esc(nroComp)}" supera los <strong>14 dígitos</strong> permitidos por el SENIAT (AAAAMM + 8 dígitos). El comprobante está errado.`
+        });
+      } else if (calcState.tipoImpuesto === "IVA") {
+        if (compSoloDig.length !== 14) {
+          hallazgos.push({
+            nivel: "err",
+            html: `<strong>N° Comprobante de IVA incompleto (${compSoloDig.length} dígitos):</strong> "${esc(nroComp)}" debe tener exactamente <strong>14 dígitos</strong> (AAAAMM + 8 dígitos correlativos).`
+          });
+        } else {
+          const prefYm = compSoloDig.slice(0, 6);
+          const prefAnio = Number(prefYm.slice(0, 4));
+          const prefMes = Number(prefYm.slice(4, 6));
+          if (prefAnio < 2000 || prefAnio > 2099 || prefMes < 1 || prefMes > 12) {
+            hallazgos.push({
+              nivel: "err",
+              html: `<strong>Prefijo de N° Comprobante inválido ("${esc(prefYm)}"):</strong> en IVA los primeros 6 dígitos deben indicar Año y Mes válidos (<code>AAAAMM</code>, ej. <code>202610</code>).`
+            });
+          } else if (fechaCompYm && prefYm !== fechaCompYm) {
+            hallazgos.push({
+              nivel: "err",
+              html: `<strong>N° Comprobante no coincide con Fecha del Comprobante:</strong> el N° indica período <strong>${prefYm.slice(4, 6)}/${prefYm.slice(0, 4)}</strong>, pero la Fecha del Comprobante es <strong>${fecha(fechaComp)}</strong>.`
+            });
+          } else if (fechaCompYm && prefYm === fechaCompYm) {
+            hallazgos.push({
+              nivel: "ok",
+              html: `N° Comprobante válido (<strong>14 dígitos</strong>) y período <code>${prefYm}</code> coincide con Fecha del Comprobante.`
+            });
+          }
+        }
+      }
+    }
+
+    if (periodoFiscalNorm && fechaCompYm && periodoFiscalNorm.length === 6 && periodoFiscalNorm !== fechaCompYm) {
+      hallazgos.push({
+        nivel: "err",
+        html: `<strong>Período Fiscal no coincide con la fecha:</strong> Período Fiscal indica <strong>${periodoFiscalNorm.slice(4, 6)}/${periodoFiscalNorm.slice(0, 4)}</strong> pero la Fecha del Comprobante es <strong>${fecha(fechaComp)}</strong>.`
+      });
+    }
+
     // 1. Validar RIF Beneficiario (BEVAL J-31159221-0)
     const rifBenefDig = rifBenef.replace(/[^0-9]/g, "");
     const rifBevalDig = (C.RIF_EMPRESA || "J-31159221-0").replace(/[^0-9]/g, "");
@@ -8358,6 +8529,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         nivel: "err",
         html: `El RIF del beneficiario en el comprobante (<strong>${esc(rifBenef)}</strong>) NO coincide con BEVAL (<strong>${esc(C.RIF_EMPRESA || "J-31159221-0")}</strong>). Verifica que el comprobante no sea de otra empresa.`
       });
+      if ($("calc-extra-details")) $("calc-extra-details").open = true;
     } else {
       hallazgos.push({
         nivel: "ok",
@@ -8365,24 +8537,55 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       });
     }
 
-    // 2. Validar Notas de Crédito presentes
+    // 2. Validar Notas de Crédito presentes (siempre relacionadas a una factura y usando la fecha de la factura)
     if (ncRows.length > 0) {
+      ncRows.forEach((nc, idx) => {
+        const etqNc = nc.numero_nc || `#${idx + 1}`;
+        if (!nc.numero_factura) {
+          hallazgos.push({
+            nivel: "err",
+            html: `<strong>Nota de Crédito ${esc(etqNc)} sin factura relacionada:</strong> toda N/C debe indicar obligatoriamente su <strong>N° de Factura Afectada</strong> para calcular con la fecha real de la factura.`
+          });
+        } else if (nc.fecha_heredada_factura && nc.fecha_emision) {
+          const notaOrig = nc.fecha_doc_original && nc.fecha_doc_original !== nc.fecha_emision
+            ? ` (en el comprobante la N/C dice ${fecha(nc.fecha_doc_original)}, se ignora y se usa la de la factura)`
+            : "";
+          hallazgos.push({
+            nivel: "ok",
+            html: `N/C <strong>${esc(etqNc)}</strong> vinculada a Factura <strong>${esc(nc.numero_factura)}</strong>: tasa calculada con la <strong>fecha real de la factura (${fecha(nc.fecha_emision)} · ${fmtDot4(nc.tasa_bcv)})</strong>${notaOrig}.`
+          });
+        }
+      });
+
       const detalleNcs = ncRows.map((nc) => `N/C <strong>${esc(nc.numero_nc || "S/N")}</strong>${nc.numero_factura ? ` (afecta Fact. ${esc(nc.numero_factura)})` : ""}: −Bs. ${fmtBs(nc.retenido_bs)} (−$${fmtDot2(nc.tasa_bcv > 0 ? nc.retenido_bs / nc.tasa_bcv : 0)})`).join("; ");
       hallazgos.push({
         nivel: "warn",
         html: esSoloNcODebito
-          ? `<strong>Nota de Crédito detectada sola:</strong> ${detalleNcs}. En Softland debe cargarse en <strong>Débito &rarr; Otro Débito (${esc(subtipo)})</strong>.`
-          : `<strong>Nota de Crédito incluida junto con factura:</strong> ${detalleNcs}. Se descontó automáticamente para aplicar el neto (<strong>$${fmtDot2(montoAbsUsd)}</strong>) a la factura.`
+          ? `<strong>Nota de Crédito sola:</strong> ${detalleNcs}. En Softland debe cargarse en <strong>Débito &rarr; Otro Débito (${esc(subtipo)})</strong> usando la tasa de la fecha de la factura afectada.`
+          : `<strong>Nota de Crédito incluida con factura:</strong> ${detalleNcs}. Se descontó automáticamente para aplicar el neto (<strong>$${fmtDot2(montoAbsUsd)}</strong>) a la factura.`
       });
     }
 
-    // 3. Validar cada renglón: matemática Base × %, tasa BCV, fechas y cruce con cartera
+    // 3. Validar cada renglón: matemática Base × %, IVA causado, Total compra, tasa BCV, duplicados, fechas y cruce con cartera
     let filasMatematicaOk = 0;
     let filasConBase = 0;
+    const facturasVistas = new Map();
     calcState.docs.forEach((d, idx) => {
       const etqFila = d.tipo_doc === "NC"
         ? `N/C ${d.numero_nc || `#${idx + 1}`}`
         : `Factura ${d.numero_factura || `#${idx + 1}`}`;
+
+      if (d.tipo_doc === "FACTURA" && d.numero_factura) {
+        const kDup = normNumDocCalc(d.numero_factura);
+        if (kDup && facturasVistas.has(kDup)) {
+          hallazgos.push({
+            nivel: "err",
+            html: `<strong>Factura duplicada en el comprobante:</strong> la factura <strong>${esc(d.numero_factura)}</strong> aparece repetida en más de una línea.`
+          });
+        } else if (kDup) {
+          facturasVistas.set(kDup, idx + 1);
+        }
+      }
 
       if (d.retenido_bs > 0 && !(d.tasa_bcv > 0)) {
         hallazgos.push({
@@ -8395,7 +8598,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         filasConBase++;
         const esperado = calcularRetenidoTeoricoBs(d, calcState.tipoImpuesto);
         const diff = Math.abs(esperado - d.retenido_bs);
-        if (diff <= 0.08) {
+        if (diff <= 0.03) {
           filasMatematicaOk++;
         } else {
           // Detectar error típico: aplicaron el % sobre el monto total con IVA (Base * 1.16)
@@ -8408,12 +8611,34 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
             html: `${esc(etqFila)}: discrepancia en cálculo del comprobante. Con Base Bs. ${fmtBs(d.base_bs)} al ${d.porcentaje}% corresponde <strong>Bs. ${fmtBs(esperado)}</strong>, pero indica <strong>Bs. ${fmtBs(d.retenido_bs)}</strong> (dif. Bs. ${fmtBs(diff)})${pistaTotal}.`
           });
         }
+
+        if (calcState.tipoImpuesto === "IVA") {
+          const alic = Number(d.alicuota_iva) > 0 ? Number(d.alicuota_iva) : 16;
+          const ivaEsp = Math.round(d.base_bs * (alic / 100) * 100) / 100;
+          if (d.iva_causado_bs > 0 && Math.abs(ivaEsp - d.iva_causado_bs) > 0.05) {
+            hallazgos.push({
+              nivel: "err",
+              html: `${esc(etqFila)}: el <strong>IVA Causado</strong> del documento (Bs. ${fmtBs(d.iva_causado_bs)}) NO coincide con Base &times; ${alic}% (<strong>Bs. ${fmtBs(ivaEsp)}</strong>).`
+            });
+          }
+          if (d.monto_total_bs > 0 && (d.base_bs + ivaEsp) > (d.monto_total_bs + 0.15)) {
+            hallazgos.push({
+              nivel: "err",
+              html: `${esc(etqFila)}: Base + IVA (Bs. ${fmtBs(d.base_bs + ivaEsp)}) supera el Total de la factura (Bs. ${fmtBs(d.monto_total_bs)}).`
+            });
+          }
+        }
       }
 
       if (fechaComp && d.fecha_emision && fechaComp < d.fecha_emision) {
         hallazgos.push({
           nivel: "err",
           html: `${esc(etqFila)}: la fecha del comprobante (${fecha(fechaComp)}) es <strong>anterior</strong> a la fecha de emisión del documento (${fecha(d.fecha_emision)}).`
+        });
+      } else if (d.tipo_doc === "FACTURA" && calcState.tipoImpuesto === "IVA" && fechaComp && d.fecha_emision && fechaComp.slice(0, 7) !== d.fecha_emision.slice(0, 7)) {
+        hallazgos.push({
+          nivel: "warn",
+          html: `${esc(etqFila)}: factura emitida en <strong>${fecha(d.fecha_emision)}</strong> y retenida en otro mes (<strong>${fecha(fechaComp)}</strong>) — cálculo realizado correctamente con la tasa de la fecha de factura.`
         });
       }
 
@@ -8530,13 +8755,21 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
     const srcCanvas = calcState.paginasCanvas[calcState.paginaActual];
     if (canvas && srcCanvas) {
-      canvas.width = srcCanvas.width;
-      canvas.height = srcCanvas.height;
+      const rot = ((calcState.rotacion || 0) % 360 + 360) % 360;
+      const rot90 = rot === 90 || rot === 270;
+      const w = rot90 ? srcCanvas.height : srcCanvas.width;
+      const h = rot90 ? srcCanvas.width : srcCanvas.height;
+      canvas.width = w;
+      canvas.height = h;
       canvas.style.width = `${Math.round(calcState.zoom * 100)}%`;
       canvas.style.height = "auto";
       const ctx = canvas.getContext("2d");
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(srcCanvas, 0, 0);
+      ctx.save();
+      ctx.clearRect(0, 0, w, h);
+      ctx.translate(w / 2, h / 2);
+      ctx.rotate((rot * Math.PI) / 180);
+      ctx.drawImage(srcCanvas, -srcCanvas.width / 2, -srcCanvas.height / 2);
+      ctx.restore();
     }
   }
 
@@ -8571,6 +8804,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       tipo_impuesto: "IVA",
       nro_comprobante: "",
       fecha_comprobante: "",
+      periodo_fiscal: "",
       agente_nombre: "",
       agente_rif: "",
       beneficiario_rif: "J-31159221-0",
@@ -8587,13 +8821,21 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       res.tipo_impuesto = "IVA";
     }
 
-    // 1. Nro comprobante y Fecha comprobante
-    const mSeniat14 = txt.match(/\b(20\d{2}(?:0[1-9]|1[0-2])\d{8})\b/);
-    const mCompExpl = txt.match(/(?:NRO\.?|N[°º]|NUMERO\s+DE)\s*COMPROBANTE\s*[:#-]?\s*([0-9]{4,20})\b/i);
-    if (mSeniat14) {
-      res.nro_comprobante = mSeniat14[1];
-    } else if (mCompExpl && !/^(?:DE|FECHA|PERIODO)$/i.test(mCompExpl[1])) {
+    // 1. Nro comprobante, Período Fiscal y Fecha comprobante (captura incluso si trae >14 dígitos errados)
+    const mCompExpl = txt.match(/(?:0\.\s*)?(?:NRO\.?|N[°º]|NUMERO\s+DE)\s*COMPROBANTE\s*[:#-]?\s*([0-9]{4,24})\b/i);
+    const mSeniatLargo = txt.match(/\b(20\d{2}(?:0[1-9]|1[0-2])\d{8,14})\b/);
+    if (mCompExpl && !/^(?:DE|FECHA|PERIODO)$/i.test(mCompExpl[1])) {
       res.nro_comprobante = mCompExpl[1];
+    } else if (mSeniatLargo) {
+      res.nro_comprobante = mSeniatLargo[1];
+    }
+
+    const mPer = txt.match(/(?:4\.\s*)?PERIODO\s+FISCAL\s*[:#-]?\s*((?:20\d{2}[-\/]?(?:0[1-9]|1[0-2]))|(?:(?:0[1-9]|1[0-2])[-\/]?20\d{2}))/i);
+    const mPerAnoMes = txt.match(/A[ÑN]O\s*:\s*(20\d{2})\s*MES\s*:\s*(0?[1-9]|1[0-2])\b/i);
+    if (mPer) {
+      res.periodo_fiscal = normPeriodoFiscalCalc(mPer[1]);
+    } else if (mPerAnoMes) {
+      res.periodo_fiscal = `${mPerAnoMes[1]}${mPerAnoMes[2].padStart(2, "0")}`;
     }
 
     const mFechaExpl = txt.match(/(?:1\.\s*FECHA|FECHA\s+DE\s+EMISI[OÓ]N|FECHA\s+COMPROBANTE)\s*[:#-]?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{4})/i);
@@ -8605,7 +8847,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     for (let i = 0; i < lineas.length; i++) {
       const ln = lineas[i];
       // Ej: "20251200000067 18/12/2025 12-2025 18/12/2025"
-      const mCajaIva = ln.match(/\b(20\d{12})\s+(\d{1,2}[/-]\d{1,2}[/-]\d{4})\b/);
+      const mCajaIva = ln.match(/\b(20\d{12,18})\s+(\d{1,2}[/-]\d{1,2}[/-]\d{4})\b/);
       if (mCajaIva) {
         if (!res.nro_comprobante) res.nro_comprobante = mCajaIva[1];
         if (!res.fecha_comprobante) res.fecha_comprobante = parseFechaIso(mCajaIva[2]);
@@ -8800,18 +9042,41 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
   }
 
   // ---------------- LECTOR MULTIMODAL IA GEMINI VISION ----------------
+  function prepararImagenParaGemini(srcCanvas, rotacion = 0) {
+    const rot = ((rotacion || 0) % 360 + 360) % 360;
+    const rot90 = rot === 90 || rot === 270;
+    const origW = rot90 ? srcCanvas.height : srcCanvas.width;
+    const origH = rot90 ? srcCanvas.width : srcCanvas.height;
+    const maxDim = 1850;
+    const escala = Math.min(1, maxDim / Math.max(origW, origH, 1));
+    const w = Math.max(1, Math.round(origW * escala));
+    const h = Math.max(1, Math.round(origH * escala));
+    const tmp = document.createElement("canvas");
+    tmp.width = w;
+    tmp.height = h;
+    const ctx = tmp.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate((rot * Math.PI) / 180);
+    ctx.drawImage(srcCanvas, (-srcCanvas.width * escala) / 2, (-srcCanvas.height * escala) / 2, srcCanvas.width * escala, srcCanvas.height * escala);
+    return tmp.toDataURL("image/jpeg", 0.90).split(",")[1];
+  }
+
   async function analizarComprobanteConGeminiIA(canvases, textoAuxiliar) {
     const apiKey = obtenerGeminiKey();
     if (!apiKey) throw new Error("API Key de Gemini no configurada.");
-    const modelo = obtenerGeminiModel() || "gemini-2.5-flash";
+    const modeloPrincipal = obtenerGeminiModel() || GEMINI_MODEL_DEFAULT;
+    const candidatos = [...new Set([modeloPrincipal, ...GEMINI_MODELOS_FALLBACK])];
 
     const parts = [];
     const prompt = `Eres un auditor fiscal experto en Venezuela y en el ERP Softland para la empresa BEVAL (RIF J-31159221-0).
 Analiza la(s) imagen(es) de este comprobante de retención (y el texto auxiliar si existe) y devuelve EXCLUSIVAMENTE un JSON válido con esta estructura exacta:
 {
   "tipo_impuesto": "IVA" | "MUNICIPAL" | "ISLR",
-  "nro_comprobante": "string exacto respetando ceros a la izquierda",
+  "nro_comprobante": "string EXACTO tal como aparece impreso respetando ceros y cantidad de dígitos aunque tenga más de 14 dígitos",
   "fecha_comprobante": "YYYY-MM-DD",
+  "periodo_fiscal": "AAAAMM (ej: 202610, o vacío si no aparece)",
   "agente_nombre": "razón social del cliente agente de retención",
   "agente_rif": "J-XXXXXXXX-X",
   "beneficiario_rif": "J-XXXXXXXX-X del sujeto retenido / beneficiario",
@@ -8822,8 +9087,10 @@ Analiza la(s) imagen(es) de este comprobante de retención (y el texto auxiliar 
       "numero_factura": "número de factura (o número de factura afectada si es NC)",
       "numero_nc": "número de nota de crédito si tipo_doc es NC, si no cadena vacía",
       "fecha_emision": "YYYY-MM-DD (fecha de emisión de esa factura o NC)",
+      "monto_total_bs": numero_total_compra_con_iva_o_0,
       "base_bs": numero_base_imponible_en_bs,
       "alicuota_iva": 16,
+      "iva_causado_bs": numero_impuesto_iva_causado_o_0,
       "porcentaje": numero_porcentaje_retencion (ej: 75 o 100 en IVA; 1.25 en Municipal; 1, 2, 3 o 5 en ISLR),
       "sustraendo_bs": 0,
       "retenido_bs": numero_positivo_valor_retenido_de_esa_linea_en_bs
@@ -8832,6 +9099,7 @@ Analiza la(s) imagen(es) de este comprobante de retención (y el texto auxiliar 
 }
 Reglas estrictas:
 - Extrae TODAS las filas de la tabla (aunque sean 10 o más facturas/notas de crédito). No incluyas la fila de Totales como documento.
+- NO corrijas errores del documento: transcribe exactamente los números, fechas, bases y montos impresos para que el auditor pueda detectar discrepancias.
 - Si una línea tiene Número de Nota de Crédito o es Tipo Trans 03 / NC / valor negativo, pon "tipo_doc": "NC", coloca el número de la nota en "numero_nc" y la factura afectada en "numero_factura", y pon "retenido_bs" como número positivo.
 - Convierte todos los montos con formato venezolano (1.234,56) a número JSON estándar (1234.56).`;
 
@@ -8840,33 +9108,56 @@ Reglas estrictas:
       parts.push({ text: `Texto digital extraído como apoyo:\n${textoAuxiliar.slice(0, 12000)}` });
     }
     for (const c of (canvases || []).slice(0, 4)) {
-      const dataUrl = c.toDataURL("image/jpeg", 0.88);
-      const b64 = dataUrl.split(",")[1];
+      const b64 = prepararImagenParaGemini(c, calcState.rotacion);
       if (b64) {
         parts.push({ inline_data: { mime_type: "image/jpeg", data: b64 } });
       }
     }
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const resp = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: {
-          temperature: 0.0,
-          responseMimeType: "application/json",
-        },
-      }),
-    });
-    if (!resp.ok) {
-      const errTxt = await resp.text().catch(() => "");
-      throw new Error(`Gemini HTTP ${resp.status}: ${errTxt.slice(0, 180)}`);
+    let ultimoError = null;
+    for (const modelo of candidatos) {
+      if ($("calc-procesando-txt")) {
+        $("calc-procesando-txt").textContent = `Leyendo imagen con ${modelo}...`;
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 35000);
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const resp = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig: {
+              temperature: 0.0,
+              responseMimeType: "application/json",
+            },
+          }),
+        });
+        clearTimeout(timer);
+        if (!resp.ok) {
+          const errTxt = await resp.text().catch(() => "");
+          ultimoError = new Error(`${modelo} HTTP ${resp.status}: ${errTxt.slice(0, 140)}`);
+          if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+            throw ultimoError; // Llave inválida: no reintentar otros modelos
+          }
+          continue; // 404 / 429 / 503 -> probar siguiente modelo
+        }
+        const json = await resp.json();
+        const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+        const limpio = rawText.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
+        const parsed = JSON.parse(limpio);
+        return { datos: parsed, modeloUsado: modelo };
+      } catch (err) {
+        clearTimeout(timer);
+        ultimoError = err;
+        if (String(err?.message || "").includes("HTTP 400") || String(err?.message || "").includes("HTTP 401") || String(err?.message || "").includes("HTTP 403")) {
+          throw err;
+        }
+      }
     }
-    const json = await resp.json();
-    const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    const limpio = rawText.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
-    return JSON.parse(limpio);
+    throw ultimoError || new Error("Ningún modelo de Gemini respondió.");
   }
 
   function aplicarResultadoExtraccionCalc(datos, motorEtiqueta) {
@@ -8884,6 +9175,7 @@ Reglas estrictas:
 
     if ($("calc-nro-comp")) $("calc-nro-comp").value = datos.nro_comprobante || "";
     if ($("calc-fecha-comp")) $("calc-fecha-comp").value = parseFechaIso(datos.fecha_comprobante || "");
+    if ($("calc-periodo-fiscal")) $("calc-periodo-fiscal").value = normPeriodoFiscalCalc(datos.periodo_fiscal || "");
     if ($("calc-codigo-cliente")) $("calc-codigo-cliente").value = "";
     if ($("calc-agente-nombre")) $("calc-agente-nombre").value = datos.agente_nombre || "";
     if ($("calc-agente-rif")) $("calc-agente-rif").value = datos.agente_rif ? normRifCalc(datos.agente_rif) : "";
@@ -8893,13 +9185,18 @@ Reglas estrictas:
     }
 
     const listaDocs = Array.isArray(datos.documentos) && datos.documentos.length > 0
-      ? datos.documentos.map((d) => crearFilaDocCalc({
-          ...d,
-          fecha_emision: parseFechaIso(d.fecha_emision || ""),
-        }))
+      ? datos.documentos.map((d) => {
+          const fIso = parseFechaIso(d.fecha_emision || "");
+          return crearFilaDocCalc({
+            ...d,
+            fecha_emision: fIso,
+            fecha_doc_original: fIso,
+          });
+        })
       : [crearFilaDocCalc({ tipo_doc: "FACTURA" })];
 
     calcState.docs = listaDocs;
+    sincronizarFechasYTasasNotasCredito(false);
 
     const badgeMotor = $("calc-motor-usado");
     if (badgeMotor) {
@@ -8916,6 +9213,7 @@ Reglas estrictas:
     await cargarTasasBcvEnVivo(false);
 
     calcState.ultimoArchivo = file;
+    calcState.rotacion = 0;
     if ($("calc-archivo-nombre")) $("calc-archivo-nombre").textContent = file.name || "Imagen pegada";
     if ($("calc-dropzone")) $("calc-dropzone").hidden = true;
     if ($("calc-preview-scroll")) $("calc-preview-scroll").hidden = true;
@@ -8963,12 +9261,33 @@ Reglas estrictas:
         paginasCanvas.push(c);
       }
 
-      // Si no hay texto digital (escaneo/foto) y NO hay llave Gemini, correr OCR óptico Tesseract
+      calcState.paginasCanvas = paginasCanvas;
+      calcState.paginaActual = 0;
+      calcState.zoom = 1.0;
+
       const tieneGemini = Boolean(obtenerGeminiKey());
-      if (textoExtraido.trim().length < 25 && !tieneGemini && paginasCanvas.length > 0 && window.Tesseract) {
+      let datosFinales = null;
+      let etiquetaMotor = "Lector Local Posicional";
+      let errorIaMensaje = "";
+
+      if (tieneGemini && (forzarSoloIA || paginasCanvas.length > 0)) {
+        try {
+          if ($("calc-procesando-titulo")) $("calc-procesando-titulo").textContent = "Analizando con IA Gemini Vision...";
+          const resIa = await analizarComprobanteConGeminiIA(paginasCanvas, textoExtraido);
+          datosFinales = resIa.datos;
+          etiquetaMotor = `✦ IA ${resIa.modeloUsado}`;
+        } catch (errIa) {
+          errorIaMensaje = errIa?.message || String(errIa);
+          console.warn("Aviso lector IA Gemini (usando respaldo OCR/local):", errIa);
+        }
+      }
+
+      // Si no se resolvió con Gemini y no hay texto digital (foto JPG o PDF escaneado), correr OCR Tesseract como respaldo
+      if (!datosFinales && textoExtraido.trim().length < 25 && paginasCanvas.length > 0 && window.Tesseract) {
         for (let idx = 0; idx < paginasCanvas.length; idx++) {
+          if ($("calc-procesando-titulo")) $("calc-procesando-titulo").textContent = "Leyendo imagen con OCR local...";
           if ($("calc-procesando-txt")) {
-            $("calc-procesando-txt").textContent = `Leyendo imagen escaneada con OCR óptico (página ${idx + 1} de ${paginasCanvas.length})...`;
+            $("calc-procesando-txt").textContent = `Analizando imagen con Tesseract OCR (página ${idx + 1} de ${paginasCanvas.length})...`;
           }
           const rOcr = await Tesseract.recognize(paginasCanvas[idx], "spa");
           if (rOcr?.data?.text) {
@@ -8979,9 +9298,6 @@ Reglas estrictas:
         textoExtraido = lineasPos.join("\n");
       }
 
-      calcState.paginasCanvas = paginasCanvas;
-      calcState.paginaActual = 0;
-      calcState.zoom = 1.0;
       calcState.ultimoTextoPosicional = textoExtraido;
       calcState.ultimasLineasPosicionales = lineasPos;
 
@@ -8991,27 +9307,19 @@ Reglas estrictas:
       }
       if ($("btn-calc-reanalizar-ia")) $("btn-calc-reanalizar-ia").hidden = paginasCanvas.length === 0;
 
-      let datosFinales = null;
-      let etiquetaMotor = "Lector Local Posicional";
-
-      if (tieneGemini && (forzarSoloIA || paginasCanvas.length > 0)) {
-        try {
-          if ($("calc-procesando-titulo")) $("calc-procesando-titulo").textContent = "Analizando con IA Gemini Vision...";
-          datosFinales = await analizarComprobanteConGeminiIA(paginasCanvas, textoExtraido);
-          etiquetaMotor = "✦ IA Gemini Vision";
-        } catch (errIa) {
-          console.warn("Aviso lector IA Gemini (usando respaldo local):", errIa);
-          if (forzarSoloIA) aviso(`No se pudo consultar Gemini IA: ${errIa.message}`);
-        }
-      }
-
       if (!datosFinales) {
         datosFinales = extraerDatosLocalComprobante(textoExtraido, lineasPos);
-        etiquetaMotor = textoExtraido.trim().length >= 25 ? "Lector Local Posicional" : "Modo Manual (Imagen escaneada)";
+        etiquetaMotor = textoExtraido.trim().length >= 25
+          ? (esPdf && !errorIaMensaje ? "Lector Local Posicional" : "OCR Local (Respaldo)")
+          : "Modo Manual (Imagen escaneada)";
       }
 
       aplicarResultadoExtraccionCalc(datosFinales, etiquetaMotor);
-      aviso(`Comprobante leído (${datosFinales.tipo_impuesto} · ${datosFinales.documentos?.length || 0} doc.)`);
+      if (errorIaMensaje) {
+        aviso(`Aviso IA (${errorIaMensaje.slice(0, 70)}) · Leído con respaldo local`);
+      } else {
+        aviso(`Comprobante leído (${datosFinales.tipo_impuesto} · ${datosFinales.documentos?.length || 0} doc.)`);
+      }
     } catch (err) {
       console.error("Error procesando comprobante en calculadora:", err);
       aviso("No se pudo procesar el archivo: " + (err.message || err));
@@ -9025,6 +9333,7 @@ Reglas estrictas:
     calcState.paginasCanvas = [];
     calcState.paginaActual = 0;
     calcState.zoom = 1.0;
+    calcState.rotacion = 0;
     calcState.ultimoArchivo = null;
     calcState.conceptoEditadoManual = false;
     calcState.aplicadasCheck.clear();
@@ -9035,6 +9344,7 @@ Reglas estrictas:
     if ($("calc-raw-details")) $("calc-raw-details").hidden = true;
     if ($("calc-nro-comp")) $("calc-nro-comp").value = "";
     if ($("calc-fecha-comp")) $("calc-fecha-comp").value = "";
+    if ($("calc-periodo-fiscal")) $("calc-periodo-fiscal").value = "";
     if ($("calc-codigo-cliente")) $("calc-codigo-cliente").value = "";
     if ($("calc-agente-nombre")) $("calc-agente-nombre").value = "";
     if ($("calc-agente-rif")) $("calc-agente-rif").value = "";
@@ -9110,7 +9420,7 @@ Reglas estrictas:
 
   $("btn-calc-guardar-ia")?.addEventListener("click", () => {
     const k = ($("calc-ia-key")?.value || "").trim();
-    const m = $("calc-ia-model")?.value || "gemini-2.5-flash";
+    const m = $("calc-ia-model")?.value || GEMINI_MODEL_DEFAULT;
     try {
       if (k) localStorage.setItem(STORAGE_KEY_GEMINI_API, k);
       else localStorage.removeItem(STORAGE_KEY_GEMINI_API);
@@ -9201,13 +9511,52 @@ Reglas estrictas:
   });
 
   $("btn-calc-zoom-in")?.addEventListener("click", () => {
-    calcState.zoom = Math.min(2.4, Math.round((calcState.zoom + 0.2) * 10) / 10);
+    calcState.zoom = Math.min(3.0, Math.round((calcState.zoom + 0.25) * 100) / 100);
     renderizarPaginaVisorCalc();
   });
   $("btn-calc-zoom-out")?.addEventListener("click", () => {
-    calcState.zoom = Math.max(0.6, Math.round((calcState.zoom - 0.2) * 10) / 10);
+    calcState.zoom = Math.max(0.6, Math.round((calcState.zoom - 0.25) * 100) / 100);
     renderizarPaginaVisorCalc();
   });
+  $("btn-calc-rotar")?.addEventListener("click", () => {
+    calcState.rotacion = ((calcState.rotacion || 0) + 90) % 360;
+    renderizarPaginaVisorCalc();
+  });
+  $("btn-calc-ampliar")?.addEventListener("click", () => {
+    calcState.visorAmpliado = !calcState.visorAmpliado;
+    const grid = document.querySelector("#tab-calculadora .calc-grid");
+    if (grid) grid.classList.toggle("visor-ampliado", calcState.visorAmpliado);
+    const sb = document.querySelector("#vista-app.shell");
+    if (sb && calcState.visorAmpliado) sb.classList.add("sb-mini");
+    const btn = $("btn-calc-ampliar");
+    if (btn) btn.title = calcState.visorAmpliado ? "Volver a tamaño normal" : "Ampliar visor para comparar cómodamente";
+  });
+
+  // Arrastrar con el mouse dentro del visor cuando hay zoom
+  (() => {
+    const sc = $("calc-preview-scroll");
+    if (!sc) return;
+    let dragging = false, startX = 0, startY = 0, sLeft = 0, sTop = 0;
+    sc.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      sLeft = sc.scrollLeft;
+      sTop = sc.scrollTop;
+      sc.classList.add("arrastrando-pan");
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!dragging) return;
+      sc.scrollLeft = sLeft - (e.clientX - startX);
+      sc.scrollTop = sTop - (e.clientY - startY);
+    });
+    window.addEventListener("mouseup", () => {
+      if (!dragging) return;
+      dragging = false;
+      sc.classList.remove("arrastrando-pan");
+    });
+  })();
   $("btn-calc-pag-ant")?.addEventListener("click", () => {
     if (calcState.paginaActual > 0) {
       calcState.paginaActual--;
@@ -9236,7 +9585,7 @@ Reglas estrictas:
     setTipoImpuestoCalc(btn.dataset.imp, true);
   });
 
-  ["calc-nro-comp", "calc-fecha-comp", "calc-codigo-cliente", "calc-agente-nombre", "calc-agente-rif", "calc-benef-rif", "calc-total-pdf-bs"].forEach((id) => {
+  ["calc-nro-comp", "calc-fecha-comp", "calc-periodo-fiscal", "calc-codigo-cliente", "calc-agente-nombre", "calc-agente-rif", "calc-benef-rif", "calc-total-pdf-bs"].forEach((id) => {
     $(id)?.addEventListener("input", () => ejecutarAuditoriaYCalculosCalc());
   });
 
@@ -9253,6 +9602,7 @@ Reglas estrictas:
   $("btn-calc-add-nc")?.addEventListener("click", () => {
     const primeraFac = calcState.docs.find((d) => d.tipo_doc === "FACTURA" && d.numero_factura)?.numero_factura || "";
     calcState.docs.push(crearFilaDocCalc({ tipo_doc: "NC", numero_factura: primeraFac }));
+    sincronizarFechasYTasasNotasCredito(false);
     renderTablaDocsCalc();
     ejecutarAuditoriaYCalculosCalc();
   });
@@ -9284,10 +9634,12 @@ Reglas estrictas:
           if (tInput) tInput.value = info.tasa > 0 ? fmtDot4(info.tasa) : "";
         }
       }
+      sincronizarFechasYTasasNotasCredito(true);
     } else if (field === "numero_nc") {
       doc.numero_nc = inp.value.trim();
     } else if (field === "fecha_emision") {
       doc.fecha_emision = inp.value;
+      doc.fecha_doc_original = inp.value;
       doc.tasa_manual = false;
       const info = buscarTasaBcvPorFecha(doc.fecha_emision);
       doc.tasa_bcv = info.tasa;
@@ -9295,9 +9647,11 @@ Reglas estrictas:
       doc.fecha_tasa_usada = info.fechaTasa;
       const tInput = tr.querySelector('input[data-calc-field="tasa_bcv"]');
       if (tInput) tInput.value = info.tasa > 0 ? fmtDot4(info.tasa) : "";
+      sincronizarFechasYTasasNotasCredito(true);
     } else if (field === "tasa_bcv") {
       doc.tasa_bcv = Math.abs(parseMontoFlex(inp.value));
       doc.tasa_manual = inp.value.trim() !== "";
+      sincronizarFechasYTasasNotasCredito(true);
     } else if (field === "base_bs") {
       doc.base_bs = Math.abs(parseMontoFlex(inp.value));
     } else if (field === "porcentaje") {
@@ -9315,6 +9669,7 @@ Reglas estrictas:
       const doc = calcState.docs.find((x) => x.id === Number(tr?.dataset?.docId));
       if (doc) {
         doc.tipo_doc = el.value === "NC" ? "NC" : "FACTURA";
+        sincronizarFechasYTasasNotasCredito(false);
         renderTablaDocsCalc();
         ejecutarAuditoriaYCalculosCalc();
       }

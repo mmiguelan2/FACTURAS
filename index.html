@@ -637,10 +637,12 @@
           <p>Activa lectura multimodal de alta precisión para fotos de WhatsApp, escaneos torcidos, comprobantes de 10+ facturas y Notas de Crédito. Tu API Key se guarda <b>únicamente en este navegador</b> (nunca se sube a GitHub).</p>
         </div>
         <div class="calc-ia-drawer-Controles">
-          <input type="password" id="calc-ia-key" class="input-moderno" placeholder="Pega tu Gemini API Key (AIza...)" autocomplete="off">
+          <input type="password" id="calc-ia-key" class="input-moderno" placeholder="Pega tu Gemini API Key (AQ... o AIza...)" autocomplete="off">
           <select id="calc-ia-model" class="input-moderno">
-            <option value="gemini-2.5-flash">Gemini 2.5 Flash (Recomendado · Alta precisión)</option>
-            <option value="gemini-2.0-flash">Gemini 2.0 Flash (Rápido)</option>
+            <option value="gemini-3.5-flash">Gemini 3.5 Flash (Recomendado · Visión precisa)</option>
+            <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Ultra rápido)</option>
+            <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (Respaldo rápido)</option>
+            <option value="gemini-flash-latest">Gemini Flash (Última versión)</option>
           </select>
           <button type="button" class="btn primario" id="btn-calc-guardar-ia">Guardar IA</button>
           <button type="button" class="btn" id="btn-calc-probar-ia">Probar</button>
@@ -664,9 +666,11 @@
                 <span id="calc-pag-lbl">1 / 1</span>
                 <button type="button" class="btn-visor-ico" id="btn-calc-pag-sig" title="Página siguiente">›</button>
               </div>
+              <button type="button" class="btn-visor-ico" id="btn-calc-rotar" title="Girar 90° (para fotos de lado)">↻</button>
               <button type="button" class="btn-visor-ico" id="btn-calc-zoom-out" title="Alejar">−</button>
               <span id="calc-zoom-lbl" class="calc-zoom-lbl">100%</span>
               <button type="button" class="btn-visor-ico" id="btn-calc-zoom-in" title="Acercar">+</button>
+              <button type="button" class="btn-visor-ico" id="btn-calc-ampliar" title="Ampliar visor para comparar cómodamente">⤢</button>
               <button type="button" class="btn btn-sm" id="btn-calc-reanalizar-ia" title="Volver a analizar documento con IA" hidden>✦ Re-leer IA</button>
             </div>
           </div>
@@ -721,19 +725,27 @@
               <label>Código Softland Cliente
                 <input type="text" id="calc-codigo-cliente" class="input-moderno" placeholder="Ej: 01-61-257 (auto)">
               </label>
-              <label class="span-2">Agente de Retención (Cliente)
-                <input type="text" id="calc-agente-nombre" class="input-moderno" placeholder="Razón social del cliente">
-              </label>
-              <label>RIF Cliente
-                <input type="text" id="calc-agente-rif" class="input-moderno" placeholder="J-00000000-0">
-              </label>
-              <label>RIF Beneficiario (Beval)
-                <input type="text" id="calc-benef-rif" class="input-moderno" value="J-31159221-0">
-              </label>
-              <label>Total Retenido en PDF (Bs.)
-                <input type="text" id="calc-total-pdf-bs" class="input-moderno" placeholder="Para validar suma del PDF">
-              </label>
             </div>
+            <details id="calc-extra-details" class="calc-extra-details">
+              <summary>Datos secundarios (Agente, RIFs, Período y Total PDF)</summary>
+              <div class="calc-cabecera-grid" style="margin-top: 10px;">
+                <label class="span-2">Agente de Retención (Cliente)
+                  <input type="text" id="calc-agente-nombre" class="input-moderno" placeholder="Razón social del cliente">
+                </label>
+                <label>RIF Cliente
+                  <input type="text" id="calc-agente-rif" class="input-moderno" placeholder="J-00000000-0">
+                </label>
+                <label>Período Fiscal (AAAAMM)
+                  <input type="text" id="calc-periodo-fiscal" class="input-moderno" placeholder="Ej: 202610">
+                </label>
+                <label>RIF Beneficiario (Beval)
+                  <input type="text" id="calc-benef-rif" class="input-moderno" value="J-31159221-0">
+                </label>
+                <label>Total Retenido en PDF (Bs.)
+                  <input type="text" id="calc-total-pdf-bs" class="input-moderno" placeholder="Para validar suma del PDF">
+                </label>
+              </div>
+            </details>
           </div>
 
           <!-- 2. Semáforo de Auditoría Automática ("¿Todo está acorde?") -->
