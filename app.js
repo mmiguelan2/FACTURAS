@@ -9497,6 +9497,7 @@ Reglas estrictas:
 
   function iniciarModuloCalculadora() {
     actualizarBadgeEstadoIA();
+    actualizarBadgeCorreoCalc();
     cargarTasasBcvEnVivo(false);
     if (!calcState.iniciado) {
       calcState.iniciado = true;
@@ -9884,6 +9885,655 @@ Reglas estrictas:
     if (chk.checked) calcState.aplicadasCheck.add(num);
     else calcState.aplicadasCheck.delete(num);
     chk.closest(".calc-apli-row")?.classList.toggle("aplicada", chk.checked);
+  });
+
+  // =========================================================================
+  // BANDEJA DE CORREO (retenciones@beval.biz) + RESPUESTA CON NOTAS RÁPIDAS
+  // =========================================================================
+  const STORAGE_KEY_MAIL_URL = "beval_calc_mail_webapp_url_v1";
+  const STORAGE_KEY_MAIL_TOKEN = "beval_calc_mail_token_v1";
+  const STORAGE_KEY_MAIL_NOTAS = "beval_calc_mail_notas_rapidas_v1";
+
+  const NOTAS_RAPIDAS_DEFAULT = {
+    aprobado: [
+      { id: "def-ok-1", texto: "Le confirmamos que hemos recibido y procesado correctamente su comprobante de retención.", fija: true },
+      { id: "def-ok-2", texto: "Buen día, comprobante recibido, verificado y aplicado en sistema. Saludos.", fija: true },
+      { id: "def-ok-3", texto: "Le confirmamos que su comprobante (con Nota de Crédito aplicada) fue procesado correctamente.", fija: true },
+    ],
+    rechazado: [
+      { id: "def-rej-1", texto: "Buen día, el comprobante de retención no posee sello húmedo o digital del agente de retención. Por favor reenviar debidamente sellado para poder procesarlo.", fija: true },
+      { id: "def-rej-2", texto: "Buen día, el N° de comprobante excede los 14 dígitos permitidos por el SENIAT. Por favor emitir y enviar el comprobante corregido.", fija: true },
+      { id: "def-rej-3", texto: "Buen día, existe una discrepancia en el cálculo de la retención (Base Imponible × % no coincide con el monto retenido). Por favor verificar y reenviar corregido.", fija: true },
+      { id: "def-rej-4", texto: "Buen día, la fecha de emisión del comprobante no coincide con el período fiscal o la fecha de la factura. Por favor corregir y reenviar.", fija: true },
+      { id: "def-rej-5", texto: "Buen día, la Nota de Crédito no indica la factura afectada o no coincide con nuestros registros. Por favor aclarar y reenviar.", fija: true },
+      { id: "def-rej-6", texto: "Buen día, la imagen del comprobante no es legible. Por favor reenviar en PDF original o foto más nítida.", fija: true },
+    ],
+  };
+
+  const mailState = {
+    cuenta: "retenciones@beval.biz",
+    filtro: "pendientes",
+    busqueda: "",
+    items: [],
+    activoIdx: -1,
+    activoAdjIdx: 0,
+    cargando: false,
+    modalModo: "aprobado", // "aprobado" | "rechazado"
+  };
+
+  function obtenerMailConfig() {
+    try {
+      return {
+        url: (localStorage.getItem(STORAGE_KEY_MAIL_URL) || "").trim(),
+        token: (localStorage.getItem(STORAGE_KEY_MAIL_TOKEN) || "").trim(),
+      };
+    } catch {
+      return { url: "", token: "" };
+    }
+  }
+
+  function cargarNotasRapidasMail() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_MAIL_NOTAS);
+      const custom = raw ? JSON.parse(raw) : { aprobado: [], rechazado: [] };
+      return {
+        aprobado: [...NOTAS_RAPIDAS_DEFAULT.aprobado, ...(Array.isArray(custom.aprobado) ? custom.aprobado : [])],
+        rechazado: [...NOTAS_RAPIDAS_DEFAULT.rechazado, ...(Array.isArray(custom.rechazado) ? custom.rechazado : [])],
+        _custom: {
+          aprobado: Array.isArray(custom.aprobado) ? custom.aprobado : [],
+          rechazado: Array.isArray(custom.rechazado) ? custom.rechazado : [],
+        },
+      };
+    } catch {
+      return {
+        aprobado: [...NOTAS_RAPIDAS_DEFAULT.aprobado],
+        rechazado: [...NOTAS_RAPIDAS_DEFAULT.rechazado],
+        _custom: { aprobado: [], rechazado: [] },
+      };
+    }
+  }
+
+  function guardarNotasRapidasCustom(customObj) {
+    try {
+      localStorage.setItem(STORAGE_KEY_MAIL_NOTAS, JSON.stringify(customObj));
+    } catch {}
+  }
+
+  function actualizarBadgeCorreoCalc() {
+    const cfg = obtenerMailConfig();
+    const dot = $("calc-mail-dot");
+    const txt = $("calc-mail-txt");
+    const conectado = Boolean(cfg.url && cfg.token);
+    if (dot) dot.className = conectado ? "calc-dot ok" : "calc-dot";
+    if (txt) {
+      if (!conectado) {
+        txt.textContent = "Correo: Sin conectar";
+      } else if (mailState.cargando) {
+        txt.textContent = "Correo: cargando...";
+      } else {
+        const pend = mailState.items.filter((x) => x.estado === "pendiente").length;
+        txt.textContent = mailState.items.length > 0
+          ? `${mailState.cuenta} · ${pend} pend.`
+          : `${mailState.cuenta} · Conectado`;
+      }
+    }
+    if ($("calc-mail-url") && document.activeElement !== $("calc-mail-url")) $("calc-mail-url").value = cfg.url;
+    if ($("calc-mail-token") && document.activeElement !== $("calc-mail-token")) $("calc-mail-token").value = cfg.token;
+    if ($("calc-mail-cuenta-lbl")) $("calc-mail-cuenta-lbl").textContent = mailState.cuenta;
+  }
+
+  async function mailFetchApi(payload) {
+    const cfg = obtenerMailConfig();
+    const url = (payload._overrideUrl || cfg.url || "").trim();
+    const token = (payload._overrideToken || cfg.token || "").trim();
+    if (!url || !token) {
+      throw new Error("Configura primero la URL del puente Apps Script y el Token secreto.");
+    }
+    const bodyObj = { ...payload, token };
+    delete bodyObj._overrideUrl;
+    delete bodyObj._overrideToken;
+
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      redirect: "follow",
+      body: JSON.stringify(bodyObj),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    if (!data || data.ok === false) {
+      throw new Error(data?.error || "Respuesta inválida del puente de correo.");
+    }
+    return data;
+  }
+
+  function fmtFechaCorreoCorta(isoStr) {
+    if (!isoStr) return "";
+    try {
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return isoStr;
+      return d.toLocaleString("es-VE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    } catch {
+      return isoStr;
+    }
+  }
+
+  function renderListaCorreosCalc() {
+    const cont = $("calc-mail-lista");
+    const cnt = $("calc-mail-conteo");
+    if (!cont) return;
+
+    const q = normalizarTexto(mailState.busqueda || "").toLowerCase();
+    const filtrados = mailState.items
+      .map((item, origIdx) => ({ item, origIdx }))
+      .filter(({ item }) => {
+        if (!q) return true;
+        const blob = normalizarTexto(`${item.from} ${item.subject} ${item.snippet} ${(item.adjuntos || []).map((a) => a.name).join(" ")}`).toLowerCase();
+        return blob.includes(q);
+      });
+
+    if (cnt) cnt.textContent = `${filtrados.length} correo${filtrados.length === 1 ? "" : "s"}`;
+
+    if (mailState.cargando) {
+      cont.innerHTML = `<div class="calc-mail-vacio">Consultando bandeja de <b>${esc(mailState.cuenta)}</b>...</div>`;
+      return;
+    }
+
+    if (filtrados.length === 0) {
+      cont.innerHTML = `<div class="calc-mail-vacio">No hay correos en la vista <b>${esc(mailState.filtro)}</b>${q ? ` para "${esc(mailState.busqueda)}"` : ""}.</div>`;
+      return;
+    }
+
+    cont.innerHTML = filtrados.map(({ item, origIdx }) => {
+      const activo = origIdx === mailState.activoIdx;
+      const nAdj = (item.adjuntos || []).length;
+      const etqEstado = item.estado === "aprobado" ? "✓ Procesado" : (item.estado === "rechazado" ? "✕ Rechazado" : "Pendiente");
+      return `<div class="calc-mail-item ${activo ? "activo" : ""}" data-mail-idx="${origIdx}">
+        <div class="calc-mail-item-main">
+          <div class="calc-mail-item-top">
+            <span class="calc-mail-item-from">${esc(item.from || "Remitente")}</span>
+            <span class="calc-mail-item-date">${esc(fmtFechaCorreoCorta(item.date))}</span>
+          </div>
+          <div class="calc-mail-item-subj">${esc(item.subject || "(Sin asunto)")}</div>
+          <div class="calc-mail-item-snip">${esc(item.snippet || "")}</div>
+        </div>
+        <div class="calc-mail-item-der">
+          <span class="calc-mail-badge">📎 ${nAdj} adj.</span>
+          <span class="calc-mail-badge ${esc(item.estado)}">${etqEstado}</span>
+        </div>
+      </div>`;
+    }).join("");
+  }
+
+  function renderBarraCorreoActivo() {
+    const bar = $("calc-mail-activo-bar");
+    if (!bar) return;
+    const item = mailState.items[mailState.activoIdx];
+    if (!item) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    if ($("calc-mail-activo-idx")) {
+      $("calc-mail-activo-idx").textContent = `Correo ${mailState.activoIdx + 1} / ${mailState.items.length}`;
+    }
+    if ($("calc-mail-activo-asunto")) $("calc-mail-activo-asunto").textContent = item.subject || "(Sin asunto)";
+    if ($("calc-mail-activo-meta")) {
+      $("calc-mail-activo-meta").textContent = `De: ${item.from || "—"} · ${fmtFechaCorreoCorta(item.date)}`;
+    }
+    if ($("btn-mail-ant")) $("btn-mail-ant").disabled = mailState.activoIdx <= 0;
+    if ($("btn-mail-sig")) $("btn-mail-sig").disabled = mailState.activoIdx >= mailState.items.length - 1;
+
+    const pills = $("calc-mail-adjuntos-pills");
+    if (pills) {
+      const adjs = item.adjuntos || [];
+      pills.innerHTML = adjs.map((a, i) => `
+        <button type="button" class="btn-mail-adj ${i === mailState.activoAdjIdx ? "activo" : ""}" data-mail-adj-idx="${i}" title="${esc(a.name)}">
+          📎 ${esc(a.name)}
+        </button>
+      `).join("");
+    }
+  }
+
+  async function cargarBandejaCorreos(filtroNuevo) {
+    if (filtroNuevo) mailState.filtro = filtroNuevo;
+    document.querySelectorAll("#calc-mail-filtros .calc-mail-ftab").forEach((b) => {
+      b.classList.toggle("activa", b.dataset.mailFiltro === mailState.filtro);
+    });
+
+    const cfg = obtenerMailConfig();
+    if (!cfg.url || !cfg.token) {
+      if ($("calc-mail-cfg-box")) $("calc-mail-cfg-box").hidden = false;
+      renderListaCorreosCalc();
+      actualizarBadgeCorreoCalc();
+      return;
+    }
+
+    mailState.cargando = true;
+    actualizarBadgeCorreoCalc();
+    renderListaCorreosCalc();
+    try {
+      const res = await mailFetchApi({ action: "listar", filtro: mailState.filtro });
+      if (res.correo) mailState.cuenta = res.correo;
+      mailState.items = Array.isArray(res.items) ? res.items : [];
+      mailState.activoIdx = -1;
+      mailState.activoAdjIdx = 0;
+      renderBarraCorreoActivo();
+      aviso(`Bandeja actualizada: ${mailState.items.length} correo(s)`);
+    } catch (err) {
+      aviso("Error cargando bandeja: " + (err.message || err));
+      if ($("calc-mail-lista")) {
+        $("calc-mail-lista").innerHTML = `<div class="calc-mail-vacio" style="color:#dc2626;">Error de conexión: ${esc(err.message || err)}</div>`;
+      }
+    } finally {
+      mailState.cargando = false;
+      actualizarBadgeCorreoCalc();
+      renderListaCorreosCalc();
+    }
+  }
+
+  function base64AFile(b64, filename, mimeType) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new File([bytes], filename || "comprobante.pdf", { type: mimeType || "application/pdf" });
+  }
+
+  async function abrirCorreoEnCalculadora(idx, adjIdx = 0) {
+    const item = mailState.items[idx];
+    if (!item) return;
+    mailState.activoIdx = idx;
+    mailState.activoAdjIdx = adjIdx;
+    renderListaCorreosCalc();
+    renderBarraCorreoActivo();
+
+    const adjs = item.adjuntos || [];
+    if (adjs.length === 0) {
+      aviso("Este correo no tiene adjuntos PDF o imagen soportados.");
+      return;
+    }
+    const adj = adjs[adjIdx] || adjs[0];
+    if ($("calc-procesando")) $("calc-procesando").hidden = false;
+    if ($("calc-procesando-titulo")) $("calc-procesando-titulo").textContent = "Descargando comprobante del correo...";
+    if ($("calc-procesando-txt")) $("calc-procesando-txt").textContent = `${adj.name} (${item.from})`;
+    try {
+      const res = await mailFetchApi({
+        action: "adjunto",
+        messageId: item.messageId,
+        index: adj.index,
+      });
+      const file = base64AFile(res.base64, res.name || adj.name, res.contentType || adj.contentType);
+      await procesarArchivoCalculadora(file, false);
+    } catch (err) {
+      if ($("calc-procesando")) $("calc-procesando").hidden = true;
+      aviso("No se pudo descargar el adjunto: " + (err.message || err));
+    }
+  }
+
+  function renderNotasRapidasChipsModal() {
+    const cont = $("mail-notas-chips");
+    if (!cont) return;
+    const modo = mailState.modalModo === "rechazado" ? "rechazado" : "aprobado";
+    const notas = cargarNotasRapidasMail()[modo] || [];
+    const txtActual = ($("mail-resp-texto")?.value || "").trim();
+
+    cont.innerHTML = notas.map((n) => {
+      const sel = txtActual && txtActual.includes(n.texto);
+      const delBtn = n.fija ? "" : `<span class="mail-nota-chip-del" data-del-nota-id="${esc(n.id)}" title="Eliminar nota guardada">&times;</span>`;
+      return `<button type="button" class="mail-nota-chip ${sel ? "seleccionada" : ""}" data-nota-texto="${esc(n.texto)}" title="${esc(n.texto)}">
+        <span class="mail-nota-chip-txt">${esc(n.texto)}</span>${delBtn}
+      </button>`;
+    }).join("");
+  }
+
+  function obtenerResumenErroresAuditoriaTexto() {
+    const itemsErr = [...document.querySelectorAll("#calc-audit-lista li.item-err")];
+    if (itemsErr.length === 0) return "";
+    const lineas = itemsErr.map((li) => {
+      const clone = li.cloneNode(true);
+      clone.querySelectorAll("button").forEach((b) => b.remove());
+      return "- " + clone.textContent.replace(/\s+/g, " ").trim();
+    }).filter(Boolean);
+    return lineas.length > 0
+      ? `Buen día, no podemos procesar el comprobante por las siguientes observaciones:\n${lineas.join("\n")}\nPor favor corregir y reenviar. Gracias.`
+      : "";
+  }
+
+  function obtenerDatosResumenComprobanteMail() {
+    const agente = ($("calc-agente-nombre")?.value || "").trim();
+    const nroComp = ($("calc-nro-comp")?.value || "").trim() || "—";
+    const fechaComp = ($("calc-fecha-comp")?.value || "").trim() || "—";
+    const tipoImp = calcState.tipoImpuesto === "MUNICIPAL"
+      ? "Impuesto Municipal"
+      : (calcState.tipoImpuesto === "ISLR" ? "ISLR" : "IVA");
+
+    let facBs = 0, ncBs = 0;
+    (calcState.docs || []).forEach((d) => {
+      const bs = Math.abs(Number(d.retenido_bs) || 0);
+      if (d.tipo_doc === "NC") ncBs += bs;
+      else facBs += bs;
+    });
+    const netoBs = Math.abs(facBs - ncBs);
+    const totalPdfBs = Math.abs(parseMontoFlex($("calc-total-pdf-bs")?.value || ""));
+    const montoBs = netoBs > 0 ? netoBs : totalPdfBs;
+    const montoBsTxt = montoBs > 0 ? `${fmtBs(montoBs)} Bs` : "—";
+
+    return {
+      agente: agente || "Cliente",
+      nroComp,
+      tipoImp,
+      fechaComp,
+      montoBsTxt,
+    };
+  }
+
+  function construirHtmlRespuestaCorreo(modo, mensajeTexto) {
+    const esRechazo = modo === "rechazado";
+    const d = obtenerDatosResumenComprobanteMail();
+    const titulo = esRechazo ? "Comprobante de Retención Rechazado" : "Comprobante de Retención Procesado";
+    const colorTit = esRechazo ? "#c62828" : "#2e7d32";
+    const bgCard = esRechazo ? "#ffebee" : "#e8f5e9";
+    const brdCard = esRechazo ? "#ef9a9a" : "#a5d6a7";
+    const colorLbl = esRechazo ? "#b71c1c" : "#1b5e20";
+    const msgHtml = esc(mensajeTexto || "").replace(/\r?\n/g, "<br>");
+    const cierre = esRechazo
+      ? "Por favor realizar las correcciones indicadas y reenviar el comprobante en este mismo hilo."
+      : "El comprobante ha sido archivado en nuestro sistema. No se requiere ninguna acción adicional de su parte.";
+
+    return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;color:#222;line-height:1.55;font-size:14px;">
+  <h2 style="margin:0 0 14px;color:${colorTit};font-size:20px;font-weight:700;">${titulo}</h2>
+  <p style="margin:0 0 10px;">Estimado <strong>${esc(d.agente)}</strong>,</p>
+  <p style="margin:0 0 16px;">${msgHtml}</p>
+  <div style="background:${bgCard};border:1px solid ${brdCard};border-radius:8px;padding:16px 20px;margin:0 0 16px;">
+    <table style="width:100%;border-collapse:collapse;font-size:14px;">
+      <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:${colorLbl};width:44%;">N° de Comprobante:</td><td style="padding:5px 0;color:${colorLbl};">${esc(d.nroComp)}</td></tr>
+      <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:${colorLbl};">Tipo de Retención:</td><td style="padding:5px 0;color:${colorLbl};">${esc(d.tipoImp)}</td></tr>
+      <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:${colorLbl};">Fecha de Retención:</td><td style="padding:5px 0;color:${colorLbl};">${esc(d.fechaComp)}</td></tr>
+      <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:${colorLbl};">Monto Total Retenido:</td><td style="padding:5px 0;color:${colorLbl};">${esc(d.montoBsTxt)}</td></tr>
+    </table>
+  </div>
+  <p style="margin:0 0 18px;">${cierre}</p>
+  <hr style="border:none;border-top:1px solid #d1d5db;margin:16px 0 12px;">
+  <p style="margin:0;font-size:12px;color:#6b7280;">Este mensaje fue generado automáticamente por el sistema de validación de retenciones.</p>
+</div>`;
+  }
+
+  function abrirModalRespuestaCorreo(modo) {
+    const item = mailState.items[mailState.activoIdx];
+    if (!item) {
+      aviso("Abre primero un correo de la bandeja para responder.");
+      return;
+    }
+    mailState.modalModo = modo === "rechazado" ? "rechazado" : "aprobado";
+    const esRechazo = mailState.modalModo === "rechazado";
+
+    const ico = $("mail-resp-ico");
+    if (ico) {
+      ico.textContent = esRechazo ? "✕" : "✓";
+      ico.className = `mail-resp-ico ${esRechazo ? "rechazo" : ""}`;
+    }
+    if ($("mail-resp-titulo")) {
+      $("mail-resp-titulo").textContent = esRechazo ? "Rechazar y Devolver Correo" : "Aprobar y Responder Correo";
+    }
+    if ($("mail-resp-subtitulo")) {
+      $("mail-resp-subtitulo").textContent = esRechazo
+        ? "Se enviará la tarjeta roja de rechazo y se aplicará la etiqueta RETENCIÓN/Rechazado."
+        : "Se enviará la tarjeta verde de Comprobante Procesado y se aplicarán RETENCIÓN/Aprobada y RETENCIÓN/Procesado.";
+    }
+    if ($("mail-resp-dest")) {
+      const d = obtenerDatosResumenComprobanteMail();
+      const etqs = esRechazo ? "RETENCIÓN/Rechazado" : "RETENCIÓN/Aprobada + RETENCIÓN/Procesado";
+      $("mail-resp-dest").innerHTML = `<strong>Para:</strong> ${esc(item.from)}<br><strong>Asunto:</strong> Re: ${esc(item.subject)}<br><strong>Tarjeta:</strong> Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.tipoImp)} · ${esc(d.fechaComp)} · <strong>${esc(d.montoBsTxt)}</strong><br><strong>Etiquetas Gmail:</strong> ${esc(etqs)}`;
+    }
+    const btnConf = $("btn-mail-resp-confirmar");
+    if (btnConf) {
+      btnConf.disabled = false;
+      btnConf.className = `btn ${esRechazo ? "calc-btn-rechazar" : "calc-btn-aprobar"}`;
+      btnConf.textContent = esRechazo ? "✕ Confirmar y Enviar Rechazo" : "✓ Confirmar y Enviar Aprobación";
+    }
+
+    const errTexto = obtenerResumenErroresAuditoriaTexto();
+    if ($("btn-mail-insertar-audit")) {
+      $("btn-mail-insertar-audit").hidden = !(esRechazo && errTexto);
+    }
+
+    const ta = $("mail-resp-texto");
+    if (ta) {
+      if (esRechazo) {
+        ta.value = errTexto || "";
+        ta.placeholder = "Explica qué debe corregir el cliente o asesor...";
+      } else {
+        ta.value = NOTAS_RAPIDAS_DEFAULT.aprobado[0].texto;
+        ta.placeholder = "Escribe tu mensaje de aprobación...";
+      }
+    }
+    if ($("mail-resp-enviar-chk")) $("mail-resp-enviar-chk").checked = true;
+
+    renderNotasRapidasChipsModal();
+    if ($("modal-mail-respuesta")) $("modal-mail-respuesta").hidden = false;
+  }
+
+  function cerrarModalRespuestaCorreo() {
+    if ($("modal-mail-respuesta")) $("modal-mail-respuesta").hidden = true;
+  }
+
+  // Eventos Bandeja de Correo y Modal de Notas Rápidas
+  $("btn-calc-correo")?.addEventListener("click", () => {
+    const dr = $("calc-correo-drawer");
+    if (!dr) return;
+    dr.hidden = !dr.hidden;
+    if (!dr.hidden) {
+      const cfg = obtenerMailConfig();
+      if (!cfg.url || !cfg.token) {
+        if ($("calc-mail-cfg-box")) $("calc-mail-cfg-box").hidden = false;
+      } else if (mailState.items.length === 0) {
+        cargarBandejaCorreos();
+      }
+    }
+  });
+
+  $("btn-calc-mail-toggle-cfg")?.addEventListener("click", () => {
+    const box = $("calc-mail-cfg-box");
+    if (box) box.hidden = !box.hidden;
+  });
+
+  $("btn-calc-mail-guardar")?.addEventListener("click", () => {
+    const url = ($("calc-mail-url")?.value || "").trim();
+    const tok = ($("calc-mail-token")?.value || "").trim();
+    try {
+      if (url) localStorage.setItem(STORAGE_KEY_MAIL_URL, url);
+      else localStorage.removeItem(STORAGE_KEY_MAIL_URL);
+      if (tok) localStorage.setItem(STORAGE_KEY_MAIL_TOKEN, tok);
+      else localStorage.removeItem(STORAGE_KEY_MAIL_TOKEN);
+    } catch {}
+    actualizarBadgeCorreoCalc();
+    const msg = $("calc-mail-cfg-msg");
+    if (msg) {
+      msg.hidden = false;
+      msg.textContent = (url && tok)
+        ? "✓ Conexión guardada localmente en este navegador."
+        : "Conexión limpiada.";
+    }
+    if (url && tok) cargarBandejaCorreos();
+  });
+
+  $("btn-calc-mail-probar")?.addEventListener("click", async () => {
+    const url = ($("calc-mail-url")?.value || "").trim();
+    const tok = ($("calc-mail-token")?.value || "").trim();
+    const msg = $("calc-mail-cfg-msg");
+    if (msg) { msg.hidden = false; msg.textContent = "Probando conexión con retenciones@beval.biz..."; }
+    try {
+      const res = await mailFetchApi({ action: "ping", _overrideUrl: url, _overrideToken: tok });
+      if (res.correo) mailState.cuenta = res.correo;
+      try {
+        localStorage.setItem(STORAGE_KEY_MAIL_URL, url);
+        localStorage.setItem(STORAGE_KEY_MAIL_TOKEN, tok);
+      } catch {}
+      actualizarBadgeCorreoCalc();
+      if (msg) msg.textContent = `✓ Conectado exitosamente a ${mailState.cuenta}.`;
+      cargarBandejaCorreos();
+    } catch (err) {
+      if (msg) msg.textContent = `✕ No se pudo conectar: ${err.message || err}`;
+    }
+  });
+
+  $("btn-calc-mail-copiar-gs")?.addEventListener("click", async () => {
+    try {
+      const r = await fetch("./correo_retenciones/correo_retenciones_apps_script.gs");
+      if (!r.ok) throw new Error("No disponible por fetch");
+      const code = await r.text();
+      await copiarTextoSoftland(code, $("btn-calc-mail-copiar-gs"));
+      aviso("Código Apps Script copiado. Pégalo en script.google.com");
+    } catch {
+      aviso("Abre el archivo correo_retenciones/correo_retenciones_apps_script.gs en tu carpeta y cópialo.");
+    }
+  });
+
+  $("btn-calc-mail-sync")?.addEventListener("click", () => cargarBandejaCorreos());
+
+  $("calc-mail-filtros")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-mail-filtro]");
+    if (!btn) return;
+    cargarBandejaCorreos(btn.dataset.mailFiltro);
+  });
+
+  $("calc-mail-buscar")?.addEventListener("input", (e) => {
+    mailState.busqueda = e.target.value || "";
+    renderListaCorreosCalc();
+  });
+
+  $("calc-mail-lista")?.addEventListener("click", (e) => {
+    const row = e.target.closest("[data-mail-idx]");
+    if (!row) return;
+    abrirCorreoEnCalculadora(Number(row.dataset.mailIdx), 0);
+  });
+
+  $("calc-mail-adjuntos-pills")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-mail-adj-idx]");
+    if (!btn) return;
+    abrirCorreoEnCalculadora(mailState.activoIdx, Number(btn.dataset.mailAdjIdx));
+  });
+
+  $("btn-mail-ant")?.addEventListener("click", () => {
+    if (mailState.activoIdx > 0) abrirCorreoEnCalculadora(mailState.activoIdx - 1, 0);
+  });
+
+  $("btn-mail-sig")?.addEventListener("click", () => {
+    if (mailState.activoIdx + 1 < mailState.items.length) abrirCorreoEnCalculadora(mailState.activoIdx + 1, 0);
+  });
+
+  $("btn-mail-cerrar-activo")?.addEventListener("click", () => {
+    mailState.activoIdx = -1;
+    renderBarraCorreoActivo();
+    renderListaCorreosCalc();
+  });
+
+  $("btn-mail-aprobar")?.addEventListener("click", () => abrirModalRespuestaCorreo("aprobado"));
+  $("btn-mail-rechazar")?.addEventListener("click", () => abrirModalRespuestaCorreo("rechazado"));
+  $("btn-mail-resp-x")?.addEventListener("click", cerrarModalRespuestaCorreo);
+  $("btn-mail-resp-cancel")?.addEventListener("click", cerrarModalRespuestaCorreo);
+
+  $("mail-notas-chips")?.addEventListener("click", (e) => {
+    const del = e.target.closest("[data-del-nota-id]");
+    if (del) {
+      e.stopPropagation();
+      const id = del.dataset.delNotaId;
+      const modo = mailState.modalModo === "rechazado" ? "rechazado" : "aprobado";
+      const data = cargarNotasRapidasMail()._custom;
+      data[modo] = (data[modo] || []).filter((n) => n.id !== id);
+      guardarNotasRapidasCustom(data);
+      renderNotasRapidasChipsModal();
+      aviso("Nota rápida eliminada");
+      return;
+    }
+    const chip = e.target.closest("[data-nota-texto]");
+    if (!chip) return;
+    const ta = $("mail-resp-texto");
+    if (!ta) return;
+    const txt = chip.dataset.notaTexto || "";
+    const actual = ta.value.trim();
+    if (!actual) {
+      ta.value = txt;
+    } else if (actual.includes(txt)) {
+      ta.value = actual.replace(txt, "").replace(/\n{3,}/g, "\n\n").trim();
+    } else {
+      ta.value = `${actual}\n\n${txt}`;
+    }
+    renderNotasRapidasChipsModal();
+  });
+
+  $("btn-mail-guardar-nota")?.addEventListener("click", () => {
+    const txt = ($("mail-resp-texto")?.value || "").trim();
+    if (!txt) {
+      aviso("Escribe primero el comentario abajo para guardarlo como nota rápida.");
+      return;
+    }
+    const modo = mailState.modalModo === "rechazado" ? "rechazado" : "aprobado";
+    const full = cargarNotasRapidasMail();
+    if ((full[modo] || []).some((n) => n.texto === txt)) {
+      aviso("Esa nota rápida ya existe.");
+      return;
+    }
+    const custom = full._custom;
+    custom[modo].push({ id: `usr-${Date.now()}`, texto: txt, fija: false });
+    guardarNotasRapidasCustom(custom);
+    renderNotasRapidasChipsModal();
+    aviso("✓ Nota rápida guardada para próximos correos");
+  });
+
+  $("btn-mail-insertar-audit")?.addEventListener("click", () => {
+    const errTxt = obtenerResumenErroresAuditoriaTexto();
+    if (errTxt && $("mail-resp-texto")) {
+      $("mail-resp-texto").value = errTxt;
+      renderNotasRapidasChipsModal();
+    }
+  });
+
+  $("mail-resp-texto")?.addEventListener("input", () => renderNotasRapidasChipsModal());
+
+  $("btn-mail-resp-confirmar")?.addEventListener("click", async () => {
+    const item = mailState.items[mailState.activoIdx];
+    if (!item) return;
+    const enviarCorreo = Boolean($("mail-resp-enviar-chk")?.checked);
+    const mensaje = ($("mail-resp-texto")?.value || "").trim();
+    if (enviarCorreo && !mensaje) {
+      aviso("Escribe o selecciona un mensaje antes de enviar la respuesta.");
+      return;
+    }
+    const btn = $("btn-mail-resp-confirmar");
+    if (btn) { btn.disabled = true; btn.textContent = "Enviando..."; }
+    try {
+      const htmlBody = enviarCorreo ? construirHtmlRespuestaCorreo(mailState.modalModo, mensaje) : "";
+      await mailFetchApi({
+        action: "responder",
+        threadId: item.threadId,
+        messageId: item.messageId,
+        estado: mailState.modalModo,
+        mensaje,
+        htmlBody,
+        enviarCorreo,
+      });
+      item.estado = mailState.modalModo;
+      cerrarModalRespuestaCorreo();
+      actualizarBadgeCorreoCalc();
+      renderListaCorreosCalc();
+      aviso(
+        mailState.modalModo === "aprobado"
+          ? `✓ Correo aprobado${enviarCorreo ? " y respondido" : ""} (${item.subject})`
+          : `✕ Correo rechazado${enviarCorreo ? " y devuelto" : ""} (${item.subject})`
+      );
+      // Si hay un siguiente correo pendiente en la lista, ofrecer pasar automáticamente
+      const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && x.estado === "pendiente");
+      if (sigPend >= 0) {
+        abrirCorreoEnCalculadora(sigPend, 0);
+      }
+    } catch (err) {
+      aviso("Error al responder correo: " + (err.message || err));
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = mailState.modalModo === "rechazado" ? "✕ Confirmar y Enviar Rechazo" : "✓ Confirmar y Enviar Aprobación";
+      }
+    }
   });
 
   iniciar().catch((err) => {

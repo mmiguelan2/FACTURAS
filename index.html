@@ -623,6 +623,11 @@
             <span id="calc-ia-txt">Lector: Local Inteligente</span>
           </span>
           <button type="button" class="btn btn-sm" id="btn-calc-config-ia" title="Configurar llave privada de Gemini Vision para máxima precisión en fotos y tablas">⚙ Lector IA (Gemini)</button>
+          <span class="calc-pill-status" id="calc-mail-status" title="Bandeja de retenciones@beval.biz">
+            <i class="calc-dot" id="calc-mail-dot"></i>
+            <span id="calc-mail-txt">Correo: Sin conectar</span>
+          </span>
+          <button type="button" class="btn btn-sm" id="btn-calc-correo" title="Abrir bandeja de retenciones@beval.biz para procesar correo por correo">✉ Bandeja Correo</button>
         </div>
         <div class="calc-topbar-der">
           <button type="button" class="btn primario" id="btn-calc-subir-otro">Subir Comprobante (PDF / Imagen)</button>
@@ -649,6 +654,71 @@
           <button type="button" class="btn" id="btn-calc-borrar-ia">Quitar</button>
         </div>
         <div id="calc-ia-msg" class="calc-ia-msg" hidden></div>
+      </div>
+
+      <!-- Panel desplegable: Bandeja de Correo (retenciones@beval.biz) -->
+      <div id="calc-correo-drawer" class="calc-correo-drawer" hidden>
+        <div class="calc-correo-head">
+          <div>
+            <strong>✉ Bandeja de Retenciones (<span id="calc-mail-cuenta-lbl">retenciones@beval.biz</span>)</strong>
+            <span class="calc-correo-sub">Lee correo por correo, audita el comprobante y responde solo con tu aprobación o rechazo.</span>
+          </div>
+          <div class="calc-correo-head-acciones">
+            <button type="button" class="btn btn-sm" id="btn-calc-mail-toggle-cfg">⚙ Conexión Gmail</button>
+            <button type="button" class="btn btn-sm primario" id="btn-calc-mail-sync">↻ Actualizar bandeja</button>
+          </div>
+        </div>
+
+        <!-- Configuración del puente Google Apps Script -->
+        <div id="calc-mail-cfg-box" class="calc-mail-cfg-box" hidden>
+          <div class="calc-mail-cfg-help">
+            <strong>Conexión directa a Gmail (Google Workspace · retenciones@beval.biz)</strong>
+            <p>1) Inicia sesión en <b>retenciones@beval.biz</b> y abre <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> &rarr; <b>Nuevo proyecto</b>. 2) Haz clic en <b>Copiar Script</b> abajo y pégalo ahí. 3) <b>Implementar &rarr; Nueva implementación &rarr; Aplicación web</b> (Ejecutar como: <b>Yo</b>, Acceso: <b>Cualquier persona</b>). 4) Pega la URL <code>/exec</code> y el token aquí:</p>
+          </div>
+          <div class="calc-mail-cfg-grid">
+            <input type="url" id="calc-mail-url" class="input-moderno" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+            <input type="password" id="calc-mail-token" class="input-moderno" placeholder="Token secreto (ej: beval-ret-2026)" autocomplete="off">
+            <button type="button" class="btn primario" id="btn-calc-mail-guardar">Guardar</button>
+            <button type="button" class="btn" id="btn-calc-mail-probar">Probar</button>
+            <button type="button" class="btn" id="btn-calc-mail-copiar-gs" title="Copiar código listo para pegar en Google Apps Script">📋 Copiar Script</button>
+          </div>
+          <div id="calc-mail-cfg-msg" class="calc-ia-msg" hidden></div>
+        </div>
+
+        <!-- Filtros y cola de correos -->
+        <div class="calc-mail-toolbar">
+          <div class="calc-mail-filtros" id="calc-mail-filtros">
+            <button type="button" class="calc-mail-ftab activa" data-mail-filtro="pendientes">Pendientes</button>
+            <button type="button" class="calc-mail-ftab" data-mail-filtro="todos">Todos</button>
+            <button type="button" class="calc-mail-ftab" data-mail-filtro="procesados">Procesados</button>
+            <button type="button" class="calc-mail-ftab" data-mail-filtro="rechazados">Rechazados</button>
+          </div>
+          <input type="search" id="calc-mail-buscar" class="input-moderno calc-mail-buscar" placeholder="Buscar remitente, asunto o factura...">
+          <span id="calc-mail-conteo" class="calc-mail-conteo">0 correos</span>
+        </div>
+
+        <div id="calc-mail-lista" class="calc-mail-lista">
+          <div class="calc-mail-vacio">Conecta el puente de <b>retenciones@beval.biz</b> arriba o haz clic en <b>↻ Actualizar bandeja</b> para cargar los correos pendientes.</div>
+        </div>
+      </div>
+
+      <!-- Barra del correo actualmente abierto en Cálculo Softland -->
+      <div id="calc-mail-activo-bar" class="calc-mail-activo-bar" hidden>
+        <div class="calc-mail-activo-info">
+          <span class="calc-mail-idx-pill" id="calc-mail-activo-idx">Correo 1 / 1</span>
+          <div class="calc-mail-activo-txt">
+            <strong id="calc-mail-activo-asunto">—</strong>
+            <span id="calc-mail-activo-meta">—</span>
+          </div>
+          <div id="calc-mail-adjuntos-pills" class="calc-mail-adjuntos-pills"></div>
+        </div>
+        <div class="calc-mail-activo-acciones">
+          <button type="button" class="btn btn-sm" id="btn-mail-ant" title="Correo anterior">← Anterior</button>
+          <button type="button" class="btn btn-sm" id="btn-mail-sig" title="Siguiente correo">Siguiente →</button>
+          <button type="button" class="btn btn-sm calc-btn-aprobar" id="btn-mail-aprobar">✓ Aprobar y responder</button>
+          <button type="button" class="btn btn-sm calc-btn-rechazar" id="btn-mail-rechazar">✕ Rechazar y responder</button>
+          <button type="button" class="btn btn-sm" id="btn-mail-cerrar-activo" title="Desvincular correo actual">×</button>
+        </div>
       </div>
 
       <!-- Espacio dividido: Visor Izquierda + Auditoría / Tabla / Softland Derecha -->
@@ -1606,6 +1676,47 @@
         <button type="button" class="btn" id="btn-bot-reset-enviados" title="Permitir reenviar hoy a los destinatarios ya enviados">Reiniciar enviados hoy</button>
         <button type="button" class="btn" id="btn-ejecutor-exportar-json" title="Descargar la cola JSON seleccionada para usar con 2 - BOT ENVIAR WHATSAPP.bat">Descargar Cola .json</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal de Autorización y Notas Rápidas para responder correos de Retenciones -->
+<div id="modal-mail-respuesta" class="modal-backdrop" hidden>
+  <div class="modal-card modal-mail-resp-card" role="dialog" aria-modal="true" aria-labelledby="mail-resp-titulo">
+    <div class="mail-resp-head">
+      <div class="mail-resp-ico" id="mail-resp-ico">✓</div>
+      <div class="mail-resp-titles">
+        <h3 id="mail-resp-titulo">Aprobar y Responder Correo</h3>
+        <p id="mail-resp-subtitulo">Revisa o edita el comentario antes de enviar la respuesta en el mismo hilo.</p>
+      </div>
+      <button type="button" class="btn-cerrar-modal" id="btn-mail-resp-x" aria-label="Cerrar">&times;</button>
+    </div>
+
+    <div class="mail-resp-dest" id="mail-resp-dest"></div>
+
+    <div class="mail-resp-body">
+      <div class="mail-notas-header">
+        <span class="mail-notas-label">📋 NOTAS RÁPIDAS</span>
+        <button type="button" class="btn-mail-audit-insert" id="btn-mail-insertar-audit" hidden>✦ Insertar errores de auditoría</button>
+      </div>
+      <div id="mail-notas-chips" class="mail-notas-chips"></div>
+
+      <div class="mail-guardar-nota-row">
+        <button type="button" class="btn-mail-add-nota" id="btn-mail-guardar-nota">+ Guardar como nota rápida</button>
+        <small id="mail-guardar-nota-hint">Escribe tu mensaje abajo y guárdalo para reutilizarlo con 1 clic.</small>
+      </div>
+
+      <textarea id="mail-resp-texto" class="mail-resp-textarea" rows="5" placeholder="Escribe o selecciona una nota rápida para responder al cliente/asesor..."></textarea>
+
+      <label class="mail-resp-check">
+        <input type="checkbox" id="mail-resp-enviar-chk" checked>
+        <span>Enviar respuesta por correo al remitente (en el mismo hilo) y marcar como leído</span>
+      </label>
+    </div>
+
+    <div class="mail-resp-footer">
+      <button type="button" class="btn" id="btn-mail-resp-cancel">Cancelar</button>
+      <button type="button" class="btn primario" id="btn-mail-resp-confirmar">✓ Confirmar y Enviar</button>
     </div>
   </div>
 </div>
