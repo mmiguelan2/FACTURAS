@@ -2906,6 +2906,12 @@ body.es-vendedor .solo-admin {
 .btn-mail-adj.activo {
   background: var(--lima); color: var(--tinta); border-color: var(--lima-honda);
 }
+.btn-mail-adj.ok {
+  background: var(--ok-suave); color: var(--ok); border-color: rgba(22, 163, 74, .45);
+}
+.btn-mail-adj.err {
+  background: rgba(220, 38, 38, .12); color: #dc2626; border-color: rgba(220, 38, 38, .45);
+}
 .calc-mail-activo-acciones { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .calc-btn-aprobar {
   background: #16a34a !important; color: #fff !important; border-color: #15803d !important; font-weight: 800 !important;
@@ -2916,13 +2922,17 @@ body.es-vendedor .solo-admin {
 }
 .calc-btn-rechazar:hover { filter: brightness(1.06); }
 
-/* Modal de Autorización y Notas Rápidas (estilo limpio inspirado en captura del usuario) */
+/* Modal de Autorización y Notas Rápidas (fondo blanco sólido sobre el difuminado) */
 .modal-mail-resp-card {
   width: min(560px, 94vw);
   max-height: 90vh;
   overflow-y: auto;
-  border-radius: 20px !important;
-  padding: 22px 24px !important;
+  background: var(--sup, #ffffff) !important;
+  color: var(--tx) !important;
+  border: 1px solid var(--linea) !important;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, .30) !important;
+  border-radius: 22px !important;
+  padding: 24px 26px !important;
   display: grid;
   gap: 14px;
 }
@@ -3032,4 +3042,348 @@ body.es-vendedor .solo-admin {
 
 @media (max-width: 900px) {
   .calc-mail-cfg-grid { grid-template-columns: 1fr; }
+}
+
+
+/* =====================================================================
+   11. BARRA ESTILIZADA SOFTLAND, TOGGLE % HERO Y CALENDARIO DE MESES/AÑOS
+   ===================================================================== */
+.calc-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 13px;
+  border-radius: 99px;
+  border: 1px solid var(--linea-fuerte);
+  background: var(--sup-2);
+  color: var(--tx);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, transform .1s, box-shadow .15s;
+}
+.calc-chip-btn:hover {
+  border-color: var(--lima-honda);
+  background: var(--lima-50);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .06);
+}
+.calc-chip-btn.calc-chip-mail {
+  background: var(--sup);
+  border-color: var(--linea-fuerte);
+}
+
+/* Toggle Ocultar / Ver porcentajes en Hero */
+.vh-semaforo-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.btn-hero-pct-toggle {
+  border: 1px solid rgba(20, 24, 10, .25);
+  background: rgba(255, 255, 255, .36);
+  color: #14180a;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 5px 11px;
+  border-radius: 99px;
+  cursor: pointer;
+  transition: background .15s, transform .1s;
+}
+.btn-hero-pct-toggle:hover {
+  background: rgba(255, 255, 255, .65);
+}
+#vendor-hero.sin-pct .vendor-hero-avance-box {
+  display: none !important;
+}
+#vendor-hero.sin-pct .vendor-hero-grid {
+  grid-template-columns: minmax(220px, .9fr) minmax(360px, 1.5fr) !important;
+}
+
+/* Calendario visual de Meses y Años (#lbl-f-periodo) */
+.cal-periodo-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 190px;
+}
+.cal-periodo-wrap > label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--tx-2);
+}
+.cal-periodo-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: 11px;
+  border: 1px solid var(--linea-fuerte);
+  background: var(--sup);
+  color: var(--tx);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .15s, box-shadow .15s;
+}
+.cal-periodo-trigger:hover,
+.cal-periodo-trigger[aria-expanded="true"] {
+  border-color: var(--lima-honda);
+  box-shadow: 0 0 0 3px rgba(204, 219, 42, .22);
+}
+.cal-trig-ico { font-size: 13px; opacity: .85; }
+.cal-trig-arr { font-size: 11px; color: var(--tx-3); margin-left: auto; }
+#cal-periodo-lbl {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.cal-periodo-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 1200;
+  width: 288px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--sup, #ffffff);
+  color: var(--tx);
+  border: 1px solid var(--linea-fuerte);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, .22);
+  display: grid;
+  gap: 10px;
+}
+.cal-periodo-pop[hidden] { display: none !important; }
+.cal-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cal-nav-btn {
+  width: 32px; height: 32px;
+  border-radius: 10px;
+  border: 1px solid var(--linea);
+  background: var(--sup-2);
+  color: var(--tx);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.cal-nav-btn:hover { border-color: var(--lima-honda); background: var(--lima-50); }
+.cal-anio-btn {
+  flex: 1;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tx);
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.cal-anio-btn:hover { background: var(--sup-2); border-color: var(--linea); }
+.cal-anio-btn.activo {
+  background: var(--tinta);
+  color: var(--lima);
+}
+
+.cal-pop-atajos {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+.cal-atajo-btn {
+  padding: 5px 4px;
+  border-radius: 8px;
+  border: 1px solid var(--linea);
+  background: var(--sup-2);
+  color: var(--tx-2);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+}
+.cal-atajo-btn:hover { border-color: var(--lima-honda); color: var(--tx); }
+.cal-atajo-btn.activo {
+  background: var(--tinta);
+  color: var(--lima);
+  border-color: var(--tinta);
+}
+
+.cal-meses-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.cal-mes-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 9px 6px;
+  border-radius: 11px;
+  border: 1px solid var(--linea);
+  background: var(--sup-2);
+  color: var(--tx);
+  cursor: pointer;
+  transition: border-color .15s, background .15s, transform .1s;
+}
+.cal-mes-btn strong { font-size: 12.5px; font-weight: 800; }
+.cal-mes-btn small { font-size: 10.5px; font-weight: 700; color: var(--tx-3); }
+.cal-mes-btn.vacio { opacity: .45; }
+.cal-mes-btn:hover { border-color: var(--lima-honda); background: var(--lima-50); opacity: 1; }
+.cal-mes-btn.activo {
+  background: var(--lima);
+  color: var(--tinta);
+  border-color: var(--lima-honda);
+  opacity: 1;
+}
+.cal-mes-btn.activo small { color: var(--tinta); opacity: .8; }
+
+
+/* =====================================================================
+   12. BARRA DE SELLO, ARCHIVADOR LOCAL Y RESPONSIVIDAD
+   ===================================================================== */
+.calc-sello-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--linea);
+  background: var(--sup-2);
+  flex-wrap: wrap;
+}
+.calc-sello-bar.estado-ok {
+  border-color: rgba(22, 163, 74, .45);
+  background: var(--ok-suave);
+}
+.calc-sello-bar.estado-err {
+  border-color: rgba(220, 38, 38, .48);
+  background: var(--peligro-suave);
+}
+.calc-sello-izq {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.calc-sello-lbl {
+  font-size: 12px;
+  color: var(--tx-2);
+}
+.calc-sello-select {
+  width: auto !important;
+  min-width: 215px;
+  height: 34px !important;
+  padding: 4px 10px !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+}
+.calc-sello-detalle {
+  font-size: 11.5px;
+  color: var(--tx-3);
+  font-weight: 600;
+}
+.calc-sello-bar.estado-ok .calc-sello-detalle { color: var(--ok); }
+.calc-sello-bar.estado-err .calc-sello-detalle { color: var(--peligro); }
+
+.calc-arch-auto-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tx-2);
+  cursor: pointer;
+}
+.calc-arch-historial {
+  max-height: 210px;
+  overflow-y: auto;
+  display: grid;
+  gap: 6px;
+}
+.calc-arch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--linea);
+  background: var(--sup-2);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.calc-arch-row-info { min-width: 0; display: grid; gap: 2px; }
+.calc-arch-row-info strong { color: var(--tx); }
+.calc-arch-row-info span { color: var(--tx-3); font-size: 11px; }
+.calc-arch-pill {
+  font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 99px;
+  background: var(--ok-suave); color: var(--ok); white-space: nowrap;
+}
+
+.modal-mail-resp-card .btn-cerrar-modal {
+  width: 34px; height: 34px; border-radius: 50%;
+  border: 1px solid var(--linea-fuerte);
+  background: var(--sup-2);
+  color: var(--tx);
+  font-size: 20px; line-height: 1;
+  display: grid; place-items: center;
+  cursor: pointer; flex-shrink: 0;
+}
+.modal-mail-resp-card .btn-cerrar-modal:hover {
+  background: var(--peligro-suave);
+  color: var(--peligro);
+  border-color: var(--peligro);
+}
+
+@media (max-width: 900px) {
+  .calc-ia-drawer-Controles {
+    grid-template-columns: 1fr;
+  }
+  .cal-periodo-pop {
+    left: auto;
+    right: 0;
+    max-width: calc(100vw - 32px);
+  }
+}
+
+/* Barra multi-comprobante dentro de un mismo PDF */
+.calc-pdf-comp-bar {
+  padding: 11px 14px;
+  border-radius: var(--r-lg);
+  background: var(--sup);
+  border: 1.5px solid var(--lima-honda);
+  box-shadow: var(--sombra-1);
+  display: grid;
+  gap: 8px;
+}
+.calc-pdf-comp-bar[hidden] { display: none !important; }
+.calc-pdf-comp-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.calc-pdf-comp-head strong { font-size: 13px; color: var(--tx); }
+.calc-pdf-comp-head small { font-size: 11.5px; color: var(--tx-3); font-weight: 600; }
+.calc-pdf-comp-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.btn-pdf-comp {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 11px; border-radius: 99px;
+  border: 1px solid var(--linea-fuerte);
+  background: var(--sup-2); color: var(--tx);
+  font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.btn-pdf-comp:hover { border-color: var(--lima-honda); background: var(--lima-50); }
+.btn-pdf-comp.activo {
+  background: var(--tinta); color: var(--lima); border-color: var(--tinta);
 }

@@ -2471,7 +2471,81 @@
     sel.innerHTML = opts.join("");
     if (prev && [...sel.options].some((o) => o.value === prev)) {
       sel.value = prev;
+    } else if (prev && prev.startsWith("anio:")) {
+      const optAnio = document.createElement("option");
+      optAnio.value = prev;
+      optAnio.textContent = `Año ${prev.slice(5)}`;
+      sel.appendChild(optAnio);
+      sel.value = prev;
     }
+    estado._calConteoMeses = conteoMeses;
+    if (!estado._calAnioVista) estado._calAnioVista = Number(anioActual) || new Date().getFullYear();
+    renderCalendarioPeriodo();
+  }
+
+  const MESES_CORTOS_CAL = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+
+  function textoEtiquetaPeriodoCal(val) {
+    if (!val) return "Todas las fechas";
+    const { anioActual, ymActual, ymAnterior } = obtenerAnclaMeses();
+    if (val === "mes_actual") return `Este mes (${etiquetaMesYm(ymActual)})`;
+    if (val === "mes_anterior") return `Mes ant. (${etiquetaMesYm(ymAnterior)})`;
+    if (val === "anio_actual") return `Todo ${anioActual}`;
+    if (val.startsWith("anio:")) return `Todo ${val.slice(5)}`;
+    if (val.startsWith("emision:")) return etiquetaMesYm(val.slice(8));
+    if (val === "personalizado") return "Rango personalizado";
+    return val;
+  }
+
+  function renderCalendarioPeriodo() {
+    const sel = $("f-periodo");
+    const val = sel?.value || "";
+    const lbl = $("cal-periodo-lbl");
+    if (lbl) lbl.textContent = textoEtiquetaPeriodoCal(val);
+
+    const anio = Number(estado._calAnioVista) || Number(obtenerAnclaMeses().anioActual) || new Date().getFullYear();
+    const anioBtn = $("cal-anio-lbl");
+    if (anioBtn) {
+      anioBtn.textContent = String(anio);
+      anioBtn.classList.toggle("activo", val === `anio:${anio}` || (val === "anio_actual" && String(anio) === obtenerAnclaMeses().anioActual));
+    }
+
+    document.querySelectorAll("#cal-periodo-pop .cal-atajo-btn").forEach((b) => {
+      b.classList.toggle("activo", (b.dataset.calVal || "") === val);
+    });
+
+    const grid = $("cal-meses-grid");
+    if (!grid) return;
+    const mapa = estado._calConteoMeses || new Map();
+    const ymActual = obtenerAnclaMeses().ymActual;
+    grid.innerHTML = MESES_CORTOS_CAL.map((nom, idx) => {
+      const mStr = String(idx + 1).padStart(2, "0");
+      const ymKey = `${anio}-${mStr}`;
+      const cnt = mapa.get(ymKey) || 0;
+      const activo = val === `emision:${ymKey}` || (val === "mes_actual" && ymKey === ymActual);
+      return `<button type="button" class="cal-mes-btn ${activo ? "activo" : ""} ${cnt === 0 ? "vacio" : ""}" data-cal-ym="${ymKey}" title="${esc(etiquetaMesYm(ymKey))} (${ent(cnt)} facturas)">
+        <strong>${nom}</strong>
+        <small>${cnt > 0 ? ent(cnt) : "—"}</small>
+      </button>`;
+    }).join("");
+  }
+
+  function seleccionarPeriodoCalendario(val) {
+    const sel = $("f-periodo");
+    if (!sel) return;
+    if (val && ![...sel.options].some((o) => o.value === val)) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = textoEtiquetaPeriodoCal(val);
+      sel.appendChild(opt);
+    }
+    sel.value = val;
+    const pop = $("cal-periodo-pop");
+    const trig = $("btn-f-periodo-cal");
+    if (pop) pop.hidden = true;
+    if (trig) trig.setAttribute("aria-expanded", "false");
+    renderCalendarioPeriodo();
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
   function coincideFiltroPeriodo(f) {
@@ -2484,6 +2558,7 @@
     if (per === "mes_actual") return fEm.startsWith(ymActual);
     if (per === "mes_anterior") return fEm.startsWith(ymAnterior);
     if (per === "anio_actual") return fEm.startsWith(anioActual);
+    if (per.startsWith("anio:")) return fEm.startsWith(per.slice(5));
     if (per.startsWith("emision:")) return fEm.startsWith(per.slice(8));
     if (per === "vence_mes_actual") return fVe.startsWith(ymActual);
     if (per === "vence_mes_sig") return fVe.startsWith(ymSiguiente);
@@ -2631,7 +2706,73 @@
   $("f-periodo")?.addEventListener("change", () => {
     const wrapFechas = $("wrap-f-fechas");
     if (wrapFechas) wrapFechas.hidden = ($("f-periodo")?.value || "") !== "personalizado";
+    renderCalendarioPeriodo();
     aplicarFiltros();
+  });
+
+  // Eventos del Calendario visual de Meses y Años
+  $("btn-f-periodo-cal")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const pop = $("cal-periodo-pop");
+    const trig = $("btn-f-periodo-cal");
+    if (!pop) return;
+    const abrir = pop.hidden;
+    pop.hidden = !abrir;
+    if (trig) trig.setAttribute("aria-expanded", String(abrir));
+    if (abrir) renderCalendarioPeriodo();
+  });
+  $("cal-anio-prev")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    estado._calAnioVista = (Number(estado._calAnioVista) || new Date().getFullYear()) - 1;
+    renderCalendarioPeriodo();
+  });
+  $("cal-anio-next")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    estado._calAnioVista = (Number(estado._calAnioVista) || new Date().getFullYear()) + 1;
+    renderCalendarioPeriodo();
+  });
+  $("cal-anio-lbl")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const a = Number(estado._calAnioVista) || new Date().getFullYear();
+    seleccionarPeriodoCalendario(`anio:${a}`);
+  });
+  $("cal-periodo-pop")?.addEventListener("click", (e) => {
+    const btnMes = e.target.closest("[data-cal-ym]");
+    if (btnMes) {
+      e.stopPropagation();
+      seleccionarPeriodoCalendario(`emision:${btnMes.dataset.calYm}`);
+      return;
+    }
+    const btnAt = e.target.closest("[data-cal-val]");
+    if (btnAt) {
+      e.stopPropagation();
+      seleccionarPeriodoCalendario(btnAt.dataset.calVal || "");
+    }
+  });
+  document.addEventListener("click", (e) => {
+    const pop = $("cal-periodo-pop");
+    if (pop && !pop.hidden && !e.target.closest("#lbl-f-periodo")) {
+      pop.hidden = true;
+      $("btn-f-periodo-cal")?.setAttribute("aria-expanded", "false");
+    }
+  });
+
+  // Toggle para ocultar / mostrar el apartado de porcentajes en la tarjeta principal Hero
+  const STORAGE_KEY_HERO_SIN_PCT = "beval_hero_ocultar_pct_v1";
+  function aplicarEstadoHeroPct() {
+    let ocultar = false;
+    try { ocultar = localStorage.getItem(STORAGE_KEY_HERO_SIN_PCT) === "1"; } catch {}
+    const hero = $("vendor-hero");
+    const btn = $("btn-toggle-hero-pct");
+    if (hero) hero.classList.toggle("sin-pct", ocultar);
+    if (btn) btn.textContent = ocultar ? "Ver %" : "Ocultar %";
+  }
+  aplicarEstadoHeroPct();
+  $("btn-toggle-hero-pct")?.addEventListener("click", () => {
+    const hero = $("vendor-hero");
+    const ocultar = !(hero?.classList.contains("sin-pct"));
+    try { localStorage.setItem(STORAGE_KEY_HERO_SIN_PCT, ocultar ? "1" : "0"); } catch {}
+    aplicarEstadoHeroPct();
   });
   ["f-fecha-tipo", "f-fecha-desde", "f-fecha-hasta"].forEach((id) => $(id)?.addEventListener("change", aplicarFiltros));
   ["f-desde", "f-hasta"].forEach((id) => $(id)?.addEventListener("input", () => {
@@ -2654,6 +2795,7 @@
     if ($("f-zona")) $("f-zona").value = "";
     if ($("f-estado")) $("f-estado").value = "";
     if ($("f-periodo")) $("f-periodo").value = "";
+    renderCalendarioPeriodo();
     if ($("f-fecha-tipo")) $("f-fecha-tipo").value = "emision";
     if ($("f-fecha-desde")) $("f-fecha-desde").value = "";
     if ($("f-fecha-hasta")) $("f-fecha-hasta").value = "";
@@ -7726,6 +7868,9 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     minFechaBcv: "2025-01-01",
     selloEstado: "pendiente",
     selloDetalle: "",
+    pdfComprobantes: [],
+    pdfCompIdx: 0,
+    motorEtiqueta: "",
   };
 
   function parseMontoFlex(val) {
@@ -7816,7 +7961,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     const dot = $("calc-ia-dot");
     const txt = $("calc-ia-txt");
     if (dot) dot.className = key ? "calc-dot ia" : "calc-dot ok";
-    if (txt) txt.textContent = key ? `Lector: IA Gemini Activa` : `Lector: Local Posicional`;
+    if (txt) txt.textContent = key ? `✦ IA Gemini` : `Lector Local`;
     if ($("calc-ia-key") && document.activeElement !== $("calc-ia-key")) {
       $("calc-ia-key").value = key;
     }
@@ -7849,14 +7994,18 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
   function actualizarBadgeTasasBcv(notaExtra = "") {
     const txt = $("calc-bcv-txt");
+    const btn = $("btn-calc-refrescar-bcv");
     if (!txt) return;
     if (calcState.tasasBcv.size === 0) {
-      txt.textContent = calcState.cargandoBcv ? "Tasas BCV: sincronizando..." : "Tasas BCV: sin conexión (ingreso manual)";
+      txt.textContent = calcState.cargandoBcv ? "BCV: sincronizando..." : "BCV: sin conexión";
       return;
     }
     const ultTasa = calcState.tasasBcv.get(calcState.maxFechaBcv) || 0;
     const rangoDesde = fecha(calcState.minFechaBcv || BCV_MIN_FECHA);
-    txt.textContent = `Tasas BCV en vivo · ${ent(calcState.tasasBcv.size)} fechas (${rangoDesde} – ${fecha(calcState.maxFechaBcv)}: ${fmtTasaVE(ultTasa)})${notaExtra}`;
+    txt.textContent = `BCV · ${fmtTasaVE(ultTasa)}${notaExtra}`;
+    if (btn) {
+      btn.title = `Tasas BCV en vivo · ${ent(calcState.tasasBcv.size)} fechas (${rangoDesde} – ${fecha(calcState.maxFechaBcv)}: ${fmtTasaVE(ultTasa)}). Clic para actualizar.`;
+    }
   }
 
   async function cargarTasasBcvEnVivo(forzar = false) {
@@ -7968,23 +8117,150 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       }
     }
     if (bar) {
-      if (est === "sin_sello") {
-        bar.style.borderColor = "var(--err-b, #dc2626)";
-        bar.style.background = "var(--err-bg, rgba(220,38,38,0.08))";
-      } else if (est === "con_sello") {
-        bar.style.borderColor = "var(--ok-b, #16a34a)";
-        bar.style.background = "var(--ok-bg, rgba(22,163,74,0.08))";
-      } else {
-        bar.style.borderColor = "var(--borde)";
-        bar.style.background = "var(--superficie-2)";
-      }
+      bar.classList.toggle("estado-ok", est === "con_sello");
+      bar.classList.toggle("estado-err", est === "sin_sello");
     }
+  }
+
+  const STORAGE_KEY_ARCHIVADOR_HIST = "beval_calc_archivador_hist_v1";
+  const STORAGE_KEY_ARCHIVADOR_INDICE = "beval_calc_archivador_facturas_v1";
+  const archState = {
+    dirHandle: null,
+    nombreCarpeta: "",
+    historial: [],
+    indiceFacturas: new Map(), // normNumDoc -> { numero, fecha_emision, codigo_cliente, razon_social, comprobante }
+    csvRespaldoMap: new Map(), // normNumDoc -> datos desde test_sheet.csv histórico
+    csvRespaldoCargado: false,
+    buscandoBdSet: new Set(),
+  };
+
+  async function cargarIndiceCsvRespaldoCalc() {
+    if (archState.csvRespaldoCargado) return;
+    archState.csvRespaldoCargado = true;
+    try {
+      const resp = await fetch("test_sheet.csv", { cache: "no-store" });
+      if (!resp.ok) return;
+      const txt = await resp.text();
+      const rows = parseCSV(txt);
+      for (let i = 1; i < rows.length; i++) {
+        const r = rows[i];
+        if (!r || r.length < 4 || !r[2]) continue;
+        const k = normNumDocCalc(r[2]);
+        const fEm = parseFechaIso(r[3]);
+        if (k && fEm) {
+          archState.csvRespaldoMap.set(k, {
+            factura: String(r[2]).trim(),
+            fecha_emision: fEm,
+            codigo_cliente: String(r[0] || "").trim(),
+            razon_social: String(r[1] || "").trim(),
+            origen_historico: "Histórico respaldo CSV",
+          });
+        }
+      }
+    } catch (e) {
+      archState.csvRespaldoCargado = false;
+    }
+  }
+
+  function cargarArchivadorLocal() {
+    try {
+      const h = JSON.parse(localStorage.getItem(STORAGE_KEY_ARCHIVADOR_HIST) || "[]");
+      archState.historial = Array.isArray(h) ? h : [];
+    } catch { archState.historial = []; }
+    try {
+      const idxObj = JSON.parse(localStorage.getItem(STORAGE_KEY_ARCHIVADOR_INDICE) || "{}");
+      archState.indiceFacturas = new Map(Object.entries(idxObj || {}));
+    } catch { archState.indiceFacturas = new Map(); }
+  }
+  cargarArchivadorLocal();
+
+  function guardarArchivadorLocal() {
+    try {
+      localStorage.setItem(STORAGE_KEY_ARCHIVADOR_HIST, JSON.stringify(archState.historial.slice(0, 200)));
+      localStorage.setItem(STORAGE_KEY_ARCHIVADOR_INDICE, JSON.stringify(Object.fromEntries(archState.indiceFacturas)));
+    } catch {}
+  }
+
+  function registrarFacturaEnIndiceLocal(numero, fechaEmision, codigoCli = "", razonSocial = "", comprobante = "") {
+    const k = normNumDocCalc(numero);
+    if (!k || !fechaEmision || !/^\d{4}-\d{2}-\d{2}$/.test(fechaEmision)) return;
+    archState.indiceFacturas.set(k, {
+      numero: String(numero).trim(),
+      fecha_emision: fechaEmision,
+      codigo_cliente: codigoCli,
+      razon_social: razonSocial,
+      comprobante,
+    });
   }
 
   function buscarFacturaEnCarteraCalc(numDoc) {
     const clave = normNumDocCalc(numDoc);
     if (!clave || clave === "0") return null;
-    return (estado.facturas || []).find((f) => normNumDocCalc(f.factura) === clave) || null;
+    const enCartera = (estado.facturas || []).find((f) => normNumDocCalc(f.factura) === clave);
+    if (enCartera) return enCartera;
+    // Buscar en el índice histórico del Archivador local
+    const enArch = archState.indiceFacturas.get(clave);
+    if (enArch && enArch.fecha_emision) {
+      return {
+        factura: enArch.numero || numDoc,
+        fecha_emision: enArch.fecha_emision,
+        codigo_cliente: enArch.codigo_cliente || "",
+        razon_social: enArch.razon_social || "",
+        origen_historico: "Archivador",
+      };
+    }
+    // Buscar en respaldo histórico CSV (test_sheet.csv: facturas ya pagadas/retiradas del listado pendiente)
+    const enCsv = archState.csvRespaldoMap.get(clave);
+    if (enCsv && enCsv.fecha_emision) {
+      return enCsv;
+    }
+    // Buscar en comprobantes asociados guardados en el portal
+    const comps = estado.comprobantesAsociados || {};
+    for (const c of Object.values(comps)) {
+      const fMatch = (c?.facturas || []).find((x) => normNumDocCalc(x.factura || x.numero || x) === clave);
+      if (fMatch && fMatch.fecha_emision) {
+        return {
+          factura: fMatch.factura || numDoc,
+          fecha_emision: fMatch.fecha_emision,
+          codigo_cliente: fMatch.codigo_cliente || c.codigo_cliente || "",
+          razon_social: fMatch.razon_social || c.cliente || "",
+          origen_historico: "Comprobantes",
+        };
+      }
+    }
+    return null;
+  }
+
+  async function buscarFacturaEnHistoricoBdCalc(numDoc) {
+    const clave = normNumDocCalc(numDoc);
+    if (!clave || archState.buscandoBdSet.has(clave) || !sb) return null;
+    archState.buscandoBdSet.add(clave);
+    try {
+      const { data, error } = await sb
+        .from("facturas")
+        .select("factura, fecha_emision, codigo_cliente, razon_social")
+        .ilike("factura", `%${clave}%`)
+        .limit(8);
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const exacta = data.find((r) => normNumDocCalc(r.factura) === clave) || data[0];
+        if (exacta && exacta.fecha_emision) {
+          const fIso = parseFechaIso(exacta.fecha_emision);
+          if (fIso) {
+            registrarFacturaEnIndiceLocal(exacta.factura, fIso, exacta.codigo_cliente || "", exacta.razon_social || "", "Supabase");
+            guardarArchivadorLocal();
+            sincronizarFechasYTasasNotasCredito(false);
+            renderTablaDocsCalc();
+            ejecutarAuditoriaYCalculosCalc();
+            return fIso;
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("Búsqueda histórica en BD para N/C:", err);
+    } finally {
+      archState.buscandoBdSet.delete(clave);
+    }
+    return null;
   }
 
   function buscarClienteEnCarteraCalc(rifRaw, nombreRaw) {
@@ -8015,21 +8291,26 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
   }
 
   function crearFilaDocCalc(parcial = {}) {
-    const fechaEm = parcial.fecha_emision || "";
+    const esNc = parcial.tipo_doc === "NC";
+    const fechaOrig = parcial.fecha_doc_original || parcial.fecha_emision || "";
+    // SEGURIDAD N/C: NUNCA usar la fecha propia de la Nota de Crédito para calcular BCV; esperar la fecha real de la factura afectada
+    const fechaEm = esNc ? (parcial.fecha_manual_factura ? (parcial.fecha_emision || "") : "") : (parcial.fecha_emision || "");
     const infoTasa = fechaEm ? buscarTasaBcvPorFecha(fechaEm) : { tasa: 0, exacta: false, fechaTasa: "" };
-    const tasaInicial = parcial.tasa_bcv > 0 ? Number(parcial.tasa_bcv) : infoTasa.tasa;
+    const tasaInicial = (!esNc && parcial.tasa_bcv > 0) ? Number(parcial.tasa_bcv) : infoTasa.tasa;
     return {
       id: calcState.nextId++,
-      tipo_doc: parcial.tipo_doc === "NC" ? "NC" : "FACTURA",
+      tipo_doc: esNc ? "NC" : "FACTURA",
       numero_factura: String(parcial.numero_factura || "").trim(),
       numero_nc: String(parcial.numero_nc || "").trim(),
       numero_control: String(parcial.numero_control || "").trim(),
       fecha_emision: fechaEm,
-      fecha_doc_original: parcial.fecha_doc_original || fechaEm,
+      fecha_doc_original: fechaOrig,
       fecha_heredada_factura: Boolean(parcial.fecha_heredada_factura),
+      fecha_manual_factura: Boolean(parcial.fecha_manual_factura),
+      origen_fecha_nc: parcial.origen_fecha_nc || "",
       tasa_bcv: tasaInicial,
       tasa_manual: Boolean(parcial.tasa_manual),
-      tasa_exacta: parcial.tasa_bcv > 0 ? true : infoTasa.exacta,
+      tasa_exacta: (!esNc && parcial.tasa_bcv > 0) ? true : infoTasa.exacta,
       fecha_tasa_usada: infoTasa.fechaTasa || fechaEm,
       monto_total_bs: Math.abs(Number(parcial.monto_total_bs) || 0),
       iva_causado_bs: Math.abs(Number(parcial.iva_causado_bs) || 0),
@@ -8060,6 +8341,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       let fechaFact = "";
       let tasaDeFact = 0;
       let tasaManualDeFact = false;
+      let origen = "";
 
       const kAfec = normNumDocCalc(d.numero_factura);
       const matchMismoComp = kAfec ? mapaFacturas.get(kAfec) : (unicaFactura.length === 1 ? unicaFactura[0] : null);
@@ -8068,6 +8350,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
           d.numero_factura = matchMismoComp.numero_factura;
         }
         fechaFact = matchMismoComp.fecha_emision;
+        origen = "Mismo comprobante";
         if (matchMismoComp.tasa_manual && matchMismoComp.tasa_bcv > 0) {
           tasaDeFact = matchMismoComp.tasa_bcv;
           tasaManualDeFact = true;
@@ -8076,12 +8359,14 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         const fc = buscarFacturaEnCarteraCalc(d.numero_factura);
         if (fc && fc.fecha_emision) {
           fechaFact = fc.fecha_emision;
+          origen = fc.origen_historico || "Cartera";
         }
       }
 
       if (fechaFact) {
         d.fecha_emision = fechaFact;
         d.fecha_heredada_factura = true;
+        d.origen_fecha_nc = origen;
         if (!d.tasa_manual) {
           if (tasaManualDeFact && tasaDeFact > 0) {
             d.tasa_bcv = tasaDeFact;
@@ -8094,8 +8379,29 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
             d.fecha_tasa_usada = info.fechaTasa || fechaFact;
           }
         }
+      } else if (d.fecha_manual_factura && d.fecha_emision) {
+        // El usuario ingresó manualmente la fecha real de la factura afectada
+        d.fecha_heredada_factura = true;
+        d.origen_fecha_nc = "Manual (Factura)";
+        if (!d.tasa_manual) {
+          const info = buscarTasaBcvPorFecha(d.fecha_emision);
+          d.tasa_bcv = info.tasa;
+          d.tasa_exacta = info.exacta;
+          d.fecha_tasa_usada = info.fechaTasa || d.fecha_emision;
+        }
       } else {
+        // N/C sola sin factura hallada aún: limpiar fecha/tasa para JAMÁS calcular con la fecha de la N/C
         d.fecha_heredada_factura = false;
+        d.origen_fecha_nc = "";
+        d.fecha_emision = "";
+        if (!d.tasa_manual) {
+          d.tasa_bcv = 0;
+          d.tasa_exacta = false;
+          d.fecha_tasa_usada = "";
+        }
+        if (kAfec && !archState.buscandoBdSet.has(kAfec)) {
+          buscarFacturaEnHistoricoBdCalc(d.numero_factura);
+        }
       }
 
       if (actualizarDom && tbody) {
@@ -8221,7 +8527,12 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     actualizarNotasFilasDom();
   }
 
-  function subtipoSoftlandTexto(tipoImp) {
+  function subtipoSoftlandTexto(tipoImp, esSoloNc = false) {
+    if (esSoloNc) {
+      if (tipoImp === "MUNICIPAL") return "Retención Municipal NC";
+      if (tipoImp === "ISLR") return "Retención I.S.L.R. NC";
+      return "Retención IVA NC";
+    }
     if (tipoImp === "MUNICIPAL") return "Retención Municipal";
     if (tipoImp === "ISLR") return "Retención I.S.L.R.";
     return "Retención I.V.A.";
@@ -8344,11 +8655,10 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         nums.push(s);
       }
     };
-    // Listar TODAS las facturas y TODAS las notas de crédito (sin límite y sin prefijo "NC ")
+    // Formato exacto: comprobante / factura / factura / nc ... (todo separado por " / ", sin comas)
     docsActivos.filter((d) => d.tipo_doc === "FACTURA").forEach((d) => agregar(d.numero_factura));
     docsActivos.filter((d) => d.tipo_doc === "NC").forEach((d) => agregar(d.numero_nc || d.numero_factura));
-    const der = nums.join(", ");
-    return [comp, der].filter(Boolean).join(" / ");
+    return [comp, ...nums].filter(Boolean).join(" / ");
   }
 
   function ejecutarAuditoriaYCalculosCalc() {
@@ -8424,7 +8734,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     // - Si la N/C viene sola (sin facturas, o saldo neto negativo): Débito -> Otro Débito -> Subtipo Retención [IVA/Mun/ISLR]
     // - Si hay Factura(s) (solas o con N/C): Crédito -> Otro Crédito -> Subtipo Retención [IVA/Mun/ISLR], aplicando el neto a la factura
     const esSoloNcODebito = (ncRows.length > 0 && facturasRows.length === 0) || netoUsdExact < -0.004;
-    const subtipo = subtipoSoftlandTexto(calcState.tipoImpuesto);
+    const subtipo = subtipoSoftlandTexto(calcState.tipoImpuesto, esSoloNcODebito);
     const rutaEl = $("calc-softland-ruta");
     if (rutaEl) {
       if (esSoloNcODebito) {
@@ -8505,6 +8815,25 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
             <button type="button" class="btn-sf-copy primario" data-copy-text="${montoStr}">Copiar $</button>
           </div>`;
         }).join("");
+      } else if (esSoloNcODebito && ncRows.length > 0) {
+        apliWrap.hidden = false;
+        if ($("calc-aplicacion-nota")) {
+          $("calc-aplicacion-nota").textContent = "Nota de Crédito sola: carga en Softland en Débito -> Otro Débito (cálculo a fecha de factura afectada).";
+        }
+        apliLista.innerHTML = ncRows.map((nc, idx) => {
+          const usdNc = nc.tasa_bcv > 0 ? nc.retenido_bs / nc.tasa_bcv : 0;
+          const montoStr = fmtDot2(usdNc);
+          const numNc = nc.numero_nc || `(N/C #${idx + 1})`;
+          return `<div class="calc-apli-row">
+            <div>
+              <strong>N/C ${esc(numNc)}</strong>
+              <span style="color:var(--tx-3); font-size:11.5px;"> · Afecta Fact. <strong>${esc(nc.numero_factura || "—")}</strong> · Fecha factura: ${nc.fecha_emision ? fecha(nc.fecha_emision) : "Pendiente"} (Tasa ${fmtDot4(nc.tasa_bcv)})</span>
+            </div>
+            <span class="calc-apli-monto">$${montoStr}</span>
+            <button type="button" class="btn-sf-copy" data-copy-text="${esc(numNc)}">Copiar N/C</button>
+            <button type="button" class="btn-sf-copy primario" data-copy-text="${montoStr}">Copiar $</button>
+          </div>`;
+        }).join("");
       } else {
         apliWrap.hidden = true;
         apliLista.innerHTML = "";
@@ -8527,6 +8856,16 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     }
 
     const hallazgos = []; // { nivel: "ok"|"warn"|"err", html: string }
+
+    // Punto de control de páginas y múltiples comprobantes en el mismo PDF
+    const totPagsPdf = (calcState.paginasCanvas || []).length;
+    const nCompsPdf = (calcState.pdfComprobantes || []).length;
+    if (totPagsPdf > 1) {
+      hallazgos.push({
+        nivel: "ok",
+        html: `<strong>Control multi-página:</strong> se analizaron las <strong>${totPagsPdf} páginas</strong> completas del archivo${nCompsPdf > 1 ? ` · <strong>${nComprobantesPdfTexto(nCompsPdf)}</strong> en este PDF` : ""}.`
+      });
+    }
 
     // 0A. Verificación OBLIGATORIA de Sello del Agente de Retención ("si no tiene sello no procede")
     const selloEst = calcState.selloEstado || "pendiente";
@@ -8617,15 +8956,20 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         if (!nc.numero_factura) {
           hallazgos.push({
             nivel: "err",
-            html: `<strong>Nota de Crédito ${esc(etqNc)} sin factura relacionada:</strong> toda N/C debe indicar obligatoriamente su <strong>N° de Factura Afectada</strong> para calcular con la fecha real de la factura.`
+            html: `<strong>Nota de Crédito ${esc(etqNc)} sin factura relacionada:</strong> toda N/C debe indicar obligatoriamente su <strong>N° de Factura Afectada</strong> para calcular con la fecha real de la factura (NO usar fecha de la N/C: ${nc.fecha_doc_original ? fecha(nc.fecha_doc_original) : "—"}).`
           });
         } else if (nc.fecha_heredada_factura && nc.fecha_emision) {
           const notaOrig = nc.fecha_doc_original && nc.fecha_doc_original !== nc.fecha_emision
-            ? ` (en el comprobante la N/C dice ${fecha(nc.fecha_doc_original)}, se ignora y se usa la de la factura)`
-            : "";
+            ? ` (en el comprobante la N/C dice ${fecha(nc.fecha_doc_original)}, se ignora y se usa la de la factura${nc.origen_fecha_nc ? ` · fuente: ${esc(nc.origen_fecha_nc)}` : ""})`
+            : (nc.origen_fecha_nc ? ` (fuente: ${esc(nc.origen_fecha_nc)})` : "");
           hallazgos.push({
             nivel: "ok",
             html: `N/C <strong>${esc(etqNc)}</strong> vinculada a Factura <strong>${esc(nc.numero_factura)}</strong>: tasa calculada con la <strong>fecha real de la factura (${fecha(nc.fecha_emision)} · ${fmtDot4(nc.tasa_bcv)})</strong>${notaOrig}.`
+          });
+        } else {
+          hallazgos.push({
+            nivel: "err",
+            html: `<strong>N/C ${esc(etqNc)} sola — falta fecha de Factura ${esc(nc.numero_factura)}:</strong> no está en cartera activa; para NO cometer el error de usar la fecha de la N/C (${nc.fecha_doc_original ? fecha(nc.fecha_doc_original) : "—"}), busca la fecha real de esa factura en Softland o ingrésala en la fila. <button type="button" class="btn-audit-fix" data-buscar-fact-bd="${esc(nc.numero_factura)}">🔍 Buscar en BD</button>`
           });
         }
       });
@@ -9131,7 +9475,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     const rot90 = rot === 90 || rot === 270;
     const origW = rot90 ? srcCanvas.height : srcCanvas.width;
     const origH = rot90 ? srcCanvas.width : srcCanvas.height;
-    const maxDim = 1850;
+    const maxDim = (calcState.paginasCanvas?.length || 1) > 2 ? 1550 : 1850;
     const escala = Math.min(1, maxDim / Math.max(origW, origH, 1));
     const w = Math.max(1, Math.round(origW * escala));
     const h = Math.max(1, Math.round(origH * escala));
@@ -9147,106 +9491,239 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     return tmp.toDataURL("image/jpeg", 0.90).split(",")[1];
   }
 
+  function nComprobantesPdfTexto(n) {
+    return `${n} comprobante${n === 1 ? "" : "s"} detectado${n === 1 ? "" : "s"}`;
+  }
+
   async function analizarComprobanteConGeminiIA(canvases, textoAuxiliar) {
     const apiKey = obtenerGeminiKey();
     if (!apiKey) throw new Error("API Key de Gemini no configurada.");
     const modeloPrincipal = obtenerGeminiModel() || GEMINI_MODEL_DEFAULT;
     const candidatos = [...new Set([modeloPrincipal, ...GEMINI_MODELOS_FALLBACK])];
 
-    const parts = [];
-    const prompt = `Eres un auditor fiscal experto en Venezuela y en el ERP Softland para la empresa BEVAL (RIF J-31159221-0).
-Analiza la(s) imagen(es) de este comprobante de retención (y el texto auxiliar si existe) y devuelve EXCLUSIVAMENTE un JSON válido con esta estructura exacta:
+    const listaCanvases = canvases || [];
+    const totalPags = Math.max(1, listaCanvases.length);
+    const BATCH_SIZE = 3;
+    const batches = [];
+    for (let i = 0; i < totalPags; i += BATCH_SIZE) {
+      batches.push({
+        startIdx: i,
+        slice: listaCanvases.slice(i, i + BATCH_SIZE),
+      });
+    }
+
+    const todosComprobantes = [];
+    let ultimoModeloUsado = modeloPrincipal;
+
+    for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+      const batch = batches[bIdx];
+      const pagDesde = batch.startIdx + 1;
+      const pagHasta = batch.startIdx + batch.slice.length;
+      if ($("calc-procesando-txt")) {
+        $("calc-procesando-txt").textContent = batches.length > 1
+          ? `Analizando páginas ${pagDesde}–${pagHasta} de ${totalPags} con IA...`
+          : `Leyendo ${totalPags === 1 ? "documento" : `${totalPags} páginas`} con IA...`;
+      }
+
+      const parts = [];
+      const prompt = `Eres un auditor fiscal experto en Venezuela y en el ERP Softland para la empresa BEVAL (RIF J-31159221-0).
+Analiza TODAS las imágenes entregadas (corresponden a las páginas ${pagDesde} a ${pagHasta} de un total de ${totalPags} página(s)) y devuelve EXCLUSIVAMENTE un JSON válido con esta estructura exacta:
 {
-  "tipo_impuesto": "IVA" | "MUNICIPAL" | "ISLR",
-  "nro_comprobante": "string EXACTO tal como aparece impreso respetando ceros y cantidad de dígitos aunque tenga más de 14 dígitos",
-  "fecha_comprobante": "YYYY-MM-DD",
-  "periodo_fiscal": "AAAAMM (ej: 202610, o vacío si no aparece)",
-  "agente_nombre": "razón social del cliente agente de retención",
-  "agente_rif": "J-XXXXXXXX-X",
-  "beneficiario_rif": "J-XXXXXXXX-X del sujeto retenido / beneficiario",
-  "tiene_sello": true | false,
-  "tiene_firma": true | false,
-  "detalle_sello": "descripción breve del sello húmedo o digital del agente de retención (ej: 'Sello húmedo INVERSIONES DASLI, C.A. RIF J-29385578-0') o 'Sin sello visible'",
-  "total_retenido_pdf_bs": numero_en_bolivares_del_total_retenido,
-  "documentos": [
+  "comprobantes": [
     {
-      "tipo_doc": "FACTURA" | "NC",
-      "numero_factura": "número de factura (o número de factura afectada si es NC)",
-      "numero_nc": "número de nota de crédito si tipo_doc es NC, si no cadena vacía",
-      "fecha_emision": "YYYY-MM-DD (fecha de emisión de esa factura o NC)",
-      "monto_total_bs": numero_total_compra_con_iva_o_0,
-      "base_bs": numero_base_imponible_en_bs,
-      "alicuota_iva": 16,
-      "iva_causado_bs": numero_impuesto_iva_causado_o_0,
-      "porcentaje": numero_porcentaje_retencion (ej: 75 o 100 en IVA; 1.25 en Municipal; 1, 2, 3 o 5 en ISLR),
-      "sustraendo_bs": 0,
-      "retenido_bs": numero_positivo_valor_retenido_de_esa_linea_en_bs
+      "pagina_inicio": numero_entero_de_pagina_donde_inicia_este_comprobante,
+      "pagina_fin": numero_entero_de_pagina_donde_termina_este_comprobante,
+      "rotacion_sugerida": 0 | 90 | 180 | 270,
+      "tipo_impuesto": "IVA" | "MUNICIPAL" | "ISLR",
+      "nro_comprobante": "string EXACTO tal como aparece impreso respetando ceros y cantidad de dígitos aunque tenga más de 14 dígitos",
+      "fecha_comprobante": "YYYY-MM-DD",
+      "periodo_fiscal": "AAAAMM (ej: 202610, o vacío si no aparece)",
+      "agente_nombre": "razón social del cliente agente de retención",
+      "agente_rif": "J-XXXXXXXX-X",
+      "beneficiario_rif": "J-XXXXXXXX-X del sujeto retenido / beneficiario",
+      "tiene_sello": true | false,
+      "tiene_firma": true | false,
+      "detalle_sello": "descripción breve del sello húmedo o digital del agente de retención (ej: 'Sello húmedo SUVALCAR, C.A.') o 'Sin sello visible'",
+      "total_retenido_pdf_bs": numero_en_bolivares_del_total_retenido,
+      "documentos": [
+        {
+          "tipo_doc": "FACTURA" | "NC",
+          "numero_factura": "número de factura (o número de factura afectada si es NC)",
+          "numero_nc": "número de nota de crédito si tipo_doc es NC, si no cadena vacía",
+          "fecha_emision": "YYYY-MM-DD (fecha de emisión de esa factura o NC)",
+          "monto_total_bs": numero_total_compra_con_iva_o_0,
+          "base_bs": numero_base_imponible_en_bs,
+          "alicuota_iva": 16,
+          "iva_causado_bs": numero_impuesto_iva_causado_o_0,
+          "porcentaje": numero_porcentaje_retencion (ej: 75 o 100 en IVA; 1.25 en Municipal; 1, 2, 3 o 5 en ISLR),
+          "sustraendo_bs": 0,
+          "retenido_bs": numero_positivo_valor_retenido_de_esa_linea_en_bs
+        }
+      ]
     }
   ]
 }
 Reglas estrictas:
-- Extrae TODAS las filas de la tabla (aunque sean 10 o más facturas/notas de crédito). No incluyas la fila de Totales como documento.
+- MULTI-COMPROBANTE Y MULTI-PÁGINA: si el archivo trae VARIOS comprobantes de retención distintos (diferentes N° Comprobante en distintas páginas), devuélvelos TODOS como objetos separados dentro de "comprobantes". Si un mismo comprobante continúa en varias páginas, mantén sus documentos agrupados en ese comprobante.
+- IGNORAR PÁGINAS QUE NO SON COMPROBANTES: si una página es un comprobante de transferencia bancaria (BBVA, Banesco, Mercantil, pago a proveedores, nota de entrega, factura comercial sin tabla de retención), NO la incluyas como comprobante ni inventes filas de retención a partir de ella.
+- PÁGINAS DE LADO O VOLTEADAS: lee con total precisión incluso si la página está girada 90°, 180° o 270°, e indica en "rotacion_sugerida" los grados en sentido horario (0, 90, 180 o 270) necesarios para enderezarla verticalmente y leerla normal.
+- Extrae TODAS las filas de la tabla de cada comprobante (aunque sean 10, 20 o más facturas/notas de crédito). No incluyas la fila de Totales como documento.
 - NO corrijas errores del documento: transcribe exactamente los números, fechas, bases y montos impresos para que el auditor pueda detectar discrepancias.
 - VERIFICACIÓN DE AÑO EN FECHAS: lee con máxima precisión los dígitos del año (distingue bien 6 vs 7, 5 vs 6, 2025 vs 2026) contrastando los trazos con la fecha_comprobante y el periodo_fiscal para no leer años futuros por error de OCR.
-- DETECCIÓN OBLIGATORIA DE SELLO (tiene_sello): examina cuidadosamente la zona de firma/pie del comprobante (y todo el documento) buscando un SELLO HÚMEDO o SELLO DIGITAL del Agente de Retención (normalmente con razón social, RIF, dirección o recuadro/óvalo/tinta azul, morada, roja o gris). NO confundas el logotipo del encabezado ni una firma manuscrita sola sin sello con un sello. Si solo hay firma manuscrita o espacio en blanco sin sello, devuelve "tiene_sello": false.
+- DETECCIÓN OBLIGATORIA DE SELLO (tiene_sello): examina cuidadosamente la zona de firma/pie del comprobante buscando un SELLO HÚMEDO o SELLO DIGITAL del Agente de Retención. NO confundas el logotipo del encabezado ni una firma manuscrita sola sin sello con un sello. Si solo hay firma manuscrita o espacio en blanco sin sello, devuelve "tiene_sello": false.
 - Si una línea tiene Número de Nota de Crédito o es Tipo Trans 03 / NC / valor negativo, pon "tipo_doc": "NC", coloca el número de la nota en "numero_nc" y la factura afectada en "numero_factura", y pon "retenido_bs" como número positivo.
 - Convierte todos los montos con formato venezolano (1.234,56) a número JSON estándar (1234.56).`;
 
-    parts.push({ text: prompt });
-    if (textoAuxiliar && textoAuxiliar.trim()) {
-      parts.push({ text: `Texto digital extraído como apoyo:\n${textoAuxiliar.slice(0, 12000)}` });
-    }
-    for (const c of (canvases || []).slice(0, 4)) {
-      const b64 = prepararImagenParaGemini(c, calcState.rotacion);
-      if (b64) {
-        parts.push({ inline_data: { mime_type: "image/jpeg", data: b64 } });
+      parts.push({ text: prompt });
+      if (textoAuxiliar && textoAuxiliar.trim()) {
+        parts.push({ text: `Texto digital extraído como apoyo:\n${textoAuxiliar.slice(0, 14000)}` });
       }
+      batch.slice.forEach((c, idxInBatch) => {
+        const numPagReal = batch.startIdx + idxInBatch + 1;
+        parts.push({ text: `--- Imagen Página ${numPagReal} de ${totalPags} ---` });
+        const b64 = prepararImagenParaGemini(c, calcState.rotacion);
+        if (b64) {
+          parts.push({ inline_data: { mime_type: "image/jpeg", data: b64 } });
+        }
+      });
+
+      let ultimoError = null;
+      let resBatch = null;
+      for (const modelo of candidatos) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 45000);
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const resp = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: ctrl.signal,
+            body: JSON.stringify({
+              contents: [{ parts }],
+              generationConfig: {
+                temperature: 0.0,
+                responseMimeType: "application/json",
+              },
+            }),
+          });
+          clearTimeout(timer);
+          if (!resp.ok) {
+            const errTxt = await resp.text().catch(() => "");
+            ultimoError = new Error(`${modelo} HTTP ${resp.status}: ${errTxt.slice(0, 140)}`);
+            if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+              throw ultimoError;
+            }
+            continue;
+          }
+          const json = await resp.json();
+          const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+          const limpio = rawText.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
+          const parsed = JSON.parse(limpio);
+          ultimoModeloUsado = modelo;
+          resBatch = parsed;
+          break;
+        } catch (err) {
+          clearTimeout(timer);
+          ultimoError = err;
+          if (String(err?.message || "").includes("HTTP 400") || String(err?.message || "").includes("HTTP 401") || String(err?.message || "").includes("HTTP 403")) {
+            throw err;
+          }
+        }
+      }
+      if (!resBatch) {
+        throw ultimoError || new Error("Ningún modelo de Gemini respondió.");
+      }
+
+      const listaB = Array.isArray(resBatch.comprobantes)
+        ? resBatch.comprobantes
+        : (resBatch.documentos || resBatch.nro_comprobante ? [resBatch] : []);
+
+      listaB.forEach((comp) => {
+        if (!comp) return;
+        const docsValidos = Array.isArray(comp.documentos) ? comp.documentos : [];
+        if (docsValidos.length === 0 && !comp.nro_comprobante) return;
+        const nroKey = String(comp.nro_comprobante || "").replace(/\D/g, "");
+        const prev = nroKey ? todosComprobantes.find((x) => String(x.nro_comprobante || "").replace(/\D/g, "") === nroKey) : null;
+        if (prev) {
+          prev.documentos = [...(prev.documentos || []), ...docsValidos];
+          if (comp.tiene_sello === true) {
+            prev.tiene_sello = true;
+            prev.detalle_sello = comp.detalle_sello || prev.detalle_sello;
+          }
+          if (Number(comp.total_retenido_pdf_bs) > Number(prev.total_retenido_pdf_bs || 0)) {
+            prev.total_retenido_pdf_bs = comp.total_retenido_pdf_bs;
+          }
+          prev.pagina_fin = Math.max(Number(prev.pagina_fin) || pagHasta, Number(comp.pagina_fin) || pagHasta);
+        } else {
+          todosComprobantes.push({
+            ...comp,
+            pagina_inicio: Number(comp.pagina_inicio) || pagDesde,
+            pagina_fin: Number(comp.pagina_fin) || pagHasta,
+          });
+        }
+      });
     }
 
-    let ultimoError = null;
-    for (const modelo of candidatos) {
-      if ($("calc-procesando-txt")) {
-        $("calc-procesando-txt").textContent = `Leyendo imagen con ${modelo}...`;
-      }
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 35000);
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const resp = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: ctrl.signal,
-          body: JSON.stringify({
-            contents: [{ parts }],
-            generationConfig: {
-              temperature: 0.0,
-              responseMimeType: "application/json",
-            },
-          }),
-        });
-        clearTimeout(timer);
-        if (!resp.ok) {
-          const errTxt = await resp.text().catch(() => "");
-          ultimoError = new Error(`${modelo} HTTP ${resp.status}: ${errTxt.slice(0, 140)}`);
-          if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
-            throw ultimoError; // Llave inválida: no reintentar otros modelos
-          }
-          continue; // 404 / 429 / 503 -> probar siguiente modelo
-        }
-        const json = await resp.json();
-        const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-        const limpio = rawText.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
-        const parsed = JSON.parse(limpio);
-        return { datos: parsed, modeloUsado: modelo };
-      } catch (err) {
-        clearTimeout(timer);
-        ultimoError = err;
-        if (String(err?.message || "").includes("HTTP 400") || String(err?.message || "").includes("HTTP 401") || String(err?.message || "").includes("HTTP 403")) {
-          throw err;
-        }
-      }
+    if (todosComprobantes.length === 0) {
+      return {
+        datos: { tipo_impuesto: "IVA", nro_comprobante: "", documentos: [] },
+        comprobantes: [],
+        modeloUsado: ultimoModeloUsado,
+      };
     }
-    throw ultimoError || new Error("Ningún modelo de Gemini respondió.");
+    return {
+      datos: todosComprobantes[0],
+      comprobantes: todosComprobantes,
+      modeloUsado: ultimoModeloUsado,
+    };
+  }
+
+  function renderPdfComprobantesBar() {
+    const bar = $("calc-pdf-comp-bar");
+    const meta = $("calc-pdf-comp-meta");
+    const pills = $("calc-pdf-comp-pills");
+    if (!bar || !pills) return;
+    const list = calcState.pdfComprobantes || [];
+    if (list.length <= 1) {
+      bar.hidden = true;
+      pills.innerHTML = "";
+      return;
+    }
+    bar.hidden = false;
+    const totalPags = (calcState.paginasCanvas || []).length;
+    if (meta) {
+      meta.textContent = `${list.length} comprobantes · ${totalPags} páginas leídas (haz clic para alternar y procesar cada uno)`;
+    }
+    pills.innerHTML = list.map((c, idx) => {
+      const activo = idx === calcState.pdfCompIdx;
+      const nDocs = (c.documentos || []).length;
+      const totBs = Number(c.total_retenido_pdf_bs) > 0
+        ? fmtBs(c.total_retenido_pdf_bs)
+        : fmtBs((c.documentos || []).reduce((s, d) => s + (Math.abs(Number(d.retenido_bs)) || 0), 0));
+      const pTag = c.pagina_inicio ? `Pág. ${c.pagina_inicio}` : `#${idx + 1}`;
+      return `<button type="button" class="btn-pdf-comp ${activo ? "activo" : ""}" data-pdf-comp-idx="${idx}">
+        <span>${idx + 1}. ${esc(c.nro_comprobante || pTag)}</span>
+        <small style="opacity:.8;">· ${nDocs} doc · Bs. ${totBs}</small>
+      </button>`;
+    }).join("");
+  }
+
+  function seleccionarPdfComprobante(idx) {
+    const list = calcState.pdfComprobantes || [];
+    if (idx < 0 || idx >= list.length) return;
+    calcState.pdfCompIdx = idx;
+    const comp = list[idx];
+    const pagIni = Number(comp.pagina_inicio) || 1;
+    if (pagIni >= 1 && pagIni <= (calcState.paginasCanvas || []).length) {
+      calcState.paginaActual = pagIni - 1;
+    }
+    const rotSug = Number(comp.rotacion_sugerida);
+    if ([0, 90, 180, 270].includes(rotSug)) {
+      calcState.rotacion = rotSug;
+    }
+    aplicarResultadoExtraccionCalc(comp, calcState.motorEtiqueta || "✦ IA");
+    renderPdfComprobantesBar();
+    renderizarPaginaVisorCalc();
   }
 
   function aplicarResultadoExtraccionCalc(datos, motorEtiqueta) {
@@ -9256,6 +9733,7 @@ Reglas estrictas:
     calcState.selloEstado = "pendiente";
     calcState.selloDetalle = "";
     actualizarUiSelloCalc();
+    renderPdfComprobantesBar();
 
     if (datos.tipo_impuesto && ["IVA", "MUNICIPAL", "ISLR"].includes(datos.tipo_impuesto)) {
       calcState.tipoImpuesto = datos.tipo_impuesto;
@@ -9371,6 +9849,7 @@ Reglas estrictas:
 
       const tieneGemini = Boolean(obtenerGeminiKey());
       let datosFinales = null;
+      let listaCompsIa = [];
       let etiquetaMotor = "Lector Local Posicional";
       let errorIaMensaje = "";
 
@@ -9379,6 +9858,7 @@ Reglas estrictas:
           if ($("calc-procesando-titulo")) $("calc-procesando-titulo").textContent = "Analizando con IA Gemini Vision...";
           const resIa = await analizarComprobanteConGeminiIA(paginasCanvas, textoExtraido);
           datosFinales = resIa.datos;
+          listaCompsIa = Array.isArray(resIa.comprobantes) ? resIa.comprobantes : (datosFinales ? [datosFinales] : []);
           etiquetaMotor = `✦ IA ${resIa.modeloUsado}`;
         } catch (errIa) {
           errorIaMensaje = errIa?.message || String(errIa);
@@ -9413,16 +9893,32 @@ Reglas estrictas:
 
       if (!datosFinales) {
         datosFinales = extraerDatosLocalComprobante(textoExtraido, lineasPos);
+        listaCompsIa = [datosFinales];
         etiquetaMotor = textoExtraido.trim().length >= 25
           ? (esPdf && !errorIaMensaje ? "Lector Local Posicional" : "OCR Local (Respaldo)")
           : "Modo Manual (Imagen escaneada)";
       }
 
+      calcState.pdfComprobantes = listaCompsIa.length > 0 ? listaCompsIa : [datosFinales];
+      calcState.pdfCompIdx = 0;
+      calcState.motorEtiqueta = etiquetaMotor;
+
+      const pagIni = Number(datosFinales?.pagina_inicio) || 1;
+      if (pagIni >= 1 && pagIni <= paginasCanvas.length) {
+        calcState.paginaActual = pagIni - 1;
+      }
+      const rotSug = Number(datosFinales?.rotacion_sugerida);
+      if (!forzarSoloIA && [0, 90, 180, 270].includes(rotSug)) {
+        calcState.rotacion = rotSug;
+      }
+
       aplicarResultadoExtraccionCalc(datosFinales, etiquetaMotor);
+      renderPdfComprobantesBar();
       if (errorIaMensaje) {
         aviso(`Aviso IA (${errorIaMensaje.slice(0, 70)}) · Leído con respaldo local`);
       } else {
-        aviso(`Comprobante leído (${datosFinales.tipo_impuesto} · ${datosFinales.documentos?.length || 0} doc.)`);
+        const extraComps = calcState.pdfComprobantes.length > 1 ? ` · ${calcState.pdfComprobantes.length} comprobantes en este PDF` : "";
+        aviso(`Comprobante leído (${datosFinales.tipo_impuesto} · ${datosFinales.documentos?.length || 0} doc.${extraComps})`);
       }
     } catch (err) {
       console.error("Error procesando comprobante en calculadora:", err);
@@ -9443,7 +9939,10 @@ Reglas estrictas:
     calcState.aplicadasCheck.clear();
     calcState.selloEstado = "pendiente";
     calcState.selloDetalle = "";
+    calcState.pdfComprobantes = [];
+    calcState.pdfCompIdx = 0;
     actualizarUiSelloCalc();
+    renderPdfComprobantesBar();
     if ($("calc-file-input")) $("calc-file-input").value = "";
     if ($("calc-archivo-nombre")) $("calc-archivo-nombre").textContent = "Modo cálculo manual";
     if ($("calc-motor-usado")) $("calc-motor-usado").hidden = true;
@@ -9495,9 +9994,12 @@ Reglas estrictas:
     aviso(`Copiado para Softland: ${val}`);
   }
 
-  function iniciarModuloCalculadora() {
+  async function iniciarModuloCalculadora() {
     actualizarBadgeEstadoIA();
     actualizarBadgeCorreoCalc();
+    actualizarUiArchivador();
+    restaurarDirHandleArchivador();
+    await cargarIndiceCsvRespaldoCalc();
     cargarTasasBcvEnVivo(false);
     if (!calcState.iniciado) {
       calcState.iniciado = true;
@@ -9747,7 +10249,13 @@ Reglas estrictas:
       doc.numero_nc = inp.value.trim();
     } else if (field === "fecha_emision") {
       doc.fecha_emision = inp.value;
-      doc.fecha_doc_original = inp.value;
+      if (doc.tipo_doc === "NC") {
+        doc.fecha_manual_factura = Boolean(inp.value);
+        doc.fecha_heredada_factura = Boolean(inp.value);
+        doc.origen_fecha_nc = inp.value ? "Manual (Factura)" : "";
+      } else {
+        doc.fecha_doc_original = inp.value;
+      }
       doc.tasa_manual = false;
       const info = buscarTasaBcvPorFecha(doc.fecha_emision);
       doc.tasa_bcv = info.tasa;
@@ -9828,6 +10336,17 @@ Reglas estrictas:
 
   // Botón de auto-corrección de fecha o verificación de sello desde auditoría
   $("calc-audit-lista")?.addEventListener("click", (e) => {
+    const btnBd = e.target.closest("[data-buscar-fact-bd]");
+    if (btnBd) {
+      const nFact = btnBd.dataset.buscarFactBd;
+      aviso(`Buscando fecha real de factura ${nFact} en base de datos...`);
+      archState.buscandoBdSet.delete(normNumDocCalc(nFact));
+      buscarFacturaEnHistoricoBdCalc(nFact).then((fHallada) => {
+        if (fHallada) aviso(`✓ Factura ${nFact} encontrada: fecha ${fecha(fHallada)}`);
+        else aviso(`No se encontró la factura ${nFact} en BD histórica; ingresa su fecha real de emisión.`);
+      });
+      return;
+    }
     const btnSello = e.target.closest("[data-set-sello]");
     if (btnSello) {
       calcState.selloEstado = btnSello.dataset.setSello || "pendiente";
@@ -9876,6 +10395,12 @@ Reglas estrictas:
       copiarTextoSoftland(btnTxt.dataset.copyText, btnTxt);
       return;
     }
+  });
+
+  $("calc-pdf-comp-pills")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-pdf-comp-idx]");
+    if (!btn) return;
+    seleccionarPdfComprobante(Number(btn.dataset.pdfCompIdx));
   });
 
   $("calc-aplicacion-lista")?.addEventListener("change", (e) => {
@@ -10014,14 +10539,14 @@ Reglas estrictas:
     if (dot) dot.className = conectado ? "calc-dot ok" : "calc-dot";
     if (txt) {
       if (!conectado) {
-        txt.textContent = "Correo: Sin conectar";
+        txt.textContent = "✉ Bandeja Correo";
       } else if (mailState.cargando) {
-        txt.textContent = "Correo: cargando...";
+        txt.textContent = "✉ Cargando...";
       } else {
         const visibles = mailState.items.filter((x) => !mailState.descartados.has(x.threadId) && (x.adjuntos || []).length > 0).length;
         txt.textContent = mailState.items.length > 0
-          ? `${mailState.cuenta} · ${visibles} recib.`
-          : `${mailState.cuenta} · Conectado`;
+          ? `✉ Bandeja (${visibles})`
+          : `✉ Bandeja Correo`;
       }
     }
     if ($("calc-mail-url") && document.activeElement !== $("calc-mail-url")) $("calc-mail-url").value = cfg.url;
@@ -10102,7 +10627,11 @@ Reglas estrictas:
     cont.innerHTML = filtrados.map(({ item, origIdx }) => {
       const activo = origIdx === mailState.activoIdx;
       const nAdj = (item.adjuntos || []).length;
-      const etqEstado = item.isUnread ? "No leído" : (item.estado === "aprobado" ? "✓ Procesado" : (item.estado === "rechazado" ? "✕ Rechazado" : "Leído"));
+      const etqEstado = (item.estado === "aprobado")
+        ? (item.isUnread ? "✓ Procesado (No leído)" : "✓ Procesado")
+        : (item.estado === "rechazado"
+          ? (item.isUnread ? "✕ Rechazado (No leído)" : "✕ Rechazado")
+          : (item.isUnread ? "No leído" : "Leído"));
       const btnAccion = verDescartados
         ? `<button type="button" class="btn btn-sm" data-mail-restaurar="${esc(item.threadId)}" title="Volver a mostrar en Recibidos">Restaurar</button>`
         : `<button type="button" class="btn btn-sm" data-mail-descartar-idx="${origIdx}" title="Descartar sin responder (no volver a ver)">✕ Descartar</button>`;
@@ -10133,8 +10662,12 @@ Reglas estrictas:
       return;
     }
     bar.hidden = false;
+    const adjs = item.adjuntos || [];
+    const resMap = item._resultadosAdj || {};
+    const revCnt = Object.keys(resMap).length;
     if ($("calc-mail-activo-idx")) {
-      $("calc-mail-activo-idx").textContent = `Correo ${mailState.activoIdx + 1} / ${mailState.items.length}`;
+      const extraAdj = adjs.length > 1 ? ` · Adj. ${mailState.activoAdjIdx + 1}/${adjs.length} (${revCnt}/${adjs.length} rev.)` : "";
+      $("calc-mail-activo-idx").textContent = `Correo ${mailState.activoIdx + 1} / ${mailState.items.length}${extraAdj}`;
     }
     if ($("calc-mail-activo-asunto")) $("calc-mail-activo-asunto").textContent = item.subject || "(Sin asunto)";
     if ($("calc-mail-activo-meta")) {
@@ -10145,12 +10678,16 @@ Reglas estrictas:
 
     const pills = $("calc-mail-adjuntos-pills");
     if (pills) {
-      const adjs = item.adjuntos || [];
-      pills.innerHTML = adjs.map((a, i) => `
-        <button type="button" class="btn-mail-adj ${i === mailState.activoAdjIdx ? "activo" : ""}" data-mail-adj-idx="${i}" title="${esc(a.name)}">
-          📎 ${esc(a.name)}
+      pills.innerHTML = adjs.map((a, i) => {
+        const r = resMap[i];
+        const ico = r ? (r.modo === "rechazado" ? "✕" : "✓") : "📎";
+        const clsEstado = r ? (r.modo === "rechazado" ? "err" : "ok") : "";
+        return `
+        <button type="button" class="btn-mail-adj ${i === mailState.activoAdjIdx ? "activo" : ""} ${clsEstado}" data-mail-adj-idx="${i}" title="${esc(a.name)}${r ? ` (${r.modo.toUpperCase()} · Comp. ${r.datos?.nroComp || "—"})` : ""}">
+          ${ico} ${adjs.length > 1 ? `${i + 1}. ` : ""}${esc(a.name)}
         </button>
-      `).join("");
+      `;
+      }).join("");
     }
   }
 
@@ -10202,6 +10739,29 @@ Reglas estrictas:
     return new File([bytes], filename || "comprobante.pdf", { type: mimeType || "application/pdf" });
   }
 
+  async function precargarAdjuntosEnSegundoPlano(item, saltarIdx = 0) {
+    const adjs = item?.adjuntos || [];
+    if (adjs.length <= 1) return;
+    if (!item._cacheFiles) item._cacheFiles = {};
+    for (let i = 0; i < adjs.length; i++) {
+      if (i === saltarIdx || item._cacheFiles[i]) continue;
+      try {
+        const adj = adjs[i];
+        const res = await mailFetchApi({
+          action: "adjunto",
+          messageId: item.messageId,
+          index: adj.index,
+        });
+        item._cacheFiles[i] = base64AFile(res.base64, res.name || adj.name, res.contentType || adj.contentType);
+        if (mailState.items[mailState.activoIdx] === item) {
+          renderBarraCorreoActivo();
+        }
+      } catch (err) {
+        console.warn("Precarga de adjunto en segundo plano:", err);
+      }
+    }
+  }
+
   async function abrirCorreoEnCalculadora(idx, adjIdx = 0) {
     const item = mailState.items[idx];
     if (!item) return;
@@ -10216,6 +10776,18 @@ Reglas estrictas:
       return;
     }
     const adj = adjs[adjIdx] || adjs[0];
+    if (!item._cacheFiles) item._cacheFiles = {};
+
+    // Precargar en segundo plano los demás adjuntos del mismo correo para que la seguidilla sea instantánea
+    if (adjs.length > 1) {
+      precargarAdjuntosEnSegundoPlano(item, adjIdx);
+    }
+
+    if (item._cacheFiles[adjIdx]) {
+      await procesarArchivoCalculadora(item._cacheFiles[adjIdx], false);
+      return;
+    }
+
     if ($("calc-procesando")) $("calc-procesando").hidden = false;
     if ($("calc-procesando-titulo")) $("calc-procesando-titulo").textContent = "Descargando comprobante del correo...";
     if ($("calc-procesando-txt")) $("calc-procesando-txt").textContent = `${adj.name} (${item.from})`;
@@ -10226,6 +10798,7 @@ Reglas estrictas:
         index: adj.index,
       });
       const file = base64AFile(res.base64, res.name || adj.name, res.contentType || adj.contentType);
+      item._cacheFiles[adjIdx] = file;
       await procesarArchivoCalculadora(file, false);
     } catch (err) {
       if ($("calc-procesando")) $("calc-procesando").hidden = true;
@@ -10321,6 +10894,71 @@ Reglas estrictas:
 </div>`;
   }
 
+  function construirHtmlRespuestaConsolidadaCorreo(resultados) {
+    if (!resultados || resultados.length <= 1) {
+      const r0 = resultados?.[0];
+      return construirHtmlRespuestaCorreo(r0?.modo || "aprobado", r0?.mensaje || "");
+    }
+    const aprobados = resultados.filter((r) => r.modo !== "rechazado");
+    const rechazados = resultados.filter((r) => r.modo === "rechazado");
+    const hayRechazo = rechazados.length > 0;
+    const todosRechazo = aprobados.length === 0;
+
+    const titulo = todosRechazo
+      ? `Comprobantes de Retención Rechazados (${resultados.length})`
+      : (hayRechazo
+        ? `Resultado de Validación de Retenciones (${aprobados.length} procesado${aprobados.length === 1 ? "" : "s"}, ${rechazados.length} rechazado${rechazados.length === 1 ? "" : "s"})`
+        : `Comprobantes de Retención Procesados (${resultados.length})`);
+    const colorTit = todosRechazo ? "#c62828" : (hayRechazo ? "#b45309" : "#2e7d32");
+    const agente = resultados.find((r) => r.datos?.agente && r.datos.agente !== "Cliente")?.datos?.agente || "Cliente";
+
+    const tarjetasHtml = resultados.map((r, i) => {
+      const esRej = r.modo === "rechazado";
+      const bgCard = esRej ? "#ffebee" : "#e8f5e9";
+      const brdCard = esRej ? "#ef9a9a" : "#a5d6a7";
+      const colorLbl = esRej ? "#b71c1c" : "#1b5e20";
+      const estadoTxt = esRej ? "RECHAZADO" : "PROCESADO";
+      const d = r.datos || {};
+      const msgHtml = esc(r.mensaje || "").replace(/\r?\n/g, "<br>");
+      return `<div style="background:${bgCard};border:1px solid ${brdCard};border-radius:8px;padding:14px 18px;margin:0 0 14px;">
+    <div style="font-weight:700;color:${colorLbl};font-size:14px;margin-bottom:8px;">
+      Comprobante ${i + 1} de ${resultados.length} · ${estadoTxt} <span style="font-weight:400;font-size:12px;">(${esc(r.nombreArchivo || "")})</span>
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-size:13.5px;">
+      <tr><td style="padding:3px 12px 3px 0;font-weight:700;color:${colorLbl};width:44%;">N° de Comprobante:</td><td style="padding:3px 0;color:${colorLbl};">${esc(d.nroComp || "—")}</td></tr>
+      <tr><td style="padding:3px 12px 3px 0;font-weight:700;color:${colorLbl};">Tipo de Retención:</td><td style="padding:3px 0;color:${colorLbl};">${esc(d.tipoImp || "IVA")}</td></tr>
+      <tr><td style="padding:3px 12px 3px 0;font-weight:700;color:${colorLbl};">Fecha de Retención:</td><td style="padding:3px 0;color:${colorLbl};">${esc(d.fechaComp || "—")}</td></tr>
+      <tr><td style="padding:3px 12px 3px 0;font-weight:700;color:${colorLbl};">Monto Total Retenido:</td><td style="padding:3px 0;color:${colorLbl};">${esc(d.montoBsTxt || "—")}</td></tr>
+    </table>
+    ${msgHtml ? `<p style="margin:10px 0 0;font-size:13px;color:#222;">${msgHtml}</p>` : ""}
+  </div>`;
+    }).join("\n");
+
+    const cierre = hayRechazo
+      ? "Para los comprobantes rechazados, por favor realizar las correcciones indicadas y reenviar en este mismo hilo. Los procesados ya quedaron archivados en nuestro sistema."
+      : "Todos los comprobantes han sido archivados en nuestro sistema. No se requiere ninguna acción adicional de su parte.";
+
+    return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:640px;color:#222;line-height:1.55;font-size:14px;">
+  <h2 style="margin:0 0 14px;color:${colorTit};font-size:19px;font-weight:700;">${titulo}</h2>
+  <p style="margin:0 0 14px;">Estimado <strong>${esc(agente)}</strong>, le compartimos el detalle de cada comprobante recibido en este correo:</p>
+  ${tarjetasHtml}
+  <p style="margin:4px 0 18px;">${cierre}</p>
+  <hr style="border:none;border-top:1px solid #d1d5db;margin:16px 0 12px;">
+  <p style="margin:0;font-size:12px;color:#6b7280;">Este mensaje fue generado automáticamente por el sistema de validación de retenciones.</p>
+</div>`;
+  }
+
+  function obtenerAdjuntosPendientesEnCorreo(item, excluirIdx = -1) {
+    const adjs = item?.adjuntos || [];
+    const resMap = item?._resultadosAdj || {};
+    const pend = [];
+    for (let i = 0; i < adjs.length; i++) {
+      if (i === excluirIdx) continue;
+      if (!resMap[i]) pend.push(i);
+    }
+    return pend;
+  }
+
   function abrirModalRespuestaCorreo(modo) {
     const item = mailState.items[mailState.activoIdx];
     if (!item) {
@@ -10329,6 +10967,11 @@ Reglas estrictas:
     }
     mailState.modalModo = modo === "rechazado" ? "rechazado" : "aprobado";
     const esRechazo = mailState.modalModo === "rechazado";
+    const adjs = item.adjuntos || [];
+    const curAdjIdx = mailState.activoAdjIdx;
+    const pendientesOtros = obtenerAdjuntosPendientesEnCorreo(item, curAdjIdx);
+    const quedanMasAdj = pendientesOtros.length > 0;
+    const d = obtenerDatosResumenComprobanteMail();
 
     const ico = $("mail-resp-ico");
     if (ico) {
@@ -10336,24 +10979,61 @@ Reglas estrictas:
       ico.className = `mail-resp-ico ${esRechazo ? "rechazo" : ""}`;
     }
     if ($("mail-resp-titulo")) {
-      $("mail-resp-titulo").textContent = esRechazo ? "Rechazar y Devolver Correo" : "Aprobar y Responder Correo";
+      if (adjs.length > 1) {
+        $("mail-resp-titulo").textContent = esRechazo
+          ? `Rechazar Adjunto ${curAdjIdx + 1} de ${adjs.length}`
+          : `Aprobar Adjunto ${curAdjIdx + 1} de ${adjs.length}`;
+      } else {
+        $("mail-resp-titulo").textContent = esRechazo ? "Rechazar y Devolver Correo" : "Aprobar y Responder Correo";
+      }
     }
     if ($("mail-resp-subtitulo")) {
-      $("mail-resp-subtitulo").textContent = esRechazo
-        ? "Se enviará la tarjeta roja de rechazo y se aplicará la etiqueta RETENCIÓN/Rechazado."
-        : "Se enviará la tarjeta verde de Comprobante Procesado y se aplicarán RETENCIÓN/Aprobada y RETENCIÓN/Procesado.";
+      if (quedanMasAdj) {
+        $("mail-resp-subtitulo").textContent = `Queda(n) ${pendientesOtros.length} adjunto(s) por revisar en este correo. Al guardar, pasaremos al adjunto ${pendientesOtros[0] + 1}/${adjs.length} y enviaremos UNA sola respuesta con TODOS los comprobantes al terminar.`;
+      } else if (adjs.length > 1) {
+        $("mail-resp-subtitulo").textContent = `¡Último adjunto del correo! Al confirmar se enviará la respuesta consolidada con los ${adjs.length} comprobantes en este mismo hilo.`;
+      } else {
+        $("mail-resp-subtitulo").textContent = esRechazo
+          ? "Se enviará la tarjeta roja de rechazo y se aplicará la etiqueta RETENCIÓN/Rechazado."
+          : "Se enviará la tarjeta verde de Comprobante Procesado y se aplicarán RETENCIÓN/Aprobada y RETENCIÓN/Procesado.";
+      }
     }
     if ($("mail-resp-dest")) {
-      const d = obtenerDatosResumenComprobanteMail();
-      const etqs = esRechazo ? "RETENCIÓN/Rechazado" : "RETENCIÓN/Aprobada + RETENCIÓN/Procesado";
-      $("mail-resp-dest").innerHTML = `<strong>Para:</strong> ${esc(item.from)}<br><strong>Asunto:</strong> Re: ${esc(item.subject)}<br><strong>Tarjeta:</strong> Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.tipoImp)} · ${esc(d.fechaComp)} · <strong>${esc(d.montoBsTxt)}</strong><br><strong>Etiquetas Gmail:</strong> ${esc(etqs)}`;
+      const resMap = item._resultadosAdj || {};
+      let resumenMulti = "";
+      if (adjs.length > 1) {
+        const filasPrev = adjs.map((a, i) => {
+          if (i === curAdjIdx) {
+            return `• <strong>Adj. ${i + 1} (${esc(a.name)}) [ACTUAL]:</strong> ${esRechazo ? "✕ RECHAZAR" : "✓ APROBAR"} · Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.montoBsTxt)}`;
+          }
+          const r = resMap[i];
+          if (r) {
+            return `• Adj. ${i + 1} (${esc(a.name)}): ${r.modo === "rechazado" ? "✕ Rechazado" : "✓ Aprobado"} · Comp. <code>${esc(r.datos?.nroComp || "—")}</code> · ${esc(r.datos?.montoBsTxt || "—")}`;
+          }
+          return `• Adj. ${i + 1} (${esc(a.name)}): <em>Pendiente de revisar</em>`;
+        }).join("<br>");
+        resumenMulti = `<br><div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--linea-fuerte);font-size:11.5px;">${filasPrev}</div>`;
+      }
+      const etqs = quedanMasAdj
+        ? "Se aplicarán al terminar todos los adjuntos"
+        : (esRechazo ? "RETENCIÓN/Rechazado" : "RETENCIÓN/Aprobada + RETENCIÓN/Procesado");
+      $("mail-resp-dest").innerHTML = `<strong>Para:</strong> ${esc(item.from)}<br><strong>Asunto:</strong> Re: ${esc(item.subject)}<br><strong>Tarjeta actual:</strong> Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.tipoImp)} · ${esc(d.fechaComp)} · <strong>${esc(d.montoBsTxt)}</strong><br><strong>Etiquetas Gmail:</strong> ${esc(etqs)}${resumenMulti}`;
     }
     const btnConf = $("btn-mail-resp-confirmar");
     if (btnConf) {
       btnConf.disabled = false;
       btnConf.className = `btn ${esRechazo ? "calc-btn-rechazar" : "calc-btn-aprobar"}`;
-      btnConf.textContent = esRechazo ? "✕ Confirmar y Enviar Rechazo" : "✓ Confirmar y Enviar Aprobación";
+      if (quedanMasAdj) {
+        btnConf.textContent = `${esRechazo ? "✕" : "✓"} Guardar Adj. ${curAdjIdx + 1}/${adjs.length} y seguir al ${pendientesOtros[0] + 1}/${adjs.length}`;
+      } else if (adjs.length > 1) {
+        btnConf.textContent = `✓ Confirmar y Enviar (${adjs.length} comprobantes)`;
+      } else {
+        btnConf.textContent = esRechazo ? "✕ Confirmar y Enviar Rechazo" : "✓ Confirmar y Enviar Aprobación";
+      }
     }
+
+    const chkRow = $("mail-resp-enviar-chk")?.closest("label");
+    if (chkRow) chkRow.hidden = quedanMasAdj;
 
     const errTexto = obtenerResumenErroresAuditoriaTexto();
     if ($("btn-mail-insertar-audit")) {
@@ -10362,7 +11042,10 @@ Reglas estrictas:
 
     const ta = $("mail-resp-texto");
     if (ta) {
-      if (esRechazo) {
+      const prevGuardado = item._resultadosAdj?.[curAdjIdx]?.mensaje;
+      if (prevGuardado) {
+        ta.value = prevGuardado;
+      } else if (esRechazo) {
         ta.value = errTexto || "";
         ta.placeholder = "Explica qué debe corregir el cliente o asesor...";
       } else {
@@ -10573,36 +11256,75 @@ Reglas estrictas:
   $("btn-mail-resp-confirmar")?.addEventListener("click", async () => {
     const item = mailState.items[mailState.activoIdx];
     if (!item) return;
-    const enviarCorreo = Boolean($("mail-resp-enviar-chk")?.checked);
+    const adjs = item.adjuntos || [];
+    const curAdjIdx = mailState.activoAdjIdx;
     const mensaje = ($("mail-resp-texto")?.value || "").trim();
-    if (enviarCorreo && !mensaje) {
-      aviso("Escribe o selecciona un mensaje antes de enviar la respuesta.");
+    const pendientesOtros = obtenerAdjuntosPendientesEnCorreo(item, curAdjIdx);
+    const quedanMasAdj = pendientesOtros.length > 0;
+    const enviarCorreo = quedanMasAdj ? false : Boolean($("mail-resp-enviar-chk")?.checked);
+
+    if ((quedanMasAdj || enviarCorreo) && !mensaje) {
+      aviso("Escribe o selecciona un mensaje antes de continuar.");
       return;
     }
+
+    // Guardar decisión de ESTE adjunto
+    if (!item._resultadosAdj) item._resultadosAdj = {};
+    item._resultadosAdj[curAdjIdx] = {
+      adjIdx: curAdjIdx,
+      nombreArchivo: adjs[curAdjIdx]?.name || `Comprobante_${curAdjIdx + 1}`,
+      modo: mailState.modalModo,
+      mensaje,
+      datos: obtenerDatosResumenComprobanteMail(),
+    };
+
+    // Si aún quedan adjuntos pendientes en este MISMO correo, pasar al siguiente SIN enviar todavía
+    if (quedanMasAdj) {
+      cerrarModalRespuestaCorreo();
+      renderBarraCorreoActivo();
+      const proxAdj = pendientesOtros[0];
+      aviso(`✓ Adjunto ${curAdjIdx + 1}/${adjs.length} guardado · Cargando adjunto ${proxAdj + 1}/${adjs.length}...`);
+      abrirCorreoEnCalculadora(mailState.activoIdx, proxAdj);
+      return;
+    }
+
+    // Todos los adjuntos del correo fueron revisados: enviar respuesta consolidada
+    const todosRes = adjs.length > 0
+      ? adjs.map((_, i) => item._resultadosAdj[i]).filter(Boolean)
+      : [item._resultadosAdj[curAdjIdx]];
+    const estadoFinal = todosRes.some((r) => r.modo === "rechazado") ? "rechazado" : "aprobado";
+    const textoPlanoFinal = todosRes.length > 1
+      ? todosRes.map((r, i) => `Comprobante ${i + 1} (${r.datos?.nroComp || r.nombreArchivo}) - ${r.modo.toUpperCase()}: ${r.mensaje}`).join("\n\n")
+      : mensaje;
+
     const btn = $("btn-mail-resp-confirmar");
     if (btn) { btn.disabled = true; btn.textContent = "Enviando..."; }
     try {
-      const htmlBody = enviarCorreo ? construirHtmlRespuestaCorreo(mailState.modalModo, mensaje) : "";
+      const htmlBody = enviarCorreo ? construirHtmlRespuestaConsolidadaCorreo(todosRes) : "";
       await mailFetchApi({
         action: "responder",
         threadId: item.threadId,
         messageId: item.messageId,
-        estado: mailState.modalModo,
-        mensaje,
+        estado: estadoFinal,
+        mensaje: textoPlanoFinal,
         htmlBody,
         enviarCorreo,
       });
-      item.estado = mailState.modalModo;
+      item.estado = estadoFinal;
+      item.isUnread = false;
       cerrarModalRespuestaCorreo();
       actualizarBadgeCorreoCalc();
+      renderBarraCorreoActivo();
       renderListaCorreosCalc();
       aviso(
-        mailState.modalModo === "aprobado"
-          ? `✓ Correo aprobado${enviarCorreo ? " y respondido" : ""} (${item.subject})`
-          : `✕ Correo rechazado${enviarCorreo ? " y devuelto" : ""} (${item.subject})`
+        estadoFinal === "aprobado"
+          ? `✓ Correo aprobado${enviarCorreo ? ` y respondido (${todosRes.length} comp.)` : ""} (${item.subject})`
+          : `✕ Correo respondido con rechazo (${todosRes.length} comp.) (${item.subject})`
       );
-      // Si hay un siguiente correo pendiente en la lista, ofrecer pasar automáticamente
-      const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && x.estado === "pendiente");
+      if (estadoFinal === "aprobado" && $("chk-calc-auto-archivar")?.checked && archState.dirHandle) {
+        archivarComprobanteActual({ silenciosoSiSinCarpeta: true }).catch((e) => console.warn("Auto-archivar:", e));
+      }
+      const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && !mailState.descartados.has(x.threadId) && x.isUnread && (x.adjuntos || []).length > 0);
       if (sigPend >= 0) {
         abrirCorreoEnCalculadora(sigPend, 0);
       }
@@ -10610,10 +11332,290 @@ Reglas estrictas:
       aviso("Error al responder correo: " + (err.message || err));
       if (btn) {
         btn.disabled = false;
-        btn.textContent = mailState.modalModo === "rechazado" ? "✕ Confirmar y Enviar Rechazo" : "✓ Confirmar y Enviar Aprobación";
+        btn.textContent = todosRes.length > 1
+          ? `✓ Confirmar y Enviar (${todosRes.length} comprobantes)`
+          : (mailState.modalModo === "rechazado" ? "✕ Confirmar y Enviar Rechazo" : "✓ Confirmar y Enviar Aprobación");
       }
     }
   });
+
+  // =========================================================================
+  // ARCHIVADOR LOCAL POR COMPROBANTE / FACTURAS (File System Access + IndexedDB)
+  // =========================================================================
+  function abrirDbArchivador() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) return reject(new Error("IndexedDB no disponible"));
+      const req = indexedDB.open("beval_archivador_db", 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("handles")) {
+          req.result.createObjectStore("handles");
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function guardarDirHandleArchivador(handle) {
+    try {
+      const db = await abrirDbArchivador();
+      await new Promise((res, rej) => {
+        const tx = db.transaction("handles", "readwrite");
+        tx.objectStore("handles").put(handle, "carpeta_raiz");
+        tx.oncomplete = res;
+        tx.onerror = () => rej(tx.error);
+      });
+    } catch (e) {
+      console.warn("No se pudo guardar handle en IndexedDB:", e);
+    }
+  }
+
+  async function restaurarDirHandleArchivador() {
+    try {
+      const db = await abrirDbArchivador();
+      const handle = await new Promise((res, rej) => {
+        const tx = db.transaction("handles", "readonly");
+        const g = tx.objectStore("handles").get("carpeta_raiz");
+        g.onsuccess = () => res(g.result || null);
+        g.onerror = () => rej(g.error);
+      });
+      if (handle) {
+        archState.dirHandle = handle;
+        archState.nombreCarpeta = handle.name || "Carpeta local";
+        actualizarUiArchivador();
+      }
+    } catch {}
+  }
+
+  function sanitizarNombreArchivoWin(txt, maxLen = 48) {
+    return String(txt || "")
+      .replace(/[\\/:*?"<>|]/g, "-")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, maxLen)
+      .replace(/[. ]+$/, "") || "SIN_NOMBRE";
+  }
+
+  function actualizarUiArchivador() {
+    const dot = $("calc-arch-dot");
+    const txt = $("calc-arch-txt");
+    const lbl = $("calc-arch-carpeta-lbl");
+    const nHist = archState.historial.length;
+    if (dot) dot.className = archState.dirHandle ? "calc-dot ok" : "calc-dot";
+    if (txt) {
+      txt.textContent = archState.dirHandle
+        ? `📁 ${archState.nombreCarpeta} (${nHist})`
+        : (nHist > 0 ? `📁 Archivador (${nHist})` : "📁 Archivador");
+    }
+    if (lbl) {
+      lbl.innerHTML = archState.dirHandle
+        ? `Carpeta activa: <strong>${esc(archState.nombreCarpeta)}</strong> · Organizado automáticamente en <code>AAAA-MM / Comprobante - Facturas</code>.`
+        : `Elige una carpeta en tu PC para guardar cada comprobante organizado por <code>AAAA-MM / Comprobante - Facturas</code>.`;
+    }
+    renderArchivadorDrawer();
+  }
+
+  function renderArchivadorDrawer() {
+    const cont = $("calc-arch-historial");
+    if (!cont) return;
+    if (!archState.historial || archState.historial.length === 0) {
+      cont.innerHTML = `<div class="calc-mail-vacio">Todavía no has archivado comprobantes en esta sesión.</div>`;
+      return;
+    }
+    cont.innerHTML = archState.historial.slice(0, 40).map((h) => `
+      <div class="calc-arch-row">
+        <div class="calc-arch-row-info">
+          <strong>${esc(h.concepto || h.comprobante || "Comprobante")}</strong>
+          <span>${esc(h.carpetaRel || "")} · ${esc(h.agente || "")} · ${esc(h.fechaArchivo || "")}</span>
+        </div>
+        <span class="calc-arch-pill">$${esc(h.montoUsd || "0.00")} · ${esc(h.tipoImp || "IVA")}</span>
+      </div>
+    `).join("");
+  }
+
+  async function elegirCarpetaArchivador() {
+    if (!window.showDirectoryPicker) {
+      aviso("Tu navegador no soporta carpetas locales directas; usa Chrome o Edge en PC.");
+      return null;
+    }
+    try {
+      const handle = await window.showDirectoryPicker({ mode: "readwrite" });
+      archState.dirHandle = handle;
+      archState.nombreCarpeta = handle.name || "Archivador";
+      await guardarDirHandleArchivador(handle);
+      actualizarUiArchivador();
+      aviso(`✓ Carpeta archivador vinculada: ${archState.nombreCarpeta}`);
+      return handle;
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        aviso("No se pudo abrir la carpeta: " + (err.message || err));
+      }
+      return null;
+    }
+  }
+
+  async function verificarPermisoDirArchivador(handle) {
+    if (!handle) return false;
+    if (typeof handle.queryPermission === "function") {
+      const st = await handle.queryPermission({ mode: "readwrite" });
+      if (st === "granted") return true;
+      if (typeof handle.requestPermission === "function") {
+        const req = await handle.requestPermission({ mode: "readwrite" });
+        return req === "granted";
+      }
+    }
+    return true;
+  }
+
+  function construirTextoResumenArchivo(datosResumen) {
+    const lineasDocs = calcState.docs
+      .filter((d) => d.numero_factura || d.numero_nc || d.retenido_bs > 0)
+      .map((d, i) => {
+        const esNc = d.tipo_doc === "NC";
+        const idTxt = esNc ? `N/C ${d.numero_nc || "—"} (Afecta Fact. ${d.numero_factura || "—"})` : `Factura ${d.numero_factura || "—"}`;
+        const usdDoc = d.tasa_bcv > 0 ? fmtDot2(d.retenido_bs / d.tasa_bcv) : "0.00";
+        return `${i + 1}. ${idTxt} | Fecha Factura: ${d.fecha_emision || "—"} | Tasa BCV: ${fmtDot4(d.tasa_bcv)} | Base Bs: ${fmtBs(d.base_bs)} | %: ${d.porcentaje}% | Ret Bs: ${fmtBs(d.retenido_bs)} | USD: ${esNc ? "-" : ""}$${usdDoc}`;
+      });
+    return [
+      "================================================================",
+      "COMPROBANTE ARCHIVADO — PORTAL DE RETENCIONES BEVAL",
+      "================================================================",
+      `Archivado el : ${new Date().toLocaleString("es-VE")}`,
+      `Concepto     : ${datosResumen.concepto}`,
+      `N° Comprob.  : ${datosResumen.nroComp}`,
+      `Tipo Impuesto: ${datosResumen.tipoImp}`,
+      `Ruta Softland: ${datosResumen.ruta}`,
+      `Cliente Cod. : ${datosResumen.codCli || "—"}`,
+      `Agente Ret.  : ${datosResumen.agente}`,
+      `Fecha Comp.  : ${datosResumen.fechaComp}`,
+      `Sello Agente : ${calcState.selloEstado} (${calcState.selloDetalle || "—"})`,
+      `Monto Softl. : $${datosResumen.montoUsd} (Tasa ${datosResumen.tasaDoc}) · Bs. ${datosResumen.montoBsTxt}`,
+      "",
+      "DOCUMENTOS PROCESADOS:",
+      ...(lineasDocs.length ? lineasDocs : ["(Sin renglones)"]),
+      "================================================================",
+    ].join("\r\n");
+  }
+
+  async function archivarComprobanteActual(opts = {}) {
+    const nroComp = ($("calc-nro-comp")?.value || "").trim() || "SIN_COMP";
+    const fechaComp = ($("calc-fecha-comp")?.value || "").trim() || new Date().toISOString().slice(0, 10);
+    const codCli = ($("calc-codigo-cliente")?.value || "").trim();
+    const nomCli = ($("calc-agente-nombre")?.value || "").trim() || "Cliente";
+    const concepto = ($("sf-val-concepto")?.value || "").trim() || construirConceptoSugerido(nroComp, calcState.docs, false);
+    const montoUsd = ($("sf-val-monto")?.textContent || "0.00").trim();
+    const tasaDoc = ($("sf-val-tasa")?.textContent || "0.0000").trim();
+    const dMail = obtenerDatosResumenComprobanteMail();
+    const tipoImp = dMail.tipoImp;
+    const docsAct = calcState.docs.filter((d) => d.numero_factura || d.numero_nc || d.retenido_bs > 0);
+    const facturasNums = docsAct.map((d) => d.tipo_doc === "NC" ? (d.numero_nc || d.numero_factura) : d.numero_factura).filter(Boolean);
+    const esSoloNc = calcState.docs.some((d) => d.tipo_doc === "NC") && !calcState.docs.some((d) => d.tipo_doc === "FACTURA" && (d.numero_factura || d.retenido_bs > 0));
+    const ruta = esSoloNc ? `Débito -> Otro Débito (${subtipoSoftlandTexto(calcState.tipoImpuesto)})` : `Crédito -> Otro Crédito (${subtipoSoftlandTexto(calcState.tipoImpuesto)})`;
+
+    // Registrar fechas reales de facturas en el índice local (ayuda a N/C solas futuras)
+    calcState.docs.forEach((d) => {
+      if (d.tipo_doc === "FACTURA" && d.numero_factura && d.fecha_emision) {
+        registrarFacturaEnIndiceLocal(d.numero_factura, d.fecha_emision, codCli, nomCli, nroComp);
+      }
+    });
+
+    const ymFolder = /^\d{4}-\d{2}/.test(fechaComp) ? fechaComp.slice(0, 7) : new Date().toISOString().slice(0, 7);
+    const facturasStr = facturasNums.slice(0, 6).join("_") || "SIN_FACT";
+    const folderName = sanitizarNombreArchivoWin(`${nroComp} - ${facturasStr} - ${nomCli}`, 96);
+    const carpetaRel = `${ymFolder}/${folderName}`;
+
+    const resumenTexto = construirTextoResumenArchivo({
+      concepto,
+      nroComp,
+      tipoImp,
+      ruta,
+      codCli,
+      agente: nomCli,
+      fechaComp,
+      montoUsd,
+      tasaDoc,
+      montoBsTxt: dMail.montoBsTxt,
+    });
+
+    let guardadoEnDisco = false;
+    let handle = archState.dirHandle;
+    if (!handle && !opts.silenciosoSiSinCarpeta && window.showDirectoryPicker) {
+      handle = await elegirCarpetaArchivador();
+    }
+
+    if (handle) {
+      const okPerm = await verificarPermisoDirArchivador(handle);
+      if (okPerm) {
+        const subYm = await handle.getDirectoryHandle(ymFolder, { create: true });
+        const subComp = await subYm.getDirectoryHandle(folderName, { create: true });
+
+        // 1. Guardar ficha Softland
+        const fhTxt = await subComp.getFileHandle("RESUMEN_SOFTLAND.txt", { create: true });
+        const wrTxt = await fhTxt.createWritable();
+        await wrTxt.write(resumenTexto);
+        await wrTxt.close();
+
+        // 2. Guardar archivo(s) del comprobante (soporta correo multi-adjunto o subida manual)
+        const itemMail = mailState.items?.[mailState.activoIdx];
+        const cacheFiles = itemMail?._cacheFiles ? Object.entries(itemMail._cacheFiles) : [];
+        if (cacheFiles.length > 0) {
+          for (const [idxStr, fileObj] of cacheFiles) {
+            if (!fileObj) continue;
+            const pref = `${String(Number(idxStr) + 1).padStart(2, "0")}_${sanitizarNombreArchivoWin(nroComp, 20)}_`;
+            const fName = pref + sanitizarNombreArchivoWin(fileObj.name || "comprobante.pdf", 60);
+            const fh = await subComp.getFileHandle(fName, { create: true });
+            const wr = await fh.createWritable();
+            await wr.write(await fileObj.arrayBuffer());
+            await wr.close();
+          }
+        } else if (calcState.ultimoArchivo) {
+          const fObj = calcState.ultimoArchivo;
+          const fName = `${sanitizarNombreArchivoWin(nroComp, 20)}_${sanitizarNombreArchivoWin(facturasStr, 25)}_${sanitizarNombreArchivoWin(fObj.name || "comprobante.pdf", 50)}`;
+          const fh = await subComp.getFileHandle(fName, { create: true });
+          const wr = await fh.createWritable();
+          await wr.write(await fObj.arrayBuffer());
+          await wr.close();
+        }
+        guardadoEnDisco = true;
+      }
+    }
+
+    archState.historial.unshift({
+      comprobante: nroComp,
+      concepto,
+      agente: nomCli,
+      montoUsd,
+      tipoImp,
+      carpetaRel: guardadoEnDisco ? `${archState.nombreCarpeta}/${carpetaRel}` : `Historial web (${carpetaRel})`,
+      fechaArchivo: new Date().toLocaleString("es-VE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }),
+    });
+    guardarArchivadorLocal();
+    actualizarUiArchivador();
+
+    if (guardadoEnDisco) {
+      aviso(`✓ Archivado en ${archState.nombreCarpeta}/${carpetaRel}`);
+    } else if (!opts.silenciosoSiSinCarpeta) {
+      // Fallback descarga del resumen si no usó DirectoryPicker
+      const blob = new Blob([resumenTexto], { type: "text/plain;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${sanitizarNombreArchivoWin(`${nroComp}_${facturasStr}`, 80)}_RESUMEN.txt`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      aviso("Resumen descargado y registrado en el historial del Archivador.");
+    }
+    return guardadoEnDisco;
+  }
+
+  $("btn-calc-archivador-toggle")?.addEventListener("click", () => {
+    const dr = $("calc-archivar-drawer");
+    if (dr) {
+      dr.hidden = !dr.hidden;
+      if (!dr.hidden) actualizarUiArchivador();
+    }
+  });
+  $("btn-calc-elegir-carpeta")?.addEventListener("click", elegirCarpetaArchivador);
+  $("btn-calc-archivar")?.addEventListener("click", () => archivarComprobanteActual({ silenciosoSiSinCarpeta: false }));
 
   iniciar().catch((err) => {
     console.error("Error al iniciar aplicación:", err);

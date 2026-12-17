@@ -236,6 +236,7 @@
         <div id="vh-sub" class="vendor-hero-sub">—</div>
         <div class="vh-semaforo-wrap">
           <span id="vh-semaforo" class="badge-semaforo riesgo">En riesgo</span>
+          <button type="button" id="btn-toggle-hero-pct" class="btn-hero-pct-toggle" title="Ocultar o mostrar el apartado de porcentajes">Ocultar %</button>
         </div>
       </div>
 
@@ -335,13 +336,35 @@
       <label id="lbl-f-analista">Analista<select id="f-analista"><option value="">Todos los analistas</option></select></label>
       <label id="lbl-f-zona">Zona<select id="f-zona"><option value="">Todas</option></select></label>
       <label id="lbl-f-estado">Vencimiento<select id="f-estado"><option value="">Todas</option><option value="vencidas">Vencidas</option><option value="sinvencer">Sin vencer (al día)</option></select></label>
-      <label id="lbl-f-periodo">Período (Fecha)<select id="f-periodo">
-        <option value="">Todas las fechas</option>
-        <option value="mes_actual">Este mes</option>
-        <option value="mes_anterior">Mes anterior</option>
-        <option value="anio_actual">Este año</option>
-        <option value="personalizado">Rango personalizado...</option>
-      </select></label>
+      <div class="filtro-campo cal-periodo-wrap" id="lbl-f-periodo">
+        <label for="btn-f-periodo-cal">Período (Calendario)</label>
+        <select id="f-periodo" style="display:none;">
+          <option value="">Todas las fechas</option>
+          <option value="mes_actual">Este mes</option>
+          <option value="mes_anterior">Mes anterior</option>
+          <option value="anio_actual">Este año</option>
+          <option value="personalizado">Rango personalizado...</option>
+        </select>
+        <button type="button" id="btn-f-periodo-cal" class="cal-periodo-trigger" aria-haspopup="dialog" aria-expanded="false">
+          <span class="cal-trig-ico">📅</span>
+          <span id="cal-periodo-lbl">Todas las fechas</span>
+          <span class="cal-trig-arr">▾</span>
+        </button>
+        <div id="cal-periodo-pop" class="cal-periodo-pop" hidden>
+          <div class="cal-pop-head">
+            <button type="button" class="cal-nav-btn" id="cal-anio-prev" title="Año anterior">‹</button>
+            <button type="button" class="cal-anio-btn" id="cal-anio-lbl" title="Filtrar todo este año">2026</button>
+            <button type="button" class="cal-nav-btn" id="cal-anio-next" title="Año siguiente">›</button>
+          </div>
+          <div class="cal-pop-atajos">
+            <button type="button" class="cal-atajo-btn" data-cal-val="">Todas</button>
+            <button type="button" class="cal-atajo-btn" data-cal-val="mes_actual">Este mes</button>
+            <button type="button" class="cal-atajo-btn" data-cal-val="mes_anterior">Mes ant.</button>
+            <button type="button" class="cal-atajo-btn" data-cal-val="personalizado">Rango…</button>
+          </div>
+          <div id="cal-meses-grid" class="cal-meses-grid"></div>
+        </div>
+      </div>
       <div class="filtro-campo crece combo-buscar-wrap" id="wrap-f-buscar">
         <label for="f-buscar">Buscar</label>
         <div class="combo-box">
@@ -610,28 +633,29 @@
          TAB 6: CÁLCULO Y AUDITORÍA DE COMPROBANTES PARA SOFTLAND
          ============================================== -->
     <section class="tab solo-admin" id="tab-calculadora" hidden>
-      <!-- Barra superior de estado BCV, configuración IA y acciones rápidas -->
+      <!-- Barra superior estilizada y limpia -->
       <div class="calc-topbar">
         <div class="calc-topbar-izq">
-          <span class="calc-pill-status" id="calc-bcv-status" title="Conectado a la hoja maestra BCV!A:B en vivo">
-            <i class="calc-dot ok"></i>
-            <span id="calc-bcv-txt">Tasas BCV: sincronizando...</span>
-          </span>
-          <button type="button" class="btn btn-sm" id="btn-calc-refrescar-bcv" title="Actualizar histórico de tasas BCV ahora">↻ Tasas BCV</button>
-          <span class="calc-pill-status" id="calc-ia-status">
-            <i class="calc-dot" id="calc-ia-dot"></i>
-            <span id="calc-ia-txt">Lector: Local Inteligente</span>
-          </span>
-          <button type="button" class="btn btn-sm" id="btn-calc-config-ia" title="Configurar llave privada de Gemini Vision para máxima precisión en fotos y tablas">⚙ Lector IA (Gemini)</button>
-          <span class="calc-pill-status" id="calc-mail-status" title="Bandeja de retenciones@beval.biz">
+          <button type="button" class="calc-chip-btn calc-chip-mail" id="btn-calc-correo" title="Abrir bandeja de retenciones@beval.biz">
             <i class="calc-dot" id="calc-mail-dot"></i>
-            <span id="calc-mail-txt">Correo: Sin conectar</span>
-          </span>
-          <button type="button" class="btn btn-sm" id="btn-calc-correo" title="Abrir bandeja de retenciones@beval.biz para procesar correo por correo">✉ Bandeja Correo</button>
+            <span id="calc-mail-txt">✉ Bandeja Correo</span>
+          </button>
+          <button type="button" class="calc-chip-btn" id="btn-calc-config-ia" title="Configurar Lector IA con Visión (Google Gemini)">
+            <i class="calc-dot" id="calc-ia-dot"></i>
+            <span id="calc-ia-txt">✦ IA Gemini</span>
+          </button>
+          <button type="button" class="calc-chip-btn" id="btn-calc-refrescar-bcv" title="Sincronizar tasas BCV en vivo (clic para actualizar)">
+            <i class="calc-dot ok"></i>
+            <span id="calc-bcv-txt">BCV: sincronizando...</span>
+          </button>
+          <button type="button" class="calc-chip-btn" id="btn-calc-archivador-toggle" title="Configurar carpeta local del Archivador y ver comprobantes archivados">
+            <i class="calc-dot" id="calc-arch-dot"></i>
+            <span id="calc-arch-txt">📁 Archivador</span>
+          </button>
         </div>
         <div class="calc-topbar-der">
-          <button type="button" class="btn primario" id="btn-calc-subir-otro">Subir Comprobante (PDF / Imagen)</button>
-          <button type="button" class="btn" id="btn-calc-limpiar" title="Limpiar visor y dejar tabla lista para cálculo manual">Limpiar / Manual</button>
+          <button type="button" class="btn primario" id="btn-calc-subir-otro">Subir Comprobante</button>
+          <button type="button" class="btn" id="btn-calc-limpiar" title="Limpiar visor y dejar tabla lista para cálculo manual">Limpiar</button>
         </div>
       </div>
 
@@ -698,6 +722,26 @@
 
         <div id="calc-mail-lista" class="calc-mail-lista">
           <div class="calc-mail-vacio">Conecta el puente de <b>retenciones@beval.biz</b> arriba o haz clic en <b>↻ Actualizar bandeja</b> para cargar los correos pendientes.</div>
+        </div>
+      </div>
+
+      <!-- Panel desplegable: Archivador Local por Comprobante / Facturas -->
+      <div id="calc-archivar-drawer" class="calc-correo-drawer" hidden>
+        <div class="calc-correo-head">
+          <div>
+            <strong>📁 Archivador Local de Comprobantes</strong>
+            <span class="calc-correo-sub" id="calc-arch-carpeta-lbl">Elige una carpeta en tu PC para guardar automáticamente cada comprobante procesado organizado en <code>AAAA-MM / Comprobante - Facturas</code>.</span>
+          </div>
+          <div class="calc-correo-head-acciones">
+            <label class="calc-arch-auto-chk" title="Guardar automáticamente en tu carpeta local al aprobar un correo">
+              <input type="checkbox" id="chk-calc-auto-archivar" checked>
+              <span>Auto-archivar al aprobar correo</span>
+            </label>
+            <button type="button" class="btn btn-sm primario" id="btn-calc-elegir-carpeta">📂 Elegir carpeta local</button>
+          </div>
+        </div>
+        <div id="calc-arch-historial" class="calc-arch-historial">
+          <div class="calc-mail-vacio">Todavía no has archivado comprobantes en esta sesión.</div>
         </div>
       </div>
 
@@ -774,6 +818,15 @@
 
         <!-- COLUMNA DERECHA: CLASIFICACIÓN, AUDITORÍA, TABLA MULTILÍNEA Y COPIADO SOFTLAND -->
         <div class="calc-datos-panel">
+          <!-- Selector de comprobantes cuando un PDF trae múltiples comprobantes o páginas -->
+          <div id="calc-pdf-comp-bar" class="calc-pdf-comp-bar" hidden>
+            <div class="calc-pdf-comp-head">
+              <strong id="calc-pdf-comp-titulo">📄 Comprobantes detectados en este PDF</strong>
+              <small id="calc-pdf-comp-meta">—</small>
+            </div>
+            <div id="calc-pdf-comp-pills" class="calc-pdf-comp-pills"></div>
+          </div>
+
           <!-- 1. Clasificación del Impuesto y Cabecera -->
           <div class="calc-card">
             <div class="calc-card-head">
@@ -796,16 +849,16 @@
                 <input type="text" id="calc-codigo-cliente" class="input-moderno" placeholder="Ej: 01-61-257 (auto)">
               </label>
             </div>
-            <div class="calc-sello-bar" id="calc-sello-bar" style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:10px; padding:8px 12px; border-radius:10px; border:1px solid var(--borde); background:var(--superficie-2); flex-wrap:wrap;">
-              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <strong style="font-size:12px; color:var(--tx-2);">Sello del Agente de Retención:</strong>
-                <select id="calc-sello-estado" class="input-moderno" style="width:auto; min-width:210px; padding:5px 10px; font-size:12.5px; font-weight:600;">
+            <div class="calc-sello-bar" id="calc-sello-bar">
+              <div class="calc-sello-izq">
+                <strong class="calc-sello-lbl">Sello del Agente de Retención:</strong>
+                <select id="calc-sello-estado" class="input-moderno calc-sello-select">
                   <option value="pendiente">⚠ Sin verificar (revisar sello)</option>
                   <option value="con_sello">✓ Con sello visible (Válido)</option>
                   <option value="sin_sello">✕ Sin sello (NO PROCEDE)</option>
                 </select>
               </div>
-              <small id="calc-sello-detalle" style="font-size:11.5px; color:var(--tx-3);">Obligatorio para procesar en Softland.</small>
+              <small id="calc-sello-detalle" class="calc-sello-detalle">Obligatorio para procesar en Softland.</small>
             </div>
             <details id="calc-extra-details" class="calc-extra-details">
               <summary>Datos secundarios (Agente, RIFs, Período y Total PDF)</summary>
@@ -890,13 +943,14 @@
 
           <!-- 4. Panel "Listo para Copiar y Pegar en Softland" -->
           <div class="calc-card calc-softland-card">
-            <div class="calc-softland-head">
-              <div>
+            <div class="calc-softland-head" style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="flex:1;min-width:240px;">
                 <span class="calc-step-tag">3 · Listo para Copiar y Pegar en Softland (1 clic)</span>
                 <div id="calc-softland-ruta" class="calc-softland-ruta credito">
                   Pestaña <strong>Crédito</strong> &rarr; Tipo Doc: <strong>Otro Crédito</strong> &bull; Subtipo: <strong>Retención I.V.A.</strong>
                 </div>
               </div>
+              <button type="button" class="btn btn-sm primario" id="btn-calc-archivar" title="Guardar comprobante, adjuntos y ficha Softland en tu carpeta local">📁 Archivar comprobante</button>
             </div>
 
             <div class="calc-copy-grid">
