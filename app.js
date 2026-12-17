@@ -8134,7 +8134,73 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     csvRespaldoMap: new Map(), // normNumDoc -> datos desde test_sheet.csv histórico
     csvRespaldoCargado: false,
     buscandoBdSet: new Set(),
+    buscandoAgotadoSet: new Set(),
+    softlandCargado: false,
+    softlandFacMap: null,
+    softlandCliArr: null,
+    softlandNcMap: null,
   };
+
+  function asegurarIndiceHistoricoSoftland() {
+    if (archState.softlandCargado) return;
+    archState.softlandCargado = true;
+    const cliArr = [];
+    const rawCli = typeof window.HISTORICO_CLIENTES_BEVAL === "string" ? window.HISTORICO_CLIENTES_BEVAL : "";
+    if (rawCli) {
+      const lineas = rawCli.split("\n");
+      for (let i = 0; i < lineas.length; i++) {
+        const p = lineas[i].split("|");
+        cliArr.push({
+          codigo: p[0] || "",
+          nombre: p[1] || "",
+          rif: p[2] || "",
+          rifDig: String(p[2] || "").replace(/[^0-9]/g, ""),
+          nomUp: normalizarTexto(p[1] || "").toUpperCase(),
+        });
+      }
+    }
+    archState.softlandCliArr = cliArr;
+
+    const facMap = new Map();
+    const rawFac = window.HISTORICO_FACTURAS_BEVAL;
+    if (rawFac && typeof rawFac === "object") {
+      for (const [fechaIso, listaStr] of Object.entries(rawFac)) {
+        if (!listaStr) continue;
+        const items = String(listaStr).split(",");
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (!item) continue;
+          const sep = item.indexOf(":");
+          const kdoc = sep >= 0 ? item.slice(0, sep) : item;
+          const ctok = sep >= 0 ? item.slice(sep + 1) : "";
+          const cidx = ctok ? parseInt(ctok, 36) : -1;
+          if (kdoc) facMap.set(kdoc, { f: fechaIso, c: cidx });
+        }
+      }
+    }
+    archState.softlandFacMap = facMap;
+
+    const ncMap = new Map();
+    const rawNc = typeof window.HISTORICO_NC_AFECTA_BEVAL === "string" ? window.HISTORICO_NC_AFECTA_BEVAL : "";
+    if (rawNc) {
+      const pairs = rawNc.split(",");
+      for (let i = 0; i < pairs.length; i++) {
+        const sep = pairs[i].indexOf(":");
+        if (sep > 0) {
+          ncMap.set(pairs[i].slice(0, sep), pairs[i].slice(sep + 1));
+        }
+      }
+    }
+    archState.softlandNcMap = ncMap;
+  }
+
+  function buscarFacturaAfectadaPorNcCalc(numNc) {
+    const kNc = normNumDocCalc(numNc);
+    if (!kNc || kNc === "0") return "";
+    asegurarIndiceHistoricoSoftland();
+    const hallada = archState.softlandNcMap?.get(kNc);
+    return hallada ? hallada.padStart(8, "0") : "";
+  }
 
   async function cargarIndiceCsvRespaldoCalc() {
     if (archState.csvRespaldoCargado) return;
@@ -8230,37 +8296,148 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         };
       }
     }
+    // Buscar en índice histórico completo de Softland (2025-actualidad, offline/pendrive/web)
+    asegurarIndiceHistoricoSoftland();
+    const enSoftland = archState.softlandFacMap?.get(clave);
+    if (enSoftland && enSoftland.f) {
+      const cliInfo = enSoftland.c >= 0 ? archState.softlandCliArr?.[enSoftland.c] : null;
+      return {
+        factura: String(numDoc || clave).trim(),
+        fecha_emision: enSoftland.f,
+        codigo_cliente: cliInfo?.codigo || "",
+        razon_social: cliInfo?.nombre || "",
+        rif: cliInfo?.rif || "",
+        origen_historico: "Histórico Softland",
+      };
+    }
     return null;
   }
 
-  async function buscarFacturaEnHistoricoBdCalc(numDoc) {
+  async function buscarFacturaEnHistoricoBdCalc(numDoc, numNc = "") {
     const clave = normNumDocCalc(numDoc);
-    if (!clave || archState.buscandoBdSet.has(clave) || !sb) return null;
-    archState.buscandoBdSet.add(clave);
+    const claveNc = normNumDocCalc(numNc);
+    const keyLock = clave || (claveNc ? `nc:${claveNc}` : "");
+    if (!keyLock || archState.buscandoBdSet.has(keyLock)) return null;
+    archState.buscandoBdSet.add(keyLock);
+    archState.buscandoAgotadoSet.delete(keyLock);
+
+    const guardarHallazgo = (facNum, fecRaw, codCli = "", nomCli = "", origen = "BD") => {
+      const fIso = parseFechaIso(fecRaw);
+      if (!fIso) return "";
+      const kFac = normNumDocCalc(facNum || clave);
+      if (kFac) {
+        registrarFacturaEnIndiceLocal(facNum || numDoc || kFac, fIso, codCli, nomCli, origen);
+        guardarArchivadorLocal();
+      }
+      if (clave && kFac !== clave) {
+        registrarFacturaEnIndiceLocal(numDoc || clave, fIso, codCli, nomCli, origen);
+      }
+      sincronizarFechasYTasasNotasCredito(false);
+      renderTablaDocsCalc();
+      ejecutarAuditoriaYCalculosCalc();
+      return fIso;
+    };
+
     try {
-      const { data, error } = await sb
-        .from("facturas")
-        .select("factura, fecha_emision, codigo_cliente, razon_social")
-        .ilike("factura", `%${clave}%`)
-        .limit(8);
-      if (!error && Array.isArray(data) && data.length > 0) {
-        const exacta = data.find((r) => normNumDocCalc(r.factura) === clave) || data[0];
-        if (exacta && exacta.fecha_emision) {
-          const fIso = parseFechaIso(exacta.fecha_emision);
-          if (fIso) {
-            registrarFacturaEnIndiceLocal(exacta.factura, fIso, exacta.codigo_cliente || "", exacta.razon_social || "", "Supabase");
-            guardarArchivadorLocal();
-            sincronizarFechasYTasasNotasCredito(false);
-            renderTablaDocsCalc();
-            ejecutarAuditoriaYCalculosCalc();
-            return fIso;
+      const tareas = [];
+
+      // Fuente A: Supabase facturas históricas / activas
+      if (sb && clave) {
+        tareas.push((async () => {
+          const { data, error } = await sb
+            .from("facturas")
+            .select("factura, fecha_emision, codigo_cliente, razon_social")
+            .ilike("factura", `%${clave}%`)
+            .limit(8);
+          if (!error && Array.isArray(data) && data.length > 0) {
+            const exacta = data.find((r) => normNumDocCalc(r.factura) === clave) || data[0];
+            if (exacta?.fecha_emision) {
+              return { ...exacta, origen: "Supabase" };
+            }
           }
+          return null;
+        })().catch(() => null));
+      }
+
+      // Fuente B: Puente Local Softland (si 0 - CONECTAR BOT / bot_server.py está activo en la PC)
+      tareas.push((async () => {
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const tId = ctrl ? setTimeout(() => ctrl.abort(), 14000) : null;
+        try {
+          const base = typeof BOT_BRIDGE_URL === "string" ? BOT_BRIDGE_URL : "http://127.0.0.1:8765";
+          const qs = new URLSearchParams();
+          if (numDoc) qs.set("doc", String(numDoc).trim());
+          if (numNc) qs.set("nc", String(numNc).trim());
+          const r = await fetch(`${base}/buscar-factura?${qs.toString()}`, { signal: ctrl?.signal });
+          if (!r.ok) return null;
+          const j = await r.json();
+          if (j?.ok && j?.encontrado && j?.fecha_emision) {
+            return {
+              factura: j.factura || numDoc,
+              fecha_emision: j.fecha_emision,
+              codigo_cliente: j.codigo_cliente || "",
+              razon_social: j.razon_social || "",
+              origen: j.origen || "Softland En Vivo",
+            };
+          }
+        } finally {
+          if (tId) clearTimeout(tId);
+        }
+        return null;
+      })().catch(() => null));
+
+      // Fuente C: Gmail retenciones@beval.biz (búsqueda en todo el buzón)
+      const mailCfg = typeof obtenerMailConfig === "function" ? obtenerMailConfig() : { url: "", token: "" };
+      if (mailCfg?.url && mailCfg?.token && (numDoc || clave)) {
+        tareas.push((async () => {
+          const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+          const tId = ctrl ? setTimeout(() => ctrl.abort(), 9000) : null;
+          try {
+            const qs = new URLSearchParams({
+              action: "buscar_factura",
+              token: mailCfg.token,
+              doc: String(numDoc || clave).trim(),
+            });
+            const r = await fetch(`${mailCfg.url}?${qs.toString()}`, { signal: ctrl?.signal });
+            if (!r.ok) return null;
+            const j = await r.json();
+            if (j?.ok && j?.encontrado && j?.fecha_emision) {
+              return {
+                factura: j.factura || numDoc,
+                fecha_emision: j.fecha_emision,
+                codigo_cliente: "",
+                razon_social: "",
+                origen: j.origen || "Gmail retenciones@beval.biz",
+              };
+            }
+          } finally {
+            if (tId) clearTimeout(tId);
+          }
+          return null;
+        })().catch(() => null));
+      }
+
+      const resultados = await Promise.allSettled(tareas);
+      for (const res of resultados) {
+        if (res.status === "fulfilled" && res.value && res.value.fecha_emision) {
+          const fOk = guardarHallazgo(
+            res.value.factura,
+            res.value.fecha_emision,
+            res.value.codigo_cliente || "",
+            res.value.razon_social || "",
+            res.value.origen || "BD"
+          );
+          if (fOk) return fOk;
         }
       }
+      archState.buscandoAgotadoSet.add(keyLock);
     } catch (err) {
-      console.warn("Búsqueda histórica en BD para N/C:", err);
+      console.warn("Búsqueda histórica multinivel para N/C:", err);
+      archState.buscandoAgotadoSet.add(keyLock);
     } finally {
-      archState.buscandoBdSet.delete(clave);
+      archState.buscandoBdSet.delete(keyLock);
+      renderTablaDocsCalc();
+      ejecutarAuditoriaYCalculosCalc();
     }
     return null;
   }
@@ -8304,6 +8481,24 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         const fNom = normalizarTexto(f.razon_social || "").toUpperCase();
         if (fNom && (fNom === nomN || fNom.includes(nomN) || nomN.includes(fNom))) {
           return { codigo: f.codigo_cliente || "", nombre: f.razon_social || "" };
+        }
+      }
+    }
+    asegurarIndiceHistoricoSoftland();
+    const cliArr = archState.softlandCliArr || [];
+    if (rifN && rifN.length >= 7) {
+      for (let i = 0; i < cliArr.length; i++) {
+        const c = cliArr[i];
+        if (c.rifDig && (c.rifDig === rifN || c.rifDig.includes(rifN))) {
+          return { codigo: c.codigo, nombre: c.nombre };
+        }
+      }
+    }
+    if (nomN && nomN.length >= 5) {
+      for (let i = 0; i < cliArr.length; i++) {
+        const c = cliArr[i];
+        if (c.nomUp && (c.nomUp === nomN || c.nomUp.includes(nomN) || nomN.includes(c.nomUp))) {
+          return { codigo: c.codigo, nombre: c.nombre };
         }
       }
     }
@@ -8379,6 +8574,14 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       let tasaManualDeFact = false;
       let origen = "";
 
+      // Si la N/C llegó sin Factura Afectada escrita en el PDF, intentar resolverla automáticamente desde AUXILIAR_CC histórico Softland
+      if (!d.numero_factura && d.numero_nc) {
+        const factDesdeNc = buscarFacturaAfectadaPorNcCalc(d.numero_nc);
+        if (factDesdeNc) {
+          d.numero_factura = factDesdeNc;
+        }
+      }
+
       const kAfec = normNumDocCalc(d.numero_factura);
       const matchMismoComp = kAfec ? mapaFacturas.get(kAfec) : (unicaFactura.length === 1 ? unicaFactura[0] : null);
       if (matchMismoComp && matchMismoComp.fecha_emision) {
@@ -8435,8 +8638,8 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
           d.tasa_exacta = false;
           d.fecha_tasa_usada = "";
         }
-        if (kAfec && !archState.buscandoBdSet.has(kAfec)) {
-          buscarFacturaEnHistoricoBdCalc(d.numero_factura);
+        if (kAfec && !archState.buscandoBdSet.has(kAfec) && !archState.buscandoAgotadoSet.has(kAfec)) {
+          buscarFacturaEnHistoricoBdCalc(d.numero_factura, d.numero_nc);
         }
       }
 
@@ -9009,10 +9212,19 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
             });
           }
         } else {
-          hallazgos.push({
-            nivel: "err",
-            html: `<strong>N/C ${esc(etqNc)} sola — falta fecha de Factura ${esc(nc.numero_factura)}:</strong> no está en cartera activa; para NO cometer el error de usar la fecha de la N/C (${nc.fecha_doc_original ? fecha(nc.fecha_doc_original) : "—"}), busca la fecha real de esa factura en Softland o ingrésala en la fila. <button type="button" class="btn-audit-fix" data-buscar-fact-bd="${esc(nc.numero_factura)}">🔍 Buscar en BD</button>`
-          });
+          const kAfecAudit = normNumDocCalc(nc.numero_factura);
+          const enCurso = archState.buscandoBdSet.has(kAfecAudit);
+          if (enCurso) {
+            hallazgos.push({
+              nivel: "warn",
+              html: `<strong>⏳ Buscando fecha real de Factura ${esc(nc.numero_factura)} automáticamente</strong> (para N/C <strong>${esc(etqNc)}</strong>) en Supabase, Gmail y Puente Local Softland...`
+            });
+          } else {
+            hallazgos.push({
+              nivel: "err",
+              html: `<strong>N/C ${esc(etqNc)} sola — no se halló fecha de Factura ${esc(nc.numero_factura)}:</strong> buscada automáticamente en Cartera activa, Histórico Softland (2025+), respaldo CSV, Supabase y Gmail (y Puente Local si está encendido). Verifica el número o ingresa la fecha real de emisión de esa factura en la fila (no uses ${nc.fecha_doc_original ? fecha(nc.fecha_doc_original) : "la de la N/C"}). <button type="button" class="btn-audit-fix" data-buscar-fact-bd="${esc(nc.numero_factura)}">🔍 Reintentar búsqueda</button>`
+            });
+          }
         }
       });
 
@@ -10431,11 +10643,13 @@ Reglas estrictas:
     const btnBd = e.target.closest("[data-buscar-fact-bd]");
     if (btnBd) {
       const nFact = btnBd.dataset.buscarFactBd;
-      aviso(`Buscando fecha real de factura ${nFact} en base de datos...`);
-      archState.buscandoBdSet.delete(normNumDocCalc(nFact));
+      const kF = normNumDocCalc(nFact);
+      aviso(`Buscando fecha real de factura ${nFact} en Histórico, Supabase, Gmail y Puente Local...`);
+      archState.buscandoBdSet.delete(kF);
+      archState.buscandoAgotadoSet.delete(kF);
       buscarFacturaEnHistoricoBdCalc(nFact).then((fHallada) => {
         if (fHallada) aviso(`✓ Factura ${nFact} encontrada: fecha ${fecha(fHallada)}`);
-        else aviso(`No se encontró la factura ${nFact} en BD histórica; ingresa su fecha real de emisión.`);
+        else aviso(`No se halló la factura ${nFact} en las fuentes consultadas (¿Puente Local Softland encendido?).`);
       });
       return;
     }
