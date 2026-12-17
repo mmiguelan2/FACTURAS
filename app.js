@@ -7926,14 +7926,15 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     return clean;
   }
 
-  const GEMINI_MODEL_DEFAULT = "gemini-3.5-flash";
+  const GEMINI_MODEL_DEFAULT = "gemini-3-flash-preview";
   const GEMINI_MODELOS_FALLBACK = [
+    "gemini-3-flash-preview",
+    "gemini-2.5-pro",
     "gemini-3.5-flash",
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
-    "gemini-flash-latest",
   ];
-  const GEMINI_MODELOS_RETIRADOS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite", "gemini-3.8-flash"];
+  const GEMINI_MODELOS_RETIRADOS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite", "gemini-3.8-flash", "gemini-3.5-flash"];
 
   function obtenerGeminiKey() {
     try { return (localStorage.getItem(STORAGE_KEY_GEMINI_API) || "").trim(); } catch { return ""; }
@@ -8127,6 +8128,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
   const archState = {
     dirHandle: null,
     nombreCarpeta: "",
+    filtro: "todos",
     historial: [],
     indiceFacturas: new Map(), // normNumDoc -> { numero, fecha_emision, codigo_cliente, razon_social, comprobante }
     csvRespaldoMap: new Map(), // normNumDoc -> datos desde test_sheet.csv histórico
@@ -8261,6 +8263,30 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       archState.buscandoBdSet.delete(clave);
     }
     return null;
+  }
+
+  function buscarFacturaParecida1Digito(numDoc, fechaIso, codCli = "") {
+    const k = normNumDocCalc(numDoc);
+    if (!k || k.length < 5) return null;
+    const candidatos = [...(estado.facturas || []), ...archState.csvRespaldoMap.values()];
+    const vistos = new Set();
+    let mejor = null;
+    for (const f of candidatos) {
+      const kf = normNumDocCalc(f.factura);
+      if (!kf || kf === k || vistos.has(kf) || kf.length !== k.length) continue;
+      vistos.add(kf);
+      if (fechaIso && f.fecha_emision && f.fecha_emision !== fechaIso) continue;
+      let diffs = 0;
+      for (let i = 0; i < k.length; i++) {
+        if (k[i] !== kf[i]) diffs++;
+        if (diffs > 1) break;
+      }
+      if (diffs === 1) {
+        if (codCli && f.codigo_cliente && f.codigo_cliente !== codCli) continue;
+        return f;
+      }
+    }
+    return mejor;
   }
 
   function buscarClienteEnCarteraCalc(rifRaw, nombreRaw) {
@@ -9103,6 +9129,15 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
               });
             }
           }
+        } else if (d.fecha_emision) {
+          const parecida = buscarFacturaParecida1Digito(d.numero_factura, d.fecha_emision, codCli);
+          if (parecida) {
+            const numSug = String(parecida.factura).trim().padStart(d.numero_factura.length, "0");
+            hallazgos.push({
+              nivel: "warn",
+              html: `Factura <strong>${esc(d.numero_factura)}</strong> no aparece en cartera, pero existe la factura <strong>${esc(numSug)}</strong> con la misma fecha (${fecha(d.fecha_emision)} · ${esc(parecida.razon_social || "mismo cliente")}). ¿Se leyó mal un dígito? <button type="button" class="btn-audit-fix" data-fix-numfact-id="${d.id}" data-fix-numfact="${esc(numSug)}">Cambiar a ${esc(numSug)}</button>`
+            });
+          }
         }
       }
     });
@@ -9475,7 +9510,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     const rot90 = rot === 90 || rot === 270;
     const origW = rot90 ? srcCanvas.height : srcCanvas.width;
     const origH = rot90 ? srcCanvas.width : srcCanvas.height;
-    const maxDim = (calcState.paginasCanvas?.length || 1) > 2 ? 1550 : 1850;
+    const maxDim = (calcState.paginasCanvas?.length || 1) > 2 ? 1900 : 2400;
     const escala = Math.min(1, maxDim / Math.max(origW, origH, 1));
     const w = Math.max(1, Math.round(origW * escala));
     const h = Math.max(1, Math.round(origH * escala));
@@ -9488,7 +9523,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     ctx.translate(w / 2, h / 2);
     ctx.rotate((rot * Math.PI) / 180);
     ctx.drawImage(srcCanvas, (-srcCanvas.width * escala) / 2, (-srcCanvas.height * escala) / 2, srcCanvas.width * escala, srcCanvas.height * escala);
-    return tmp.toDataURL("image/jpeg", 0.90).split(",")[1];
+    return tmp.toDataURL("image/jpeg", 0.94).split(",")[1];
   }
 
   function nComprobantesPdfTexto(n) {
@@ -9568,6 +9603,10 @@ Reglas estrictas:
 - IGNORAR PÁGINAS QUE NO SON COMPROBANTES: si una página es un comprobante de transferencia bancaria (BBVA, Banesco, Mercantil, pago a proveedores, nota de entrega, factura comercial sin tabla de retención), NO la incluyas como comprobante ni inventes filas de retención a partir de ella.
 - PÁGINAS DE LADO O VOLTEADAS: lee con total precisión incluso si la página está girada 90°, 180° o 270°, e indica en "rotacion_sugerida" los grados en sentido horario (0, 90, 180 o 270) necesarios para enderezarla verticalmente y leerla normal.
 - Extrae TODAS las filas de la tabla de cada comprobante (aunque sean 10, 20 o más facturas/notas de crédito). No incluyas la fila de Totales como documento.
+- PRECISIÓN DÍGITO A DÍGITO EN NÚMEROS DE FACTURA Y N/C:
+  * Lee cada dígito con extrema atención (no confundas 3 con 8, 7 con 9, 5 con 6, ni 1 con 7).
+  * Separa estrictamente la columna "NRO. FACTURA" de "NRO. CONT. FACT." (el N° de control lleva guion tipo 00-00312946 y NO va en numero_factura) y de "NRO. COMPROBANTE" (aunque aparezca como celda combinada dentro de la tabla).
+  * Conserva TODOS los ceros a la izquierda tal como están impresos (ej. "03388774").
 - NO corrijas errores del documento: transcribe exactamente los números, fechas, bases y montos impresos para que el auditor pueda detectar discrepancias.
 - VERIFICACIÓN DE AÑO EN FECHAS: lee con máxima precisión los dígitos del año (distingue bien 6 vs 7, 5 vs 6, 2025 vs 2026) contrastando los trazos con la fecha_comprobante y el periodo_fiscal para no leer años futuros por error de OCR.
 - DETECCIÓN OBLIGATORIA DE SELLO (tiene_sello): examina cuidadosamente la zona de firma/pie del comprobante buscando un SELLO HÚMEDO o SELLO DIGITAL del Agente de Retención. NO confundas el logotipo del encabezado ni una firma manuscrita sola sin sello con un sello. Si solo hay firma manuscrita o espacio en blanco sin sello, devuelve "tiene_sello": false.
@@ -9591,7 +9630,7 @@ Reglas estrictas:
       let resBatch = null;
       for (const modelo of candidatos) {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 45000);
+        const timer = setTimeout(() => ctrl.abort(), 28000);
         try {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent?key=${encodeURIComponent(apiKey)}`;
           const resp = await fetch(url, {
@@ -9929,12 +9968,7 @@ Reglas estrictas:
     }
   }
 
-  function limpiarModuloCalculadora() {
-    calcState.paginasCanvas = [];
-    calcState.paginaActual = 0;
-    calcState.zoom = 1.0;
-    calcState.rotacion = 0;
-    calcState.ultimoArchivo = null;
+  function limpiarDatosLeidosCalc() {
     calcState.conceptoEditadoManual = false;
     calcState.aplicadasCheck.clear();
     calcState.selloEstado = "pendiente";
@@ -9943,11 +9977,7 @@ Reglas estrictas:
     calcState.pdfCompIdx = 0;
     actualizarUiSelloCalc();
     renderPdfComprobantesBar();
-    if ($("calc-file-input")) $("calc-file-input").value = "";
-    if ($("calc-archivo-nombre")) $("calc-archivo-nombre").textContent = "Modo cálculo manual";
     if ($("calc-motor-usado")) $("calc-motor-usado").hidden = true;
-    if ($("btn-calc-reanalizar-ia")) $("btn-calc-reanalizar-ia").hidden = true;
-    if ($("calc-raw-details")) $("calc-raw-details").hidden = true;
     if ($("calc-nro-comp")) $("calc-nro-comp").value = "";
     if ($("calc-fecha-comp")) $("calc-fecha-comp").value = "";
     if ($("calc-periodo-fiscal")) $("calc-periodo-fiscal").value = "";
@@ -9957,11 +9987,23 @@ Reglas estrictas:
     if ($("calc-benef-rif")) $("calc-benef-rif").value = C.RIF_EMPRESA || "J-31159221-0";
     if ($("calc-total-pdf-bs")) $("calc-total-pdf-bs").value = "";
     if ($("sf-val-concepto")) $("sf-val-concepto").value = "";
-
     calcState.docs = [crearFilaDocCalc({ tipo_doc: "FACTURA" })];
-    renderizarPaginaVisorCalc();
     renderTablaDocsCalc();
     ejecutarAuditoriaYCalculosCalc();
+  }
+
+  function limpiarModuloCalculadora() {
+    calcState.paginasCanvas = [];
+    calcState.paginaActual = 0;
+    calcState.zoom = 1.0;
+    calcState.rotacion = 0;
+    calcState.ultimoArchivo = null;
+    if ($("calc-file-input")) $("calc-file-input").value = "";
+    if ($("calc-archivo-nombre")) $("calc-archivo-nombre").textContent = "Modo cálculo manual";
+    if ($("btn-calc-reanalizar-ia")) $("btn-calc-reanalizar-ia").hidden = true;
+    if ($("calc-raw-details")) $("calc-raw-details").hidden = true;
+    limpiarDatosLeidosCalc();
+    renderizarPaginaVisorCalc();
   }
 
   async function copiarTextoSoftland(texto, btnEl) {
@@ -10009,6 +10051,8 @@ Reglas estrictas:
       renderTablaDocsCalc();
       ejecutarAuditoriaYCalculosCalc();
     } else {
+      sincronizarFechasYTasasNotasCredito(false);
+      renderTablaDocsCalc();
       ejecutarAuditoriaYCalculosCalc();
     }
   }
@@ -10357,6 +10401,20 @@ Reglas estrictas:
       ejecutarAuditoriaYCalculosCalc();
       return;
     }
+    const btnFixNum = e.target.closest("[data-fix-numfact-id]");
+    if (btnFixNum) {
+      const id = Number(btnFixNum.dataset.fixNumfactId);
+      const nuevoNum = btnFixNum.dataset.fixNumfact;
+      const doc = calcState.docs.find((x) => x.id === id);
+      if (doc && nuevoNum) {
+        doc.numero_factura = nuevoNum;
+        sincronizarFechasYTasasNotasCredito(false);
+        renderTablaDocsCalc();
+        ejecutarAuditoriaYCalculosCalc();
+        aviso(`Factura corregida a ${nuevoNum}`);
+      }
+      return;
+    }
     const btnFix = e.target.closest("[data-fix-fecha-id]");
     if (!btnFix) return;
     const id = Number(btnFix.dataset.fixFechaId);
@@ -10470,6 +10528,9 @@ Reglas estrictas:
     mailState.descartados.add(item.threadId);
     guardarDescartadosMail();
     const eraActivo = idx === mailState.activoIdx;
+    if ($("chk-calc-auto-archivar")?.checked) {
+      archivarCorreoDescartado(item, eraActivo).catch((e) => console.warn("Archivar descartado:", e));
+    }
     if (eraActivo) {
       const sig = mailState.items.findIndex((x, i) => i > idx && !mailState.descartados.has(x.threadId) && (x.adjuntos || []).length > 0);
       if (sig >= 0) {
@@ -10767,6 +10828,7 @@ Reglas estrictas:
     if (!item) return;
     mailState.activoIdx = idx;
     mailState.activoAdjIdx = adjIdx;
+    limpiarDatosLeidosCalc();
     renderListaCorreosCalc();
     renderBarraCorreoActivo();
 
@@ -11268,7 +11330,7 @@ Reglas estrictas:
       return;
     }
 
-    // Guardar decisión de ESTE adjunto
+    // Guardar decisión y captura exacta de ESTE adjunto (para archivar cada uno con su propio comprobante y facturas)
     if (!item._resultadosAdj) item._resultadosAdj = {};
     item._resultadosAdj[curAdjIdx] = {
       adjIdx: curAdjIdx,
@@ -11276,6 +11338,8 @@ Reglas estrictas:
       modo: mailState.modalModo,
       mensaje,
       datos: obtenerDatosResumenComprobanteMail(),
+      snap: snapshotDatosParaArchivar(mailState.modalModo),
+      fileObj: item._cacheFiles?.[curAdjIdx] || calcState.ultimoArchivo || null,
     };
 
     // Si aún quedan adjuntos pendientes en este MISMO correo, pasar al siguiente SIN enviar todavía
@@ -11321,8 +11385,8 @@ Reglas estrictas:
           ? `✓ Correo aprobado${enviarCorreo ? ` y respondido (${todosRes.length} comp.)` : ""} (${item.subject})`
           : `✕ Correo respondido con rechazo (${todosRes.length} comp.) (${item.subject})`
       );
-      if (estadoFinal === "aprobado" && $("chk-calc-auto-archivar")?.checked && archState.dirHandle) {
-        archivarComprobanteActual({ silenciosoSiSinCarpeta: true }).catch((e) => console.warn("Auto-archivar:", e));
+      if ($("chk-calc-auto-archivar")?.checked) {
+        archivarResultadosCorreo(todosRes, item).catch((e) => console.warn("Auto-archivar:", e));
       }
       const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && !mailState.descartados.has(x.threadId) && x.isUnread && (x.adjuntos || []).length > 0);
       if (sigPend >= 0) {
@@ -11340,8 +11404,10 @@ Reglas estrictas:
   });
 
   // =========================================================================
-  // ARCHIVADOR LOCAL POR COMPROBANTE / FACTURAS (File System Access + IndexedDB)
+  // ARCHIVADOR LOCAL EN 3 CARPETAS (Procesados / Rechazados / Descartados)
   // =========================================================================
+  const ARCH_CARPETAS = ["Procesados", "Rechazados", "Descartados"];
+
   function abrirDbArchivador() {
     return new Promise((resolve, reject) => {
       if (!window.indexedDB) return reject(new Error("IndexedDB no disponible"));
@@ -11370,6 +11436,13 @@ Reglas estrictas:
     }
   }
 
+  async function asegurarTresCarpetasArchivador(handle) {
+    if (!handle) return;
+    for (const c of ARCH_CARPETAS) {
+      await handle.getDirectoryHandle(c, { create: true });
+    }
+  }
+
   async function restaurarDirHandleArchivador() {
     try {
       const db = await abrirDbArchivador();
@@ -11387,7 +11460,7 @@ Reglas estrictas:
     } catch {}
   }
 
-  function sanitizarNombreArchivoWin(txt, maxLen = 48) {
+  function sanitizarNombreArchivoWin(txt, maxLen = 64) {
     return String(txt || "")
       .replace(/[\\/:*?"<>|]/g, "-")
       .replace(/\s+/g, " ")
@@ -11409,28 +11482,39 @@ Reglas estrictas:
     }
     if (lbl) {
       lbl.innerHTML = archState.dirHandle
-        ? `Carpeta activa: <strong>${esc(archState.nombreCarpeta)}</strong> · Organizado automáticamente en <code>AAAA-MM / Comprobante - Facturas</code>.`
-        : `Elige una carpeta en tu PC para guardar cada comprobante organizado por <code>AAAA-MM / Comprobante - Facturas</code>.`;
+        ? `Carpeta activa: <strong>${esc(archState.nombreCarpeta)}</strong> · 3 subcarpetas automáticas: <code>Procesados</code>, <code>Rechazados</code> y <code>Descartados</code>.`
+        : `Elige una carpeta en tu PC para crear <code>Procesados</code>, <code>Rechazados</code> y <code>Descartados</code>, y descargar todo con N° Comprobante y Factura/NC.`;
     }
     renderArchivadorDrawer();
   }
 
   function renderArchivadorDrawer() {
     const cont = $("calc-arch-historial");
+    const cnt = $("calc-arch-conteo");
+    document.querySelectorAll("#calc-arch-filtros .calc-mail-ftab").forEach((b) => {
+      b.classList.toggle("activa", b.dataset.archFiltro === archState.filtro);
+    });
+    const lista = (archState.historial || []).filter((h) => {
+      if (archState.filtro === "todos") return true;
+      return (h.categoria || "Procesados") === archState.filtro;
+    });
+    if (cnt) cnt.textContent = `${lista.length} archivado${lista.length === 1 ? "" : "s"}`;
     if (!cont) return;
-    if (!archState.historial || archState.historial.length === 0) {
-      cont.innerHTML = `<div class="calc-mail-vacio">Todavía no has archivado comprobantes en esta sesión.</div>`;
+    if (lista.length === 0) {
+      cont.innerHTML = `<div class="calc-mail-vacio">No hay comprobantes en <b>${archState.filtro === "todos" ? "esta sesión" : esc(archState.filtro)}</b>.</div>`;
       return;
     }
-    cont.innerHTML = archState.historial.slice(0, 40).map((h) => `
+    cont.innerHTML = lista.slice(0, 50).map((h) => {
+      const cat = h.categoria || "Procesados";
+      return `
       <div class="calc-arch-row">
         <div class="calc-arch-row-info">
-          <strong>${esc(h.concepto || h.comprobante || "Comprobante")}</strong>
+          <strong>${esc(h.nombreArchivo || h.concepto || h.comprobante || "Comprobante")}</strong>
           <span>${esc(h.carpetaRel || "")} · ${esc(h.agente || "")} · ${esc(h.fechaArchivo || "")}</span>
         </div>
-        <span class="calc-arch-pill">$${esc(h.montoUsd || "0.00")} · ${esc(h.tipoImp || "IVA")}</span>
-      </div>
-    `).join("");
+        <span class="calc-arch-pill ${esc(cat)}">${esc(cat)} · $${esc(h.montoUsd || "0.00")}</span>
+      </div>`;
+    }).join("");
   }
 
   async function elegirCarpetaArchivador() {
@@ -11440,11 +11524,12 @@ Reglas estrictas:
     }
     try {
       const handle = await window.showDirectoryPicker({ mode: "readwrite" });
+      await asegurarTresCarpetasArchivador(handle);
       archState.dirHandle = handle;
       archState.nombreCarpeta = handle.name || "Archivador";
       await guardarDirHandleArchivador(handle);
       actualizarUiArchivador();
-      aviso(`✓ Carpeta archivador vinculada: ${archState.nombreCarpeta}`);
+      aviso(`✓ Carpeta vinculada con Procesados, Rechazados y Descartados: ${archState.nombreCarpeta}`);
       return handle;
     } catch (err) {
       if (err?.name !== "AbortError") {
@@ -11467,37 +11552,7 @@ Reglas estrictas:
     return true;
   }
 
-  function construirTextoResumenArchivo(datosResumen) {
-    const lineasDocs = calcState.docs
-      .filter((d) => d.numero_factura || d.numero_nc || d.retenido_bs > 0)
-      .map((d, i) => {
-        const esNc = d.tipo_doc === "NC";
-        const idTxt = esNc ? `N/C ${d.numero_nc || "—"} (Afecta Fact. ${d.numero_factura || "—"})` : `Factura ${d.numero_factura || "—"}`;
-        const usdDoc = d.tasa_bcv > 0 ? fmtDot2(d.retenido_bs / d.tasa_bcv) : "0.00";
-        return `${i + 1}. ${idTxt} | Fecha Factura: ${d.fecha_emision || "—"} | Tasa BCV: ${fmtDot4(d.tasa_bcv)} | Base Bs: ${fmtBs(d.base_bs)} | %: ${d.porcentaje}% | Ret Bs: ${fmtBs(d.retenido_bs)} | USD: ${esNc ? "-" : ""}$${usdDoc}`;
-      });
-    return [
-      "================================================================",
-      "COMPROBANTE ARCHIVADO — PORTAL DE RETENCIONES BEVAL",
-      "================================================================",
-      `Archivado el : ${new Date().toLocaleString("es-VE")}`,
-      `Concepto     : ${datosResumen.concepto}`,
-      `N° Comprob.  : ${datosResumen.nroComp}`,
-      `Tipo Impuesto: ${datosResumen.tipoImp}`,
-      `Ruta Softland: ${datosResumen.ruta}`,
-      `Cliente Cod. : ${datosResumen.codCli || "—"}`,
-      `Agente Ret.  : ${datosResumen.agente}`,
-      `Fecha Comp.  : ${datosResumen.fechaComp}`,
-      `Sello Agente : ${calcState.selloEstado} (${calcState.selloDetalle || "—"})`,
-      `Monto Softl. : $${datosResumen.montoUsd} (Tasa ${datosResumen.tasaDoc}) · Bs. ${datosResumen.montoBsTxt}`,
-      "",
-      "DOCUMENTOS PROCESADOS:",
-      ...(lineasDocs.length ? lineasDocs : ["(Sin renglones)"]),
-      "================================================================",
-    ].join("\r\n");
-  }
-
-  async function archivarComprobanteActual(opts = {}) {
+  function snapshotDatosParaArchivar(modo = "aprobado") {
     const nroComp = ($("calc-nro-comp")?.value || "").trim() || "SIN_COMP";
     const fechaComp = ($("calc-fecha-comp")?.value || "").trim() || new Date().toISOString().slice(0, 10);
     const codCli = ($("calc-codigo-cliente")?.value || "").trim();
@@ -11506,105 +11561,235 @@ Reglas estrictas:
     const montoUsd = ($("sf-val-monto")?.textContent || "0.00").trim();
     const tasaDoc = ($("sf-val-tasa")?.textContent || "0.0000").trim();
     const dMail = obtenerDatosResumenComprobanteMail();
-    const tipoImp = dMail.tipoImp;
-    const docsAct = calcState.docs.filter((d) => d.numero_factura || d.numero_nc || d.retenido_bs > 0);
-    const facturasNums = docsAct.map((d) => d.tipo_doc === "NC" ? (d.numero_nc || d.numero_factura) : d.numero_factura).filter(Boolean);
-    const esSoloNc = calcState.docs.some((d) => d.tipo_doc === "NC") && !calcState.docs.some((d) => d.tipo_doc === "FACTURA" && (d.numero_factura || d.retenido_bs > 0));
-    const ruta = esSoloNc ? `Débito -> Otro Débito (${subtipoSoftlandTexto(calcState.tipoImpuesto)})` : `Crédito -> Otro Crédito (${subtipoSoftlandTexto(calcState.tipoImpuesto)})`;
-
-    // Registrar fechas reales de facturas en el índice local (ayuda a N/C solas futuras)
-    calcState.docs.forEach((d) => {
-      if (d.tipo_doc === "FACTURA" && d.numero_factura && d.fecha_emision) {
-        registrarFacturaEnIndiceLocal(d.numero_factura, d.fecha_emision, codCli, nomCli, nroComp);
-      }
-    });
-
-    const ymFolder = /^\d{4}-\d{2}/.test(fechaComp) ? fechaComp.slice(0, 7) : new Date().toISOString().slice(0, 7);
-    const facturasStr = facturasNums.slice(0, 6).join("_") || "SIN_FACT";
-    const folderName = sanitizarNombreArchivoWin(`${nroComp} - ${facturasStr} - ${nomCli}`, 96);
-    const carpetaRel = `${ymFolder}/${folderName}`;
-
-    const resumenTexto = construirTextoResumenArchivo({
-      concepto,
+    const docsClon = (calcState.docs || [])
+      .filter((d) => d.numero_factura || d.numero_nc || d.retenido_bs > 0)
+      .map((d) => ({ ...d }));
+    const esSoloNc = docsClon.some((d) => d.tipo_doc === "NC") && !docsClon.some((d) => d.tipo_doc === "FACTURA");
+    return {
       nroComp,
-      tipoImp,
-      ruta,
+      fechaComp,
       codCli,
       agente: nomCli,
-      fechaComp,
+      concepto,
       montoUsd,
       tasaDoc,
+      tipoImp: dMail.tipoImp,
       montoBsTxt: dMail.montoBsTxt,
-    });
+      selloEstado: calcState.selloEstado,
+      selloDetalle: calcState.selloDetalle,
+      ruta: esSoloNc
+        ? `Débito -> Otro Débito (${subtipoSoftlandTexto(calcState.tipoImpuesto, true)})`
+        : `Crédito -> Otro Crédito (${subtipoSoftlandTexto(calcState.tipoImpuesto, false)})`,
+      docs: docsClon,
+      modo,
+    };
+  }
 
-    let guardadoEnDisco = false;
+  function etiquetasDocsParaNombreArchivo(docs) {
+    const tokens = [];
+    const vistos = new Set();
+    (docs || []).forEach((d) => {
+      let tk = "";
+      if (d.tipo_doc === "NC") {
+        const nNc = String(d.numero_nc || "").trim();
+        const nFac = String(d.numero_factura || "").trim();
+        tk = nNc ? (nFac ? `NC ${nNc} (${nFac})` : `NC ${nNc}`) : (nFac ? `NC (${nFac})` : "");
+      } else {
+        tk = String(d.numero_factura || "").trim();
+      }
+      if (tk && !vistos.has(tk)) {
+        vistos.add(tk);
+        tokens.push(tk);
+      }
+    });
+    return tokens;
+  }
+
+  function construirNombreBaseArchivoComprobante(snap, fallbackName = "SIN_FACT") {
+    const comp = sanitizarNombreArchivoWin(snap?.nroComp || "SIN_COMP", 24);
+    const tks = etiquetasDocsParaNombreArchivo(snap?.docs || []);
+    const docsStr = tks.length > 0
+      ? sanitizarNombreArchivoWin(tks.slice(0, 6).join(" - ") + (tks.length > 6 ? ` (+${tks.length - 6})` : ""), 90)
+      : sanitizarNombreArchivoWin(fallbackName, 60);
+    return sanitizarNombreArchivoWin(`${comp} - ${docsStr}`, 130);
+  }
+
+  function construirTextoResumenArchivo(snap, categoria) {
+    const lineasDocs = (snap.docs || []).map((d, i) => {
+      const esNc = d.tipo_doc === "NC";
+      const idTxt = esNc ? `N/C ${d.numero_nc || "—"} (Afecta Fact. ${d.numero_factura || "—"})` : `Factura ${d.numero_factura || "—"}`;
+      const usdDoc = d.tasa_bcv > 0 ? fmtDot2(d.retenido_bs / d.tasa_bcv) : "0.00";
+      return `${i + 1}. ${idTxt} | Fecha Factura: ${d.fecha_emision || "—"} | Tasa BCV: ${fmtDot4(d.tasa_bcv)} | Base Bs: ${fmtBs(d.base_bs)} | %: ${d.porcentaje}% | Ret Bs: ${fmtBs(d.retenido_bs)} | USD: ${esNc ? "-" : ""}$${usdDoc}`;
+    });
+    return [
+      "================================================================",
+      `COMPROBANTE ARCHIVADO (${categoria.toUpperCase()}) — PORTAL BEVAL`,
+      "================================================================",
+      `Carpeta      : ${categoria}`,
+      `Archivado el : ${new Date().toLocaleString("es-VE")}`,
+      `Concepto     : ${snap.concepto || "—"}`,
+      `N° Comprob.  : ${snap.nroComp || "—"}`,
+      `Tipo Impuesto: ${snap.tipoImp || "IVA"}`,
+      `Ruta Softland: ${snap.ruta || "—"}`,
+      `Cliente Cod. : ${snap.codCli || "—"}`,
+      `Agente Ret.  : ${snap.agente || "—"}`,
+      `Fecha Comp.  : ${snap.fechaComp || "—"}`,
+      `Sello Agente : ${snap.selloEstado || "—"} (${snap.selloDetalle || "—"})`,
+      `Monto Softl. : $${snap.montoUsd || "0.00"} (Tasa ${snap.tasaDoc || "0.0000"}) · Bs. ${snap.montoBsTxt || "—"}`,
+      "",
+      "DOCUMENTOS (FACTURAS / NOTAS DE CRÉDITO):",
+      ...(lineasDocs.length ? lineasDocs : ["(Sin renglones detallados)"]),
+      "================================================================",
+    ].join("\r\n");
+  }
+
+  async function archivarRegistroEnCarpeta(categoriaRaw, snap, archivosLista = [], opts = {}) {
+    const categoria = ARCH_CARPETAS.includes(categoriaRaw) ? categoriaRaw : "Procesados";
+    if (categoria === "Procesados") {
+      (snap.docs || []).forEach((d) => {
+        if (d.tipo_doc === "FACTURA" && d.numero_factura && d.fecha_emision) {
+          registrarFacturaEnIndiceLocal(d.numero_factura, d.fecha_emision, snap.codCli || "", snap.agente || "", snap.nroComp || "");
+        }
+      });
+    }
+
+    const baseName = construirNombreBaseArchivoComprobante(snap, snap.nombreFallback || "SIN_FACT");
+    const resumenTexto = construirTextoResumenArchivo(snap, categoria);
+
     let handle = archState.dirHandle;
     if (!handle && !opts.silenciosoSiSinCarpeta && window.showDirectoryPicker) {
       handle = await elegirCarpetaArchivador();
     }
 
+    let guardadoEnDisco = false;
+    const nombresEscritos = [];
     if (handle) {
       const okPerm = await verificarPermisoDirArchivador(handle);
       if (okPerm) {
-        const subYm = await handle.getDirectoryHandle(ymFolder, { create: true });
-        const subComp = await subYm.getDirectoryHandle(folderName, { create: true });
+        await asegurarTresCarpetasArchivador(handle);
+        const subCat = await handle.getDirectoryHandle(categoria, { create: true });
 
-        // 1. Guardar ficha Softland
-        const fhTxt = await subComp.getFileHandle("RESUMEN_SOFTLAND.txt", { create: true });
-        const wrTxt = await fhTxt.createWritable();
-        await wrTxt.write(resumenTexto);
-        await wrTxt.close();
-
-        // 2. Guardar archivo(s) del comprobante (soporta correo multi-adjunto o subida manual)
-        const itemMail = mailState.items?.[mailState.activoIdx];
-        const cacheFiles = itemMail?._cacheFiles ? Object.entries(itemMail._cacheFiles) : [];
-        if (cacheFiles.length > 0) {
-          for (const [idxStr, fileObj] of cacheFiles) {
-            if (!fileObj) continue;
-            const pref = `${String(Number(idxStr) + 1).padStart(2, "0")}_${sanitizarNombreArchivoWin(nroComp, 20)}_`;
-            const fName = pref + sanitizarNombreArchivoWin(fileObj.name || "comprobante.pdf", 60);
-            const fh = await subComp.getFileHandle(fName, { create: true });
-            const wr = await fh.createWritable();
-            await wr.write(await fileObj.arrayBuffer());
-            await wr.close();
-          }
-        } else if (calcState.ultimoArchivo) {
-          const fObj = calcState.ultimoArchivo;
-          const fName = `${sanitizarNombreArchivoWin(nroComp, 20)}_${sanitizarNombreArchivoWin(facturasStr, 25)}_${sanitizarNombreArchivoWin(fObj.name || "comprobante.pdf", 50)}`;
-          const fh = await subComp.getFileHandle(fName, { create: true });
+        // Guardar archivo(s) directamente en la carpeta (Procesados / Rechazados / Descartados) con Comprobante + Facturas/NC
+        for (let i = 0; i < archivosLista.length; i++) {
+          const fObj = archivosLista[i];
+          if (!fObj) continue;
+          const origName = String(fObj.name || "comprobante.pdf");
+          const mExt = origName.match(/(\.[a-z0-9]{2,5})$/i);
+          const ext = mExt ? mExt[1].toLowerCase() : ".pdf";
+          const suf = archivosLista.length > 1 ? `_${i + 1}` : "";
+          const fName = `${baseName}${suf}${ext}`;
+          const fh = await subCat.getFileHandle(fName, { create: true });
           const wr = await fh.createWritable();
           await wr.write(await fObj.arrayBuffer());
           await wr.close();
+          nombresEscritos.push(fName);
         }
+
+        // Guardar ficha Softland ordenada dentro de _Resumenes para no ensuciar la lista de comprobantes
+        const subRes = await subCat.getDirectoryHandle("_Resumenes", { create: true });
+        const fhTxt = await subRes.getFileHandle(`${baseName}.txt`, { create: true });
+        const wrTxt = await fhTxt.createWritable();
+        await wrTxt.write(resumenTexto);
+        await wrTxt.close();
         guardadoEnDisco = true;
       }
     }
 
+    const nombreMostrar = nombresEscritos[0] || `${baseName}`;
     archState.historial.unshift({
-      comprobante: nroComp,
-      concepto,
-      agente: nomCli,
-      montoUsd,
-      tipoImp,
-      carpetaRel: guardadoEnDisco ? `${archState.nombreCarpeta}/${carpetaRel}` : `Historial web (${carpetaRel})`,
+      categoria,
+      comprobante: snap.nroComp,
+      concepto: snap.concepto,
+      nombreArchivo: nombreMostrar,
+      agente: snap.agente,
+      montoUsd: snap.montoUsd || "0.00",
+      tipoImp: snap.tipoImp || "IVA",
+      carpetaRel: guardadoEnDisco ? `${archState.nombreCarpeta}/${categoria}` : `Historial (${categoria})`,
       fechaArchivo: new Date().toLocaleString("es-VE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }),
     });
     guardarArchivadorLocal();
     actualizarUiArchivador();
 
-    if (guardadoEnDisco) {
-      aviso(`✓ Archivado en ${archState.nombreCarpeta}/${carpetaRel}`);
-    } else if (!opts.silenciosoSiSinCarpeta) {
-      // Fallback descarga del resumen si no usó DirectoryPicker
+    if (guardadoEnDisco && !opts.sinAviso) {
+      aviso(`✓ Guardado en ${archState.nombreCarpeta}/${categoria}: ${nombreMostrar}`);
+    } else if (!guardadoEnDisco && !opts.silenciosoSiSinCarpeta) {
       const blob = new Blob([resumenTexto], { type: "text/plain;charset=utf-8" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = `${sanitizarNombreArchivoWin(`${nroComp}_${facturasStr}`, 80)}_RESUMEN.txt`;
+      a.download = `${baseName}_RESUMEN.txt`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-      aviso("Resumen descargado y registrado en el historial del Archivador.");
+      aviso(`Resumen descargado (${categoria}). Vincula una carpeta local para guardar los archivos directo en disco.`);
     }
     return guardadoEnDisco;
+  }
+
+  async function archivarResultadosCorreo(todosRes, item) {
+    if (!Array.isArray(todosRes) || todosRes.length === 0) return;
+    let countOk = 0;
+    for (let i = 0; i < todosRes.length; i++) {
+      const r = todosRes[i];
+      if (!r) continue;
+      const cat = r.modo === "rechazado" ? "Rechazados" : "Procesados";
+      const snap = r.snap || snapshotDatosParaArchivar(r.modo);
+      const fileObj = r.fileObj || item?._cacheFiles?.[r.adjIdx] || calcState.ultimoArchivo;
+      const ok = await archivarRegistroEnCarpeta(cat, snap, fileObj ? [fileObj] : [], {
+        silenciosoSiSinCarpeta: true,
+        sinAviso: todosRes.length > 1,
+      });
+      if (ok) countOk++;
+    }
+    if (todosRes.length > 1 && countOk > 0) {
+      aviso(`✓ ${countOk} comprobantes del correo archivados en sus carpetas correspondientes`);
+    }
+  }
+
+  async function archivarCorreoDescartado(item, estabaAbierto = false) {
+    if (!item) return;
+    const adjs = item.adjuntos || [];
+    const files = [];
+    if (archState.dirHandle) {
+      for (let i = 0; i < adjs.length; i++) {
+        if (item._cacheFiles?.[i]) {
+          files.push(item._cacheFiles[i]);
+        } else {
+          try {
+            const res = await mailFetchApi({ action: "adjunto", messageId: item.messageId, index: adjs[i].index });
+            files.push(base64AFile(res.base64, res.name || adjs[i].name, res.contentType || adjs[i].contentType));
+          } catch {}
+        }
+      }
+    }
+    let snap = estabaAbierto ? snapshotDatosParaArchivar("descartado") : null;
+    if (!snap || snap.nroComp === "SIN_COMP") {
+      snap = {
+        nroComp: snap && snap.nroComp !== "SIN_COMP" ? snap.nroComp : "DESCARTADO",
+        fechaComp: fmtFechaCorreoCorta(item.date),
+        codCli: snap?.codCli || "",
+        agente: snap?.agente && snap.agente !== "Cliente" ? snap.agente : (item.from || "Remitente"),
+        concepto: snap?.concepto || item.subject || "(Sin asunto)",
+        montoUsd: snap?.montoUsd || "0.00",
+        tasaDoc: snap?.tasaDoc || "0.0000",
+        tipoImp: snap?.tipoImp || "IVA",
+        montoBsTxt: snap?.montoBsTxt || "—",
+        selloEstado: "pendiente",
+        selloDetalle: "Descartado desde bandeja",
+        ruta: "Descartado sin responder",
+        docs: snap?.docs || [],
+        nombreFallback: item.subject || adjs[0]?.name || "correo",
+      };
+    } else {
+      snap.nombreFallback = item.subject || adjs[0]?.name || "correo";
+    }
+    await archivarRegistroEnCarpeta("Descartados", snap, files, { silenciosoSiSinCarpeta: true });
+  }
+
+  async function archivarComprobanteActual(opts = {}) {
+    const categoria = opts.categoria || $("calc-arch-destino")?.value || "Procesados";
+    const snap = snapshotDatosParaArchivar(categoria === "Rechazados" ? "rechazado" : "aprobado");
+    const itemMail = mailState.items?.[mailState.activoIdx];
+    const fileObj = itemMail?._cacheFiles?.[mailState.activoAdjIdx] || calcState.ultimoArchivo || null;
+    return archivarRegistroEnCarpeta(categoria, snap, fileObj ? [fileObj] : [], opts);
   }
 
   $("btn-calc-archivador-toggle")?.addEventListener("click", () => {
@@ -11613,6 +11798,12 @@ Reglas estrictas:
       dr.hidden = !dr.hidden;
       if (!dr.hidden) actualizarUiArchivador();
     }
+  });
+  $("calc-arch-filtros")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-arch-filtro]");
+    if (!btn) return;
+    archState.filtro = btn.dataset.archFiltro || "todos";
+    renderArchivadorDrawer();
   });
   $("btn-calc-elegir-carpeta")?.addEventListener("click", elegirCarpetaArchivador);
   $("btn-calc-archivar")?.addEventListener("click", () => archivarComprobanteActual({ silenciosoSiSinCarpeta: false }));

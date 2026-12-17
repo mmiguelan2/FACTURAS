@@ -3332,6 +3332,12 @@ body.es-vendedor .solo-admin {
   font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 99px;
   background: var(--ok-suave); color: var(--ok); white-space: nowrap;
 }
+.calc-arch-pill.Rechazados {
+  background: var(--peligro-suave); color: var(--peligro);
+}
+.calc-arch-pill.Descartados {
+  background: var(--sup-hundida); color: var(--tx-2);
+}
 
 .modal-mail-resp-card .btn-cerrar-modal {
   width: 34px; height: 34px; border-radius: 50%;

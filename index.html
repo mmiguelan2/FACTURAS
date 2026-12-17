@@ -668,10 +668,10 @@
         <div class="calc-ia-drawer-Controles">
           <input type="password" id="calc-ia-key" class="input-moderno" placeholder="Pega tu Gemini API Key (AQ... o AIza...)" autocomplete="off">
           <select id="calc-ia-model" class="input-moderno">
-            <option value="gemini-3.5-flash">Gemini 3.5 Flash (Recomendado · Visión precisa)</option>
+            <option value="gemini-3-flash-preview">Gemini 3 Flash (Recomendado · Máxima precisión en facturas)</option>
+            <option value="gemini-2.5-pro">Gemini 2.5 Pro (Alta precisión en escaneos difíciles)</option>
+            <option value="gemini-3.5-flash">Gemini 3.5 Flash (Alternativo)</option>
             <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Ultra rápido)</option>
-            <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (Respaldo rápido)</option>
-            <option value="gemini-flash-latest">Gemini Flash (Última versión)</option>
           </select>
           <button type="button" class="btn primario" id="btn-calc-guardar-ia">Guardar IA</button>
           <button type="button" class="btn" id="btn-calc-probar-ia">Probar</button>
@@ -725,20 +725,29 @@
         </div>
       </div>
 
-      <!-- Panel desplegable: Archivador Local por Comprobante / Facturas -->
+      <!-- Panel desplegable: Archivador Local por 3 Carpetas (Procesados / Rechazados / Descartados) -->
       <div id="calc-archivar-drawer" class="calc-correo-drawer" hidden>
         <div class="calc-correo-head">
           <div>
-            <strong>📁 Archivador Local de Comprobantes</strong>
-            <span class="calc-correo-sub" id="calc-arch-carpeta-lbl">Elige una carpeta en tu PC para guardar automáticamente cada comprobante procesado organizado en <code>AAAA-MM / Comprobante - Facturas</code>.</span>
+            <strong>📁 Archivador Local de Comprobantes (3 Carpetas)</strong>
+            <span class="calc-correo-sub" id="calc-arch-carpeta-lbl">Elige una carpeta en tu PC para crear <code>Procesados</code>, <code>Rechazados</code> y <code>Descartados</code>, y descargar todo con N° Comprobante y Factura/NC.</span>
           </div>
           <div class="calc-correo-head-acciones">
-            <label class="calc-arch-auto-chk" title="Guardar automáticamente en tu carpeta local al aprobar un correo">
+            <label class="calc-arch-auto-chk" title="Descargar y archivar automáticamente en Procesados, Rechazados o Descartados">
               <input type="checkbox" id="chk-calc-auto-archivar" checked>
-              <span>Auto-archivar al aprobar correo</span>
+              <span>Auto-archivar al aprobar, rechazar o descartar</span>
             </label>
             <button type="button" class="btn btn-sm primario" id="btn-calc-elegir-carpeta">📂 Elegir carpeta local</button>
           </div>
+        </div>
+        <div class="calc-mail-toolbar">
+          <div class="calc-mail-filtros" id="calc-arch-filtros">
+            <button type="button" class="calc-mail-ftab activa" data-arch-filtro="todos">Todos</button>
+            <button type="button" class="calc-mail-ftab" data-arch-filtro="Procesados">✓ Procesados</button>
+            <button type="button" class="calc-mail-ftab" data-arch-filtro="Rechazados">✕ Rechazados</button>
+            <button type="button" class="calc-mail-ftab" data-arch-filtro="Descartados">🗑 Descartados</button>
+          </div>
+          <span id="calc-arch-conteo" class="calc-mail-conteo">0 archivados</span>
         </div>
         <div id="calc-arch-historial" class="calc-arch-historial">
           <div class="calc-mail-vacio">Todavía no has archivado comprobantes en esta sesión.</div>
@@ -950,7 +959,14 @@
                   Pestaña <strong>Crédito</strong> &rarr; Tipo Doc: <strong>Otro Crédito</strong> &bull; Subtipo: <strong>Retención I.V.A.</strong>
                 </div>
               </div>
-              <button type="button" class="btn btn-sm primario" id="btn-calc-archivar" title="Guardar comprobante, adjuntos y ficha Softland en tu carpeta local">📁 Archivar comprobante</button>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <select id="calc-arch-destino" class="input-moderno" style="width:auto;height:32px;padding:0 10px;font-size:12px;font-weight:700;" title="Carpeta de destino en tu Archivador local">
+                  <option value="Procesados">📁 Procesados</option>
+                  <option value="Rechazados">📁 Rechazados</option>
+                  <option value="Descartados">📁 Descartados</option>
+                </select>
+                <button type="button" class="btn btn-sm primario" id="btn-calc-archivar" title="Guardar comprobante y ficha Softland en la carpeta seleccionada">Guardar</button>
+              </div>
             </div>
 
             <div class="calc-copy-grid">
