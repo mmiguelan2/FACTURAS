@@ -8292,14 +8292,15 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
   function buscarClienteEnCarteraCalc(rifRaw, nombreRaw) {
     const rifN = normRifCalc(rifRaw).replace(/[^0-9]/g, "");
     const nomN = normalizarTexto(nombreRaw || "").toUpperCase();
-    for (const f of estado.facturas || []) {
+    const fuentes = [...(estado.facturas || []), ...archState.csvRespaldoMap.values(), ...archState.indiceFacturas.values()];
+    for (const f of fuentes) {
       const fRifDig = String(f.rif || "").replace(/[^0-9]/g, "");
       if (rifN && rifN.length >= 7 && fRifDig && fRifDig.includes(rifN)) {
         return { codigo: f.codigo_cliente || "", nombre: f.razon_social || "" };
       }
     }
     if (nomN && nomN.length >= 5) {
-      for (const f of estado.facturas || []) {
+      for (const f of fuentes) {
         const fNom = normalizarTexto(f.razon_social || "").toUpperCase();
         if (fNom && (fNom === nomN || fNom.includes(nomN) || nomN.includes(fNom))) {
           return { codigo: f.codigo_cliente || "", nombre: f.razon_social || "" };
@@ -8316,8 +8317,17 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     return 75;
   }
 
+  function limpiarTokenDocCalc(v) {
+    const s = String(v || "").trim();
+    if (!s || /^[-–—_.\/]+$/.test(s) || /^0+$/.test(s) || /^(?:N\/A|S\/N|NINGUNO)$/i.test(s)) return "";
+    return s;
+  }
+
   function crearFilaDocCalc(parcial = {}) {
-    const esNc = parcial.tipo_doc === "NC";
+    const numNcLimpio = limpiarTokenDocCalc(parcial.numero_nc);
+    const numFacLimpio = limpiarTokenDocCalc(parcial.numero_factura);
+    // Si tiene N° de Nota de Crédito lleno, SIEMPRE es N/C aunque el PDF diga "01- REG"
+    const esNc = parcial.tipo_doc === "NC" || Boolean(numNcLimpio);
     const fechaOrig = parcial.fecha_doc_original || parcial.fecha_emision || "";
     // SEGURIDAD N/C: NUNCA usar la fecha propia de la Nota de Crédito para calcular BCV; esperar la fecha real de la factura afectada
     const fechaEm = esNc ? (parcial.fecha_manual_factura ? (parcial.fecha_emision || "") : "") : (parcial.fecha_emision || "");
@@ -8326,9 +8336,9 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     return {
       id: calcState.nextId++,
       tipo_doc: esNc ? "NC" : "FACTURA",
-      numero_factura: String(parcial.numero_factura || "").trim(),
-      numero_nc: String(parcial.numero_nc || "").trim(),
-      numero_control: String(parcial.numero_control || "").trim(),
+      numero_factura: numFacLimpio,
+      numero_nc: numNcLimpio,
+      numero_control: limpiarTokenDocCalc(parcial.numero_control),
       fecha_emision: fechaEm,
       fecha_doc_original: fechaOrig,
       fecha_heredada_factura: Boolean(parcial.fecha_heredada_factura),
@@ -8992,6 +9002,12 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
             nivel: "ok",
             html: `N/C <strong>${esc(etqNc)}</strong> vinculada a Factura <strong>${esc(nc.numero_factura)}</strong>: tasa calculada con la <strong>fecha real de la factura (${fecha(nc.fecha_emision)} · ${fmtDot4(nc.tasa_bcv)})</strong>${notaOrig}.`
           });
+          if (nc.origen_fecha_nc === "Manual (Factura)" && nc.fecha_doc_original && nc.fecha_emision === nc.fecha_doc_original) {
+            hallazgos.push({
+              nivel: "warn",
+              html: `<strong>Verifica la fecha de N/C ${esc(etqNc)}:</strong> ingresaste <strong>${fecha(nc.fecha_emision)}</strong>, que coincide con la fecha impresa de la N/C/Comprobante. Asegúrate de que sea la fecha real de emisión de la Factura <strong>${esc(nc.numero_factura)}</strong>.`
+            });
+          }
         } else {
           hallazgos.push({
             nivel: "err",
@@ -9407,40 +9423,68 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
       // Aislar tokens antes del primer monto monetario grande para identificar N° Factura, Control y N° N/C
       const primerMontoIdx = ln.indexOf(matchesDec[0][0]);
-      const prefijo = (primerMontoIdx > 0 ? ln.slice(0, primerMontoIdx) : ln)
-        .replace(mFecha[0], " ")
-        .replace(/\b\d{2}-\d{5,10}\b/g, " ") // quitar N° de control 00-00350449
+      const rawPrefijo = (primerMontoIdx > 0 ? ln.slice(0, primerMontoIdx) : ln).replace(mFecha[0], " ");
+      const matchCtrl = rawPrefijo.match(/\b\d{2}-\d{5,10}\b/);
+      const prefijo = rawPrefijo
+        .replace(/\b\d{2}-\d{5,10}\b/g, " __CTRL__ ") // marcar posición del N° de control
         .replace(/\b0[123]\s*-\s*Reg\b/gi, (m) => ` __TR_${m.replace(/\s+/g, "")}__ `);
 
       const esTransNc = /__TR_03-Reg__|\bN\/C\b|\bNOTA\s+DE\s+CR|\bNC[-:\s#]?\d+/i.test(ln) || retRaw < 0;
-      const tokensDoc = prefijo
+      const tokensRaw = prefijo
         .split(/\s+/)
-        .map((t) => t.replace(/^[^A-Z0-9]+|[^A-Z0-9-]+$/gi, ""))
-        .filter((t) => t && !/^__TR_/i.test(t) && t !== "0");
-
-      // Si el primer token es el número de operación corto (1, 2, 3..20) y hay más tokens con dígitos largos, descartar oper
-      if (tokensDoc.length >= 2 && /^\d{1,2}$/.test(tokensDoc[0]) && /\d{4,}/.test(tokensDoc[1])) {
-        tokensDoc.shift();
-      }
+        .map((t) => t.replace(/^[^A-Z0-9_]+|[^A-Z0-9_-]+$/gi, ""))
+        .filter((t) => t && t !== "0" && t !== "-");
 
       let tipoDoc = esTransNc ? "NC" : "FACTURA";
       let numFactura = "";
       let numNc = "";
 
-      if (tokensDoc.length >= 2) {
-        // Si hay dos números de documento distintos en la misma línea (ej. Nota de Crédito + Factura Afectada)
+      if (matchCtrl && tokensRaw.includes("__CTRL__")) {
+        // Estructura estándar SENIAT con columnas ordenadas alrededor de N° Control y Tipo de Transacción
+        const idxCtrl = tokensRaw.indexOf("__CTRL__");
+        const idxTr = tokensRaw.findIndex((t) => /^__TR_/i.test(t));
+        const antesCtrl = tokensRaw.slice(0, idxCtrl).filter((t) => !/^__/.test(t) && /\d{3,}/.test(t));
+        const entreCtrlYTr = (idxTr > idxCtrl ? tokensRaw.slice(idxCtrl + 1, idxTr) : tokensRaw.slice(idxCtrl + 1))
+          .filter((t) => !/^__/.test(t) && /\d{3,}/.test(t));
+        const despuesTr = (idxTr > idxCtrl ? tokensRaw.slice(idxTr + 1) : [])
+          .filter((t) => !/^__/.test(t) && /\d{3,}/.test(t));
+
+        if (entreCtrlYTr.length > 0) {
+          // El campo Nota de Débito / Nota de Crédito está lleno -> es Nota de Crédito aunque Tipo Trans diga 01-REG
+          tipoDoc = "NC";
+          numNc = entreCtrlYTr[entreCtrlYTr.length - 1];
+          numFactura = despuesTr[0] || antesCtrl[antesCtrl.length - 1] || "";
+        } else if (antesCtrl.length > 0 && despuesTr.length > 0) {
+          tipoDoc = "NC";
+          numNc = antesCtrl[0];
+          numFactura = despuesTr[0];
+        } else {
+          const docUnico = antesCtrl[0] || despuesTr[0] || "";
+          if (tipoDoc === "NC") numNc = docUnico;
+          else numFactura = docUnico;
+        }
+      } else {
+        const tokensDoc = tokensRaw.filter((t) => !/^__/.test(t));
+        if (tokensDoc.length >= 2 && /^\d{1,2}$/.test(tokensDoc[0]) && /\d{4,}/.test(tokensDoc[1])) {
+          tokensDoc.shift();
+        }
         const docsLargos = tokensDoc.filter((t) => /\d{3,}/.test(t));
         if (docsLargos.length >= 2) {
           tipoDoc = "NC";
-          numNc = docsLargos[0];
-          numFactura = docsLargos[docsLargos.length - 1];
+          // Si uno empieza por 012/12 y otro por 033/034/33/34, distinguir N/C vs Factura con exactitud
+          const idxCandNc = docsLargos.findIndex((t) => /^0?12\d{4,}$/.test(t));
+          const idxCandFac = docsLargos.findIndex((t) => /^0?3[3456]\d{4,}$/.test(t));
+          if (idxCandNc >= 0 && idxCandFac >= 0) {
+            numNc = docsLargos[idxCandNc];
+            numFactura = docsLargos[idxCandFac];
+          } else {
+            numNc = docsLargos[0];
+            numFactura = docsLargos[docsLargos.length - 1];
+          }
         } else if (docsLargos.length === 1) {
           if (tipoDoc === "NC") numNc = docsLargos[0];
           else numFactura = docsLargos[0];
         }
-      } else if (tokensDoc.length === 1) {
-        if (tipoDoc === "NC") numNc = tokensDoc[0];
-        else numFactura = tokensDoc[0];
       }
 
       // Deducción matemática exacta de Base Imponible y % de Retención
@@ -9610,7 +9654,11 @@ Reglas estrictas:
 - NO corrijas errores del documento: transcribe exactamente los números, fechas, bases y montos impresos para que el auditor pueda detectar discrepancias.
 - VERIFICACIÓN DE AÑO EN FECHAS: lee con máxima precisión los dígitos del año (distingue bien 6 vs 7, 5 vs 6, 2025 vs 2026) contrastando los trazos con la fecha_comprobante y el periodo_fiscal para no leer años futuros por error de OCR.
 - DETECCIÓN OBLIGATORIA DE SELLO (tiene_sello): examina cuidadosamente la zona de firma/pie del comprobante buscando un SELLO HÚMEDO o SELLO DIGITAL del Agente de Retención. NO confundas el logotipo del encabezado ni una firma manuscrita sola sin sello con un sello. Si solo hay firma manuscrita o espacio en blanco sin sello, devuelve "tiene_sello": false.
-- Si una línea tiene Número de Nota de Crédito o es Tipo Trans 03 / NC / valor negativo, pon "tipo_doc": "NC", coloca el número de la nota en "numero_nc" y la factura afectada en "numero_factura", y pon "retenido_bs" como número positivo.
+- NOTAS DE CRÉDITO (REGLA CRÍTICA):
+  * Si la columna "Número Nota de Crédito" / "Nota Crédito" tiene un valor distinto de vacío, "-" o "0" (por ejemplo '01213030'), ESA LÍNEA ES OBLIGATORIAMENTE "tipo_doc": "NC", aunque "Tipo de Transacción" diga "01- REG" o "Factura Afectada" sea "-".
+  * En ese caso coloca ese número en "numero_nc" (ej. "01213030"), y si hay un número de factura en "Número del Documento" / "Número de Factura" / "Factura Afectada" (ej. "03384680"), colócalo en "numero_factura" como factura afectada.
+  * También es "tipo_doc": "NC" si Tipo Trans es 03 / NC / Nota de Crédito / valor negativo.
+  * Si una celda dice "-" o está vacía, devuelve cadena vacía "" (nunca "-").
 - Convierte todos los montos con formato venezolano (1.234,56) a número JSON estándar (1234.56).`;
 
       parts.push({ text: prompt });
