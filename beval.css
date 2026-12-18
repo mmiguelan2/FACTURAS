@@ -2673,17 +2673,58 @@ body.es-vendedor .solo-admin {
 }
 .btn-calc-del:hover { background: var(--peligro-suave); color: var(--peligro); }
 
+#vista-app .calc-tabla tfoot .calc-tfoot-row td {
+  padding: 10px 4px !important;
+  background: var(--sup-2);
+  border-top: 2px solid var(--linea-fuerte);
+  border-bottom: 0;
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+#vista-app .calc-tabla tfoot .calc-tfoot-lbl {
+  font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--tx-2);
+}
+#vista-app .calc-tabla tfoot .calc-tfoot-base {
+  font-size: 12.5px; font-weight: 700; color: var(--tx-2);
+}
+#vista-app .calc-tabla tfoot .calc-tfoot-bs {
+  font-size: 16.5px; font-weight: 900; color: var(--tx); white-space: nowrap;
+}
+#vista-app .calc-tabla tfoot .calc-tfoot-usd {
+  font-size: 14px; font-weight: 800; color: var(--ok); white-space: nowrap;
+}
+
 .calc-totales-strip {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px; padding: 10px 12px; border-radius: 12px;
+  gap: 12px; padding: 12px 14px; border-radius: 12px;
   background: var(--sup-2); border: 1px solid var(--linea);
 }
-.calc-tot-item { display: flex; flex-direction: column; gap: 2px; }
-.calc-tot-item span { font-size: 11px; font-weight: 700; color: var(--tx-3); text-transform: uppercase; }
-.calc-tot-item strong { font-size: 15px; font-weight: 800; color: var(--tx); font-variant-numeric: tabular-nums; }
-.calc-tot-item strong small { font-size: 11.5px; font-weight: 600; color: var(--tx-2); }
+.calc-tot-item { display: flex; flex-direction: column; gap: 3px; }
+.calc-tot-item > span { font-size: 11px; font-weight: 700; color: var(--tx-3); text-transform: uppercase; }
+.calc-tot-item strong {
+  display: flex; flex-direction: column; gap: 2px;
+  font-size: 15px; font-weight: 800; color: var(--tx); font-variant-numeric: tabular-nums;
+}
+.calc-tot-item strong small.calc-tot-bs {
+  display: block; font-size: 17px; font-weight: 900; color: var(--tx); line-height: 1.15;
+}
+.calc-tot-item strong .calc-tot-usd {
+  font-size: 13px; font-weight: 700; color: var(--tx-2);
+}
 .calc-tot-item.calc-tot-nc strong { color: var(--aviso-c); }
-.calc-tot-item.calc-tot-neto strong { color: var(--ok); font-size: 16.5px; }
+.calc-tot-item.calc-tot-nc strong small.calc-tot-bs,
+.calc-tot-item.calc-tot-nc strong .calc-tot-usd { color: var(--aviso-c); }
+.calc-tot-item.calc-tot-neto {
+  background: var(--sup); padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(22, 163, 74, .28);
+}
+.calc-tot-item.calc-tot-neto strong { color: var(--ok); }
+.calc-tot-item.calc-tot-neto strong small.calc-tot-bs {
+  font-size: 20px; font-weight: 900; color: var(--tx); letter-spacing: -.01em;
+}
+.calc-tot-item.calc-tot-neto strong .calc-tot-usd {
+  font-size: 14px; font-weight: 800; color: var(--ok);
+}
 
 /* Panel Softland */
 .calc-softland-card {
@@ -2912,6 +2953,9 @@ body.es-vendedor .solo-admin {
 .btn-mail-adj.err {
   background: rgba(220, 38, 38, .12); color: #dc2626; border-color: rgba(220, 38, 38, .45);
 }
+.btn-mail-adj.desc {
+  background: rgba(100, 116, 139, .14); color: #475569; border-color: rgba(100, 116, 139, .45);
+}
 .calc-mail-activo-acciones { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .calc-btn-aprobar {
   background: #16a34a !important; color: #fff !important; border-color: #15803d !important; font-weight: 800 !important;
@@ -2921,23 +2965,39 @@ body.es-vendedor .solo-admin {
   background: #dc2626 !important; color: #fff !important; border-color: #b91c1c !important; font-weight: 800 !important;
 }
 .calc-btn-rechazar:hover { filter: brightness(1.06); }
+.calc-btn-descartar {
+  background: #475569 !important; color: #fff !important; border-color: #334155 !important; font-weight: 800 !important;
+}
+.calc-btn-descartar:hover { filter: brightness(1.08); }
 
 /* Modal de Autorización y Notas Rápidas (fondo blanco sólido sobre el difuminado) */
 .modal-mail-resp-card {
-  width: min(560px, 94vw);
+  width: min(580px, 94vw);
   max-height: 90vh;
-  overflow-y: auto;
+  overflow: hidden !important;
   background: var(--sup, #ffffff) !important;
   color: var(--tx) !important;
   border: 1px solid var(--linea) !important;
   box-shadow: 0 24px 64px rgba(15, 23, 42, .30) !important;
   border-radius: 22px !important;
-  padding: 24px 26px !important;
-  display: grid;
-  gap: 14px;
+  padding: 0 !important;
+  display: flex !important;
+  flex-direction: column;
 }
 .mail-resp-head {
   display: flex; align-items: flex-start; gap: 12px;
+  padding: 20px 24px 14px;
+  border-bottom: 1px solid var(--linea);
+  background: var(--sup, #ffffff);
+  flex-shrink: 0;
+}
+.mail-resp-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 24px 12px;
+  display: grid;
+  gap: 14px;
 }
 .mail-resp-ico {
   width: 42px; height: 42px; border-radius: 50%; flex-shrink: 0;
@@ -2947,6 +3007,9 @@ body.es-vendedor .solo-admin {
 }
 .mail-resp-ico.rechazo {
   background: rgba(220, 38, 38, .12); color: #dc2626;
+}
+.mail-resp-ico.descarte {
+  background: rgba(100, 116, 139, .15); color: #475569;
 }
 .mail-resp-titles { flex: 1; min-width: 0; }
 .mail-resp-titles h3 { margin: 0; font-size: 18px; font-weight: 800; color: var(--tx); }
@@ -3034,11 +3097,26 @@ body.es-vendedor .solo-admin {
 }
 .mail-resp-footer {
   display: grid;
-  grid-template-columns: 1fr 1.25fr;
+  grid-template-columns: 1fr 1.35fr;
   gap: 10px;
-  margin-top: 4px;
+  padding: 12px 24px 20px;
+  border-top: 1px solid var(--linea);
+  background: var(--sup, #ffffff);
+  flex-shrink: 0;
 }
-.mail-resp-footer .btn { min-height: 42px; font-weight: 800; border-radius: 12px; }
+.mail-resp-footer .btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  height: auto !important;
+  padding: 9px 16px !important;
+  font-weight: 800;
+  border-radius: 12px;
+  line-height: 1.25;
+  text-align: center;
+}
 
 @media (max-width: 900px) {
   .calc-mail-cfg-grid { grid-template-columns: 1fr; }
@@ -3340,18 +3418,7 @@ body.es-vendedor .solo-admin {
 }
 
 .modal-mail-resp-card .btn-cerrar-modal {
-  width: 34px; height: 34px; border-radius: 50%;
-  border: 1px solid var(--linea-fuerte);
-  background: var(--sup-2);
-  color: var(--tx);
-  font-size: 20px; line-height: 1;
-  display: grid; place-items: center;
-  cursor: pointer; flex-shrink: 0;
-}
-.modal-mail-resp-card .btn-cerrar-modal:hover {
-  background: var(--peligro-suave);
-  color: var(--peligro);
-  border-color: var(--peligro);
+  flex-shrink: 0;
 }
 
 @media (max-width: 900px) {

@@ -1180,6 +1180,7 @@
       const codCliente = (r[0] || "").trim();
       const razonSocial = (r[1] || "").trim();
       const numFactura = (r[2] || "").trim();
+      const codClienteLimpio = corregirCodigoClienteBeval(codCliente, razonSocial, numFactura);
       const fEmision = parseFechaIso(r[3]);
       const fVence = parseFechaIso(r[4]);
       const montoDolar = parseNum(r[5]);
@@ -1216,9 +1217,9 @@
       }
 
       facturas.push({
-        codigo_cliente: codCliente,
+        codigo_cliente: codClienteLimpio,
         razon_social: razonSocial,
-        rif: codCliente,
+        rif: codClienteLimpio,
         factura: numFactura,
         fecha_emision: fEmision,
         fecha_vence: fVence,
@@ -8138,28 +8139,45 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     softlandCargado: false,
     softlandFacMap: null,
     softlandCliArr: null,
+    softlandCodSet: null,
+    softlandCliByNom: null,
+    softlandCliByRif: null,
     softlandNcMap: null,
   };
+
+  function normalizarNombreClienteClave(s) {
+    return normalizarTexto(s || "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+  }
 
   function asegurarIndiceHistoricoSoftland() {
     if (archState.softlandCargado) return;
     archState.softlandCargado = true;
     const cliArr = [];
+    const codSet = new Set();
+    const byNom = new Map();
+    const byRif = new Map();
     const rawCli = typeof window.HISTORICO_CLIENTES_BEVAL === "string" ? window.HISTORICO_CLIENTES_BEVAL : "";
     if (rawCli) {
       const lineas = rawCli.split("\n");
       for (let i = 0; i < lineas.length; i++) {
         const p = lineas[i].split("|");
-        cliArr.push({
-          codigo: p[0] || "",
-          nombre: p[1] || "",
-          rif: p[2] || "",
-          rifDig: String(p[2] || "").replace(/[^0-9]/g, ""),
-          nomUp: normalizarTexto(p[1] || "").toUpperCase(),
-        });
+        const codigo = (p[0] || "").trim();
+        const nombre = (p[1] || "").trim();
+        const rif = (p[2] || "").trim();
+        const rifDig = rif.replace(/[^0-9]/g, "");
+        const nomUp = normalizarTexto(nombre).toUpperCase();
+        const nomKey = normalizarNombreClienteClave(nombre);
+        const entry = { codigo, nombre, rif, rifDig, nomUp };
+        cliArr.push(entry);
+        if (codigo) codSet.add(codigo);
+        if (nomKey && !byNom.has(nomKey)) byNom.set(nomKey, entry);
+        if (rifDig && rifDig.length >= 7 && !byRif.has(rifDig)) byRif.set(rifDig, entry);
       }
     }
     archState.softlandCliArr = cliArr;
+    archState.softlandCodSet = codSet;
+    archState.softlandCliByNom = byNom;
+    archState.softlandCliByRif = byRif;
 
     const facMap = new Map();
     const rawFac = window.HISTORICO_FACTURAS_BEVAL;
@@ -8202,6 +8220,68 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     return hallada ? hallada.padStart(8, "0") : "";
   }
 
+  /**
+   * Corrige códigos de cliente alterados por Excel/Google Sheets (ej. 13-05-1964 -> 13-05-064,
+   * 01-01-0157 -> 01-01-157, 17-7-0277 -> 17-07-277) contrastando con el catálogo exacto de Softland.
+   */
+  function corregirCodigoClienteBeval(rawCod, nomCli = "", numDoc = "", rifCli = "") {
+    const cod = String(rawCod || "").trim();
+    asegurarIndiceHistoricoSoftland();
+    const codSet = archState.softlandCodSet;
+
+    // 1. Si tenemos número de factura exacto en Softland, tomar el código real sin adulteraciones
+    const kDoc = normNumDocCalc(numDoc);
+    if (kDoc) {
+      const enSoft = archState.softlandFacMap?.get(kDoc);
+      if (enSoft && enSoft.c >= 0 && archState.softlandCliArr?.[enSoft.c]?.codigo) {
+        return archState.softlandCliArr[enSoft.c].codigo;
+      }
+    }
+
+    // 2. Si el RIF coincide exacto en el catálogo oficial de Softland
+    const rifN = String(rifCli || "").replace(/[^0-9]/g, "");
+    if (rifN.length >= 7) {
+      const mRif = archState.softlandCliByRif?.get(rifN);
+      if (mRif?.codigo) return mRif.codigo;
+    }
+
+    // 3. Si el código ya existe tal cual en el catálogo oficial Softland
+    if (cod && codSet?.has(cod)) return cod;
+
+    // 4. Si la razón social coincide exacta con Softland
+    const nomKey = normalizarNombreClienteClave(nomCli);
+    if (nomKey && archState.softlandCliByNom?.has(nomKey)) {
+      return archState.softlandCliByNom.get(nomKey).codigo;
+    }
+
+    // 5. Reparar formato corrompido tipo fecha DD-MM-YYYY o ceros extra añadidos por hojas de cálculo
+    const m = cod.match(/^(\d{1,2})-(\d{1,2})-(\d{3,4})$/);
+    if (m) {
+      const p1 = m[1].padStart(2, "0");
+      const p2 = m[2].padStart(2, "0");
+      const p3 = m[3];
+      const candidatos = [];
+      if (p3.length === 4) {
+        if (p3.startsWith("0")) {
+          candidatos.push(`${p1}-${p2}-${p3.slice(1)}`);
+        }
+        if (p3.startsWith("19") || p3.startsWith("20")) {
+          candidatos.push(`${p1}-${p2}-0${p3.slice(2)}`);
+          candidatos.push(`${p1}-${p2}-${p3.slice(1)}`);
+        }
+      }
+      candidatos.push(`${p1}-${p2}-${p3.padStart(3, "0")}`);
+      if (codSet && codSet.size > 0) {
+        const hit = candidatos.find((c) => codSet.has(c));
+        if (hit) return hit;
+      } else if (candidatos.length > 0) {
+        return candidatos[0];
+      }
+    }
+
+    return cod;
+  }
+
   async function cargarIndiceCsvRespaldoCalc() {
     if (archState.csvRespaldoCargado) return;
     archState.csvRespaldoCargado = true;
@@ -8216,11 +8296,13 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         const k = normNumDocCalc(r[2]);
         const fEm = parseFechaIso(r[3]);
         if (k && fEm) {
+          const nomCsv = String(r[1] || "").trim();
+          const fNumCsv = String(r[2]).trim();
           archState.csvRespaldoMap.set(k, {
-            factura: String(r[2]).trim(),
+            factura: fNumCsv,
             fecha_emision: fEm,
-            codigo_cliente: String(r[0] || "").trim(),
-            razon_social: String(r[1] || "").trim(),
+            codigo_cliente: corregirCodigoClienteBeval(String(r[0] || "").trim(), nomCsv, fNumCsv),
+            razon_social: nomCsv,
             origen_historico: "Histórico respaldo CSV",
           });
         }
@@ -8264,15 +8346,26 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
   function buscarFacturaEnCarteraCalc(numDoc) {
     const clave = normNumDocCalc(numDoc);
     if (!clave || clave === "0") return null;
+    // Priorizar el catálogo exacto de Softland cuando ya tenemos la factura histórica, para asegurar código exacto
+    asegurarIndiceHistoricoSoftland();
+    const enSoftland = archState.softlandFacMap?.get(clave);
+    const cliSoft = (enSoftland && enSoftland.c >= 0) ? archState.softlandCliArr?.[enSoftland.c] : null;
+
     const enCartera = (estado.facturas || []).find((f) => normNumDocCalc(f.factura) === clave);
-    if (enCartera) return enCartera;
+    if (enCartera) {
+      if (cliSoft?.codigo && enCartera.codigo_cliente !== cliSoft.codigo) {
+        return { ...enCartera, codigo_cliente: cliSoft.codigo, razon_social: cliSoft.nombre || enCartera.razon_social };
+      }
+      return enCartera;
+    }
     // Buscar en el índice histórico del Archivador local
     const enArch = archState.indiceFacturas.get(clave);
     if (enArch && enArch.fecha_emision) {
+      const codNorm = corregirCodigoClienteBeval(enArch.codigo_cliente || "", enArch.razon_social || "", numDoc);
       return {
         factura: enArch.numero || numDoc,
         fecha_emision: enArch.fecha_emision,
-        codigo_cliente: enArch.codigo_cliente || "",
+        codigo_cliente: codNorm,
         razon_social: enArch.razon_social || "",
         origen_historico: "Archivador",
       };
@@ -8287,26 +8380,25 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     for (const c of Object.values(comps)) {
       const fMatch = (c?.facturas || []).find((x) => normNumDocCalc(x.factura || x.numero || x) === clave);
       if (fMatch && fMatch.fecha_emision) {
+        const codRaw = fMatch.codigo_cliente || c.codigo_cliente || "";
+        const nomRaw = fMatch.razon_social || c.cliente || "";
         return {
           factura: fMatch.factura || numDoc,
           fecha_emision: fMatch.fecha_emision,
-          codigo_cliente: fMatch.codigo_cliente || c.codigo_cliente || "",
-          razon_social: fMatch.razon_social || c.cliente || "",
+          codigo_cliente: corregirCodigoClienteBeval(codRaw, nomRaw, numDoc),
+          razon_social: nomRaw,
           origen_historico: "Comprobantes",
         };
       }
     }
     // Buscar en índice histórico completo de Softland (2025-actualidad, offline/pendrive/web)
-    asegurarIndiceHistoricoSoftland();
-    const enSoftland = archState.softlandFacMap?.get(clave);
     if (enSoftland && enSoftland.f) {
-      const cliInfo = enSoftland.c >= 0 ? archState.softlandCliArr?.[enSoftland.c] : null;
       return {
         factura: String(numDoc || clave).trim(),
         fecha_emision: enSoftland.f,
-        codigo_cliente: cliInfo?.codigo || "",
-        razon_social: cliInfo?.nombre || "",
-        rif: cliInfo?.rif || "",
+        codigo_cliente: cliSoft?.codigo || "",
+        razon_social: cliSoft?.nombre || "",
+        rif: cliSoft?.rif || "",
         origen_historico: "Histórico Softland",
       };
     }
@@ -8469,24 +8561,13 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
   function buscarClienteEnCarteraCalc(rifRaw, nombreRaw) {
     const rifN = normRifCalc(rifRaw).replace(/[^0-9]/g, "");
     const nomN = normalizarTexto(nombreRaw || "").toUpperCase();
-    const fuentes = [...(estado.facturas || []), ...archState.csvRespaldoMap.values(), ...archState.indiceFacturas.values()];
-    for (const f of fuentes) {
-      const fRifDig = String(f.rif || "").replace(/[^0-9]/g, "");
-      if (rifN && rifN.length >= 7 && fRifDig && fRifDig.includes(rifN)) {
-        return { codigo: f.codigo_cliente || "", nombre: f.razon_social || "" };
-      }
-    }
-    if (nomN && nomN.length >= 5) {
-      for (const f of fuentes) {
-        const fNom = normalizarTexto(f.razon_social || "").toUpperCase();
-        if (fNom && (fNom === nomN || fNom.includes(nomN) || nomN.includes(fNom))) {
-          return { codigo: f.codigo_cliente || "", nombre: f.razon_social || "" };
-        }
-      }
-    }
+    const nomKey = normalizarNombreClienteClave(nombreRaw);
+    // 1. Priorizar catálogo oficial de Softland (tiene códigos exactos sin alterar y RIF real)
     asegurarIndiceHistoricoSoftland();
     const cliArr = archState.softlandCliArr || [];
     if (rifN && rifN.length >= 7) {
+      const exactRif = archState.softlandCliByRif?.get(rifN);
+      if (exactRif) return { codigo: exactRif.codigo, nombre: exactRif.nombre };
       for (let i = 0; i < cliArr.length; i++) {
         const c = cliArr[i];
         if (c.rifDig && (c.rifDig === rifN || c.rifDig.includes(rifN))) {
@@ -8494,11 +8575,37 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         }
       }
     }
+    if (nomKey && archState.softlandCliByNom?.has(nomKey)) {
+      const exactNom = archState.softlandCliByNom.get(nomKey);
+      return { codigo: exactNom.codigo, nombre: exactNom.nombre };
+    }
     if (nomN && nomN.length >= 5) {
       for (let i = 0; i < cliArr.length; i++) {
         const c = cliArr[i];
         if (c.nomUp && (c.nomUp === nomN || c.nomUp.includes(nomN) || nomN.includes(c.nomUp))) {
           return { codigo: c.codigo, nombre: c.nombre };
+        }
+      }
+    }
+    // 2. Respaldo en cartera activa / Archivador local (normalizando códigos alterados por Excel)
+    const fuentes = [...(estado.facturas || []), ...archState.csvRespaldoMap.values(), ...archState.indiceFacturas.values()];
+    for (const f of fuentes) {
+      const fRifDig = String(f.rif || "").replace(/[^0-9]/g, "");
+      if (rifN && rifN.length >= 7 && fRifDig && fRifDig.includes(rifN)) {
+        return {
+          codigo: corregirCodigoClienteBeval(f.codigo_cliente || "", f.razon_social || "", f.factura || "", f.rif || ""),
+          nombre: f.razon_social || "",
+        };
+      }
+    }
+    if (nomN && nomN.length >= 5) {
+      for (const f of fuentes) {
+        const fNom = normalizarTexto(f.razon_social || "").toUpperCase();
+        if (fNom && (fNom === nomN || fNom.includes(nomN) || nomN.includes(fNom))) {
+          return {
+            codigo: corregirCodigoClienteBeval(f.codigo_cliente || "", f.razon_social || "", f.factura || "", f.rif || ""),
+            nombre: f.razon_social || "",
+          };
         }
       }
     }
@@ -8911,7 +9018,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     const totalPdfStr = ($("calc-total-pdf-bs")?.value || "").trim();
     const totalPdfBs = totalPdfStr ? Math.abs(parseMontoFlex(totalPdfStr)) : 0;
 
-    // Autocompletar cliente Softland desde facturas o RIF si está vacío
+    // Autocompletar cliente Softland desde facturas o RIF (siempre con código exacto sin números extra)
     let codCli = ($("calc-codigo-cliente")?.value || "").trim();
     let nomCli = ($("calc-agente-nombre")?.value || "").trim();
     const rifCli = ($("calc-agente-rif")?.value || "").trim();
@@ -8919,7 +9026,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       for (const d of calcState.docs) {
         const fc = d.numero_factura ? buscarFacturaEnCarteraCalc(d.numero_factura) : null;
         if (fc && fc.codigo_cliente) {
-          codCli = fc.codigo_cliente;
+          codCli = corregirCodigoClienteBeval(fc.codigo_cliente, fc.razon_social || nomCli, d.numero_factura, rifCli);
           if ($("calc-codigo-cliente")) $("calc-codigo-cliente").value = codCli;
           if (!nomCli && fc.razon_social && $("calc-agente-nombre")) {
             nomCli = fc.razon_social;
@@ -8934,9 +9041,17 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
           codCli = cliMatch.codigo;
           if ($("calc-codigo-cliente")) $("calc-codigo-cliente").value = codCli;
           if (!nomCli && cliMatch.nombre && $("calc-agente-nombre")) {
+            nomCli = cliMatch.nombre;
             $("calc-agente-nombre").value = cliMatch.nombre;
           }
         }
+      }
+    } else if (/^\d{1,2}-\d{1,2}-\d{4}$/.test(codCli)) {
+      const firstDoc = calcState.docs.find((d) => d.numero_factura)?.numero_factura || "";
+      const codExacto = corregirCodigoClienteBeval(codCli, nomCli, firstDoc, rifCli);
+      if (codExacto && codExacto !== codCli) {
+        codCli = codExacto;
+        if ($("calc-codigo-cliente")) $("calc-codigo-cliente").value = codCli;
       }
     }
 
@@ -8946,16 +9061,20 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
     let facBs = 0, facUsdExact = 0;
     let ncBs = 0, ncUsdExact = 0;
+    let baseNetBs = 0;
 
     calcState.docs.forEach((d) => {
       const bs = Math.abs(Number(d.retenido_bs) || 0);
+      const bBs = Math.abs(Number(d.base_bs) || 0);
       const usdEx = d.tasa_bcv > 0 ? bs / d.tasa_bcv : 0;
       if (d.tipo_doc === "NC") {
         ncBs += bs;
         ncUsdExact += usdEx;
+        baseNetBs -= bBs;
       } else {
         facBs += bs;
         facUsdExact += usdEx;
+        baseNetBs += bBs;
       }
     });
 
@@ -8965,9 +9084,12 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     if ($("calc-docs-resumen")) {
       $("calc-docs-resumen").textContent = `${facturasRows.length} factura(s)${ncRows.length > 0 ? ` · ${ncRows.length} nota(s) de crédito` : ""}`;
     }
-    if ($("calc-tot-fac")) $("calc-tot-fac").innerHTML = `$${usd(facUsdExact)} <small>(Bs. ${fmtBs(facBs)})</small>`;
-    if ($("calc-tot-nc")) $("calc-tot-nc").innerHTML = `${ncUsdExact > 0 ? "−" : ""}$${usd(ncUsdExact)} <small>(Bs. ${fmtBs(ncBs)})</small>`;
-    if ($("calc-tot-neto")) $("calc-tot-neto").innerHTML = `${netoUsdExact < -0.004 ? "−" : ""}$${usd(Math.abs(netoUsdExact))} <small>(Bs. ${fmtBs(netoBs)})</small>`;
+    if ($("calc-tfoot-base")) $("calc-tfoot-base").textContent = `${baseNetBs < -0.004 ? "−" : ""}${fmtBs(Math.abs(baseNetBs))}`;
+    if ($("calc-tfoot-bs")) $("calc-tfoot-bs").textContent = `${netoBs < -0.004 ? "−" : ""}Bs. ${fmtBs(Math.abs(netoBs))}`;
+    if ($("calc-tfoot-usd")) $("calc-tfoot-usd").textContent = `${netoUsdExact < -0.004 ? "−" : ""}$${usd(Math.abs(netoUsdExact))}`;
+    if ($("calc-tot-fac")) $("calc-tot-fac").innerHTML = `<small class="calc-tot-bs">Bs. ${fmtBs(facBs)}</small><em class="calc-tot-usd" style="font-style:normal;">$${usd(facUsdExact)}</em>`;
+    if ($("calc-tot-nc")) $("calc-tot-nc").innerHTML = `<small class="calc-tot-bs">${ncBs > 0 ? "−" : ""}Bs. ${fmtBs(ncBs)}</small><em class="calc-tot-usd" style="font-style:normal;">${ncUsdExact > 0 ? "−" : ""}$${usd(ncUsdExact)}</em>`;
+    if ($("calc-tot-neto")) $("calc-tot-neto").innerHTML = `<small class="calc-tot-bs">${netoBs < -0.004 ? "−" : ""}Bs. ${fmtBs(Math.abs(netoBs))}</small><em class="calc-tot-usd" style="font-style:normal;">${netoUsdExact < -0.004 ? "−" : ""}$${usd(Math.abs(netoUsdExact))}</em>`;
 
     // Regla Softland exacta del usuario:
     // - Si la N/C viene sola (sin facturas, o saldo neto negativo): Débito -> Otro Débito -> Subtipo Retención [IVA/Mun/ISLR]
@@ -9326,7 +9448,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
           if (fc.fecha_emision && d.fecha_emision && fc.fecha_emision !== d.fecha_emision) {
             hallazgos.push({
               nivel: "err",
-              html: `Factura <strong>${esc(d.numero_factura)}</strong>: la fecha en el comprobante (${fecha(d.fecha_emision)}) NO coincide con la fecha real en Softland/Sheets (<strong>${fecha(fc.fecha_emision)}</strong>). <button type="button" class="btn-audit-fix" data-fix-fecha-id="${d.id}" data-fix-fecha="${esc(fc.fecha_emision)}">Usar ${fecha(fc.fecha_emision)}</button>`
+              html: `Factura <strong>${esc(d.numero_factura)}</strong>: la fecha en el comprobante (${fecha(d.fecha_emision)}) NO coincide con la fecha real de la factura (<strong>${fecha(fc.fecha_emision)}</strong>). <button type="button" class="btn-audit-fix" data-fix-fecha-id="${d.id}" data-fix-fecha="${esc(fc.fecha_emision)}">Usar ${fecha(fc.fecha_emision)}</button>`
             });
           } else if (fc.fecha_emision && !d.fecha_emision) {
             hallazgos.push({
@@ -10754,6 +10876,11 @@ Reglas estrictas:
       { id: "def-rej-5", texto: "Buen día, la Nota de Crédito no indica la factura afectada o no coincide con nuestros registros. Por favor aclarar y reenviar.", fija: true },
       { id: "def-rej-6", texto: "Buen día, la imagen del comprobante no es legible. Por favor reenviar en PDF original o foto más nítida.", fija: true },
     ],
+    descartado: [
+      { id: "def-desc-1", texto: "Imagen o captura que no corresponde a un comprobante de retención (anexo informativo / soporte).", fija: true },
+      { id: "def-desc-2", texto: "Comprobante duplicado o ya procesado previamente.", fija: true },
+      { id: "def-desc-3", texto: "Logo, firma o imagen decorativa adjunta en el correo.", fija: true },
+    ],
   };
 
   const mailState = {
@@ -10765,7 +10892,7 @@ Reglas estrictas:
     activoIdx: -1,
     activoAdjIdx: 0,
     cargando: false,
-    modalModo: "aprobado", // "aprobado" | "rechazado"
+    modalModo: "aprobado", // "aprobado" | "rechazado" | "descartado"
   };
 
   function cargarDescartadosMail() {
@@ -10804,7 +10931,7 @@ Reglas estrictas:
     }
     actualizarBadgeCorreoCalc();
     renderListaCorreosCalc();
-    aviso(`Correo descartado (no se envió ninguna respuesta): ${item.subject}`);
+    aviso(`Correo eliminado de Recibidos (sin responder): ${item.subject}`);
   }
 
   function restaurarCorreoDescartado(threadId) {
@@ -10830,20 +10957,23 @@ Reglas estrictas:
   function cargarNotasRapidasMail() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY_MAIL_NOTAS);
-      const custom = raw ? JSON.parse(raw) : { aprobado: [], rechazado: [] };
+      const custom = raw ? JSON.parse(raw) : { aprobado: [], rechazado: [], descartado: [] };
       return {
         aprobado: [...NOTAS_RAPIDAS_DEFAULT.aprobado, ...(Array.isArray(custom.aprobado) ? custom.aprobado : [])],
         rechazado: [...NOTAS_RAPIDAS_DEFAULT.rechazado, ...(Array.isArray(custom.rechazado) ? custom.rechazado : [])],
+        descartado: [...NOTAS_RAPIDAS_DEFAULT.descartado, ...(Array.isArray(custom.descartado) ? custom.descartado : [])],
         _custom: {
           aprobado: Array.isArray(custom.aprobado) ? custom.aprobado : [],
           rechazado: Array.isArray(custom.rechazado) ? custom.rechazado : [],
+          descartado: Array.isArray(custom.descartado) ? custom.descartado : [],
         },
       };
     } catch {
       return {
         aprobado: [...NOTAS_RAPIDAS_DEFAULT.aprobado],
         rechazado: [...NOTAS_RAPIDAS_DEFAULT.rechazado],
-        _custom: { aprobado: [], rechazado: [] },
+        descartado: [...NOTAS_RAPIDAS_DEFAULT.descartado],
+        _custom: { aprobado: [], rechazado: [], descartado: [] },
       };
     }
   }
@@ -10943,7 +11073,7 @@ Reglas estrictas:
     }
 
     if (filtrados.length === 0) {
-      cont.innerHTML = `<div class="calc-mail-vacio">No hay correos en <b>${verDescartados ? "Descartados" : "Recibidos"}</b>${q ? ` para "${esc(mailState.busqueda)}"` : ""}.</div>`;
+      cont.innerHTML = `<div class="calc-mail-vacio">No hay correos en <b>${verDescartados ? "Eliminados" : "Recibidos"}</b>${q ? ` para "${esc(mailState.busqueda)}"` : ""}.</div>`;
       return;
     }
 
@@ -10954,10 +11084,12 @@ Reglas estrictas:
         ? (item.isUnread ? "✓ Procesado (No leído)" : "✓ Procesado")
         : (item.estado === "rechazado"
           ? (item.isUnread ? "✕ Rechazado (No leído)" : "✕ Rechazado")
-          : (item.isUnread ? "No leído" : "Leído"));
+          : (item.estado === "descartado"
+            ? "⊘ Descartado"
+            : (item.isUnread ? "No leído" : "Leído")));
       const btnAccion = verDescartados
         ? `<button type="button" class="btn btn-sm" data-mail-restaurar="${esc(item.threadId)}" title="Volver a mostrar en Recibidos">Restaurar</button>`
-        : `<button type="button" class="btn btn-sm" data-mail-descartar-idx="${origIdx}" title="Descartar sin responder (no volver a ver)">✕ Descartar</button>`;
+        : `<button type="button" class="btn btn-sm" data-mail-descartar-idx="${origIdx}" title="Eliminar/ocultar este correo de Recibidos sin responder">🗑 Eliminar</button>`;
       return `<div class="calc-mail-item ${activo ? "activo" : ""}" data-mail-idx="${origIdx}">
         <div class="calc-mail-item-main">
           <div class="calc-mail-item-top">
@@ -11003,10 +11135,10 @@ Reglas estrictas:
     if (pills) {
       pills.innerHTML = adjs.map((a, i) => {
         const r = resMap[i];
-        const ico = r ? (r.modo === "rechazado" ? "✕" : "✓") : "📎";
-        const clsEstado = r ? (r.modo === "rechazado" ? "err" : "ok") : "";
+        const ico = r ? (r.modo === "rechazado" ? "✕" : (r.modo === "descartado" ? "⊘" : "✓")) : "📎";
+        const clsEstado = r ? (r.modo === "rechazado" ? "err" : (r.modo === "descartado" ? "desc" : "ok")) : "";
         return `
-        <button type="button" class="btn-mail-adj ${i === mailState.activoAdjIdx ? "activo" : ""} ${clsEstado}" data-mail-adj-idx="${i}" title="${esc(a.name)}${r ? ` (${r.modo.toUpperCase()} · Comp. ${r.datos?.nroComp || "—"})` : ""}">
+        <button type="button" class="btn-mail-adj ${i === mailState.activoAdjIdx ? "activo" : ""} ${clsEstado}" data-mail-adj-idx="${i}" title="${esc(a.name)}${r ? ` (${r.modo.toUpperCase()} · ${r.modo === "descartado" ? (r.mensaje || "Sin motivo") : `Comp. ${r.datos?.nroComp || "—"}`})` : ""}">
           ${ico} ${adjs.length > 1 ? `${i + 1}. ` : ""}${esc(a.name)}
         </button>
       `;
@@ -11130,10 +11262,14 @@ Reglas estrictas:
     }
   }
 
+  function modoModalNormalizado(modo) {
+    return modo === "rechazado" ? "rechazado" : (modo === "descartado" ? "descartado" : "aprobado");
+  }
+
   function renderNotasRapidasChipsModal() {
     const cont = $("mail-notas-chips");
     if (!cont) return;
-    const modo = mailState.modalModo === "rechazado" ? "rechazado" : "aprobado";
+    const modo = modoModalNormalizado(mailState.modalModo);
     const notas = cargarNotasRapidasMail()[modo] || [];
     const txtActual = ($("mail-resp-texto")?.value || "").trim();
 
@@ -11289,33 +11425,48 @@ Reglas estrictas:
       aviso("Abre primero un correo de la bandeja para responder.");
       return;
     }
-    mailState.modalModo = modo === "rechazado" ? "rechazado" : "aprobado";
+    mailState.modalModo = modoModalNormalizado(modo);
     const esRechazo = mailState.modalModo === "rechazado";
+    const esDescarte = mailState.modalModo === "descartado";
     const adjs = item.adjuntos || [];
     const curAdjIdx = mailState.activoAdjIdx;
     const pendientesOtros = obtenerAdjuntosPendientesEnCorreo(item, curAdjIdx);
     const quedanMasAdj = pendientesOtros.length > 0;
+    const resMapPre = item._resultadosAdj || {};
+    const otrosValidos = adjs
+      .map((_, i) => (i === curAdjIdx ? null : resMapPre[i]))
+      .filter((r) => r && r.modo !== "descartado");
+    const hayRespuestaReal = !esDescarte || otrosValidos.length > 0;
+    const totalCompsEnviar = otrosValidos.length + (esDescarte ? 0 : 1);
     const d = obtenerDatosResumenComprobanteMail();
 
     const ico = $("mail-resp-ico");
     if (ico) {
-      ico.textContent = esRechazo ? "✕" : "✓";
-      ico.className = `mail-resp-ico ${esRechazo ? "rechazo" : ""}`;
+      ico.textContent = esDescarte ? "⊘" : (esRechazo ? "✕" : "✓");
+      ico.className = `mail-resp-ico ${esDescarte ? "descarte" : (esRechazo ? "rechazo" : "")}`;
     }
     if ($("mail-resp-titulo")) {
       if (adjs.length > 1) {
-        $("mail-resp-titulo").textContent = esRechazo
-          ? `Rechazar Adjunto ${curAdjIdx + 1} de ${adjs.length}`
-          : `Aprobar Adjunto ${curAdjIdx + 1} de ${adjs.length}`;
+        $("mail-resp-titulo").textContent = esDescarte
+          ? `Descartar Adjunto ${curAdjIdx + 1} de ${adjs.length}`
+          : (esRechazo ? `Rechazar Adjunto ${curAdjIdx + 1} de ${adjs.length}` : `Aprobar Adjunto ${curAdjIdx + 1} de ${adjs.length}`);
       } else {
-        $("mail-resp-titulo").textContent = esRechazo ? "Rechazar y Devolver Correo" : "Aprobar y Responder Correo";
+        $("mail-resp-titulo").textContent = esDescarte
+          ? "Descartar Adjunto (Sin eliminar el correo)"
+          : (esRechazo ? "Rechazar y Devolver Correo" : "Aprobar y Responder Correo");
       }
     }
     if ($("mail-resp-subtitulo")) {
       if (quedanMasAdj) {
-        $("mail-resp-subtitulo").textContent = `Queda(n) ${pendientesOtros.length} adjunto(s) por revisar en este correo. Al guardar, pasaremos al adjunto ${pendientesOtros[0] + 1}/${adjs.length} y enviaremos UNA sola respuesta con TODOS los comprobantes al terminar.`;
+        $("mail-resp-subtitulo").textContent = esDescarte
+          ? `Se guardará este adjunto en Descartados con tu motivo (sin incluirlo en la respuesta ni eliminar el correo). Pasaremos al adjunto ${pendientesOtros[0] + 1}/${adjs.length}.`
+          : `Queda(n) ${pendientesOtros.length} adjunto(s) por revisar en este correo. Al guardar, pasaremos al adjunto ${pendientesOtros[0] + 1}/${adjs.length} y enviaremos UNA sola respuesta al terminar.`;
+      } else if (esDescarte && otrosValidos.length > 0) {
+        $("mail-resp-subtitulo").textContent = `¡Último adjunto! Este adjunto se guardará en Descartados (excluido de la respuesta) y se enviará la respuesta consolidada con los ${otrosValidos.length} comprobante(s) aprobado(s)/rechazado(s).`;
+      } else if (esDescarte) {
+        $("mail-resp-subtitulo").textContent = "Se guardará en la carpeta Descartados con el motivo indicado. No se enviará correo ni se eliminará este correo de Recibidos.";
       } else if (adjs.length > 1) {
-        $("mail-resp-subtitulo").textContent = `¡Último adjunto del correo! Al confirmar se enviará la respuesta consolidada con los ${adjs.length} comprobantes en este mismo hilo.`;
+        $("mail-resp-subtitulo").textContent = `¡Último adjunto del correo! Al confirmar se enviará la respuesta consolidada con los ${totalCompsEnviar} comprobante(s) válido(s) en este mismo hilo.`;
       } else {
         $("mail-resp-subtitulo").textContent = esRechazo
           ? "Se enviará la tarjeta roja de rechazo y se aplicará la etiqueta RETENCIÓN/Rechazado."
@@ -11323,16 +11474,17 @@ Reglas estrictas:
       }
     }
     if ($("mail-resp-dest")) {
-      const resMap = item._resultadosAdj || {};
       let resumenMulti = "";
       if (adjs.length > 1) {
         const filasPrev = adjs.map((a, i) => {
           if (i === curAdjIdx) {
-            return `• <strong>Adj. ${i + 1} (${esc(a.name)}) [ACTUAL]:</strong> ${esRechazo ? "✕ RECHAZAR" : "✓ APROBAR"} · Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.montoBsTxt)}`;
+            const lblAct = esDescarte ? "⊘ DESCARTAR" : (esRechazo ? "✕ RECHAZAR" : "✓ APROBAR");
+            return `• <strong>Adj. ${i + 1} (${esc(a.name)}) [ACTUAL]:</strong> ${lblAct}${esDescarte ? " (va a carpeta Descartados)" : ` · Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.montoBsTxt)}`}`;
           }
-          const r = resMap[i];
+          const r = resMapPre[i];
           if (r) {
-            return `• Adj. ${i + 1} (${esc(a.name)}): ${r.modo === "rechazado" ? "✕ Rechazado" : "✓ Aprobado"} · Comp. <code>${esc(r.datos?.nroComp || "—")}</code> · ${esc(r.datos?.montoBsTxt || "—")}`;
+            const lblR = r.modo === "descartado" ? "⊘ Descartado" : (r.modo === "rechazado" ? "✕ Rechazado" : "✓ Aprobado");
+            return `• Adj. ${i + 1} (${esc(a.name)}): ${lblR}${r.modo === "descartado" ? "" : ` · Comp. <code>${esc(r.datos?.nroComp || "—")}</code> · ${esc(r.datos?.montoBsTxt || "—")}`}`;
           }
           return `• Adj. ${i + 1} (${esc(a.name)}): <em>Pendiente de revisar</em>`;
         }).join("<br>");
@@ -11340,24 +11492,36 @@ Reglas estrictas:
       }
       const etqs = quedanMasAdj
         ? "Se aplicarán al terminar todos los adjuntos"
-        : (esRechazo ? "RETENCIÓN/Rechazado" : "RETENCIÓN/Aprobada + RETENCIÓN/Procesado");
-      $("mail-resp-dest").innerHTML = `<strong>Para:</strong> ${esc(item.from)}<br><strong>Asunto:</strong> Re: ${esc(item.subject)}<br><strong>Tarjeta actual:</strong> Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.tipoImp)} · ${esc(d.fechaComp)} · <strong>${esc(d.montoBsTxt)}</strong><br><strong>Etiquetas Gmail:</strong> ${esc(etqs)}${resumenMulti}`;
+        : (!hayRespuestaReal
+          ? "Sin cambios de etiqueta ni envío (solo archivado en Descartados)"
+          : ((esRechazo || otrosValidos.some((x) => x.modo === "rechazado"))
+            ? "RETENCIÓN/Rechazado"
+            : "RETENCIÓN/Aprobada + RETENCIÓN/Procesado"));
+      const txtTarjeta = esDescarte
+        ? `<code>${esc(adjs[curAdjIdx]?.name || "Adjunto actual")}</code> &rarr; carpeta <strong>Descartados</strong>`
+        : `Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.tipoImp)} · ${esc(d.fechaComp)} · <strong>${esc(d.montoBsTxt)}</strong>`;
+      $("mail-resp-dest").innerHTML = `<strong>Para:</strong> ${esc(item.from)}<br><strong>Asunto:</strong> Re: ${esc(item.subject)}<br><strong>${esDescarte ? "Destino" : "Tarjeta actual"}:</strong> ${txtTarjeta}<br><strong>Etiquetas Gmail:</strong> ${esc(etqs)}${resumenMulti}`;
     }
     const btnConf = $("btn-mail-resp-confirmar");
     if (btnConf) {
       btnConf.disabled = false;
-      btnConf.className = `btn ${esRechazo ? "calc-btn-rechazar" : "calc-btn-aprobar"}`;
+      btnConf.className = `btn ${esDescarte && (quedanMasAdj || !hayRespuestaReal) ? "calc-btn-descartar" : (esRechazo ? "calc-btn-rechazar" : "calc-btn-aprobar")}`;
       if (quedanMasAdj) {
-        btnConf.textContent = `${esRechazo ? "✕" : "✓"} Guardar Adj. ${curAdjIdx + 1}/${adjs.length} y seguir al ${pendientesOtros[0] + 1}/${adjs.length}`;
-      } else if (adjs.length > 1) {
-        btnConf.textContent = `✓ Confirmar y Enviar (${adjs.length} comprobantes)`;
+        const icoB = esDescarte ? "⊘" : (esRechazo ? "✕" : "✓");
+        btnConf.textContent = `${icoB} Guardar Adj. ${curAdjIdx + 1}/${adjs.length} y seguir al ${pendientesOtros[0] + 1}/${adjs.length}`;
+      } else if (esDescarte && otrosValidos.length > 0) {
+        btnConf.textContent = `✓ Guardar Descarte y Enviar (${otrosValidos.length} comprobante${otrosValidos.length === 1 ? "" : "s"})`;
+      } else if (esDescarte) {
+        btnConf.textContent = "⊘ Guardar Descarte y Pasar";
+      } else if (totalCompsEnviar > 1) {
+        btnConf.textContent = `✓ Confirmar y Enviar (${totalCompsEnviar} comprobantes)`;
       } else {
         btnConf.textContent = esRechazo ? "✕ Confirmar y Enviar Rechazo" : "✓ Confirmar y Enviar Aprobación";
       }
     }
 
     const chkRow = $("mail-resp-enviar-chk")?.closest("label");
-    if (chkRow) chkRow.hidden = quedanMasAdj;
+    if (chkRow) chkRow.hidden = quedanMasAdj || !hayRespuestaReal;
 
     const errTexto = obtenerResumenErroresAuditoriaTexto();
     if ($("btn-mail-insertar-audit")) {
@@ -11369,6 +11533,9 @@ Reglas estrictas:
       const prevGuardado = item._resultadosAdj?.[curAdjIdx]?.mensaje;
       if (prevGuardado) {
         ta.value = prevGuardado;
+      } else if (esDescarte) {
+        ta.value = NOTAS_RAPIDAS_DEFAULT.descartado[0].texto;
+        ta.placeholder = "Motivo por el que se descarta este adjunto (ej: captura de pantalla, no es comprobante, duplicado)...";
       } else if (esRechazo) {
         ta.value = errTexto || "";
         ta.placeholder = "Explica qué debe corregir el cliente o asesor...";
@@ -11377,7 +11544,7 @@ Reglas estrictas:
         ta.placeholder = "Escribe tu mensaje de aprobación...";
       }
     }
-    if ($("mail-resp-enviar-chk")) $("mail-resp-enviar-chk").checked = true;
+    if ($("mail-resp-enviar-chk")) $("mail-resp-enviar-chk").checked = hayRespuestaReal;
 
     renderNotasRapidasChipsModal();
     if ($("modal-mail-respuesta")) $("modal-mail-respuesta").hidden = false;
@@ -11491,7 +11658,7 @@ Reglas estrictas:
   });
 
   $("btn-mail-descartar")?.addEventListener("click", () => {
-    if (mailState.activoIdx >= 0) descartarCorreoSinResponder(mailState.activoIdx);
+    if (mailState.activoIdx >= 0) abrirModalRespuestaCorreo("descartado");
   });
 
   $("calc-mail-adjuntos-pills")?.addEventListener("click", (e) => {
@@ -11524,7 +11691,7 @@ Reglas estrictas:
     if (del) {
       e.stopPropagation();
       const id = del.dataset.delNotaId;
-      const modo = mailState.modalModo === "rechazado" ? "rechazado" : "aprobado";
+      const modo = modoModalNormalizado(mailState.modalModo);
       const data = cargarNotasRapidasMail()._custom;
       data[modo] = (data[modo] || []).filter((n) => n.id !== id);
       guardarNotasRapidasCustom(data);
@@ -11554,13 +11721,14 @@ Reglas estrictas:
       aviso("Escribe primero el comentario abajo para guardarlo como nota rápida.");
       return;
     }
-    const modo = mailState.modalModo === "rechazado" ? "rechazado" : "aprobado";
+    const modo = modoModalNormalizado(mailState.modalModo);
     const full = cargarNotasRapidasMail();
     if ((full[modo] || []).some((n) => n.texto === txt)) {
       aviso("Esa nota rápida ya existe.");
       return;
     }
     const custom = full._custom;
+    if (!Array.isArray(custom[modo])) custom[modo] = [];
     custom[modo].push({ id: `usr-${Date.now()}`, texto: txt, fija: false });
     guardarNotasRapidasCustom(custom);
     renderNotasRapidasChipsModal();
@@ -11592,41 +11760,63 @@ Reglas estrictas:
       return;
     }
 
-    // Guardar decisión y captura exacta de ESTE adjunto (para archivar cada uno con su propio comprobante y facturas)
+    // Guardar decisión y captura exacta de ESTE adjunto (para archivar cada uno con su propio comprobante/descarte y motivo)
     if (!item._resultadosAdj) item._resultadosAdj = {};
+    const snapActual = snapshotDatosParaArchivar(mailState.modalModo, mensaje);
     item._resultadosAdj[curAdjIdx] = {
       adjIdx: curAdjIdx,
       nombreArchivo: adjs[curAdjIdx]?.name || `Comprobante_${curAdjIdx + 1}`,
       modo: mailState.modalModo,
       mensaje,
       datos: obtenerDatosResumenComprobanteMail(),
-      snap: snapshotDatosParaArchivar(mailState.modalModo),
+      snap: snapActual,
       fileObj: item._cacheFiles?.[curAdjIdx] || calcState.ultimoArchivo || null,
     };
 
-    // Si aún quedan adjuntos pendientes en este MISMO correo, pasar al siguiente SIN enviar todavía
+    // Si aún quedan adjuntos pendientes en este MISMO correo, pasar al siguiente SIN enviar ni cerrar
     if (quedanMasAdj) {
       cerrarModalRespuestaCorreo();
       renderBarraCorreoActivo();
       const proxAdj = pendientesOtros[0];
-      aviso(`✓ Adjunto ${curAdjIdx + 1}/${adjs.length} guardado · Cargando adjunto ${proxAdj + 1}/${adjs.length}...`);
+      const etiModo = mailState.modalModo === "descartado" ? "Descarte guardado" : `Adjunto ${curAdjIdx + 1}/${adjs.length} guardado`;
+      aviso(`✓ ${etiModo} (${curAdjIdx + 1}/${adjs.length}) · Cargando adjunto ${proxAdj + 1}/${adjs.length}...`);
       abrirCorreoEnCalculadora(mailState.activoIdx, proxAdj);
       return;
     }
 
-    // Todos los adjuntos del correo fueron revisados: enviar respuesta consolidada
+    // Todos los adjuntos del correo fueron revisados
     const todosRes = adjs.length > 0
       ? adjs.map((_, i) => item._resultadosAdj[i]).filter(Boolean)
       : [item._resultadosAdj[curAdjIdx]];
-    const estadoFinal = todosRes.some((r) => r.modo === "rechazado") ? "rechazado" : "aprobado";
-    const textoPlanoFinal = todosRes.length > 1
-      ? todosRes.map((r, i) => `Comprobante ${i + 1} (${r.datos?.nroComp || r.nombreArchivo}) - ${r.modo.toUpperCase()}: ${r.mensaje}`).join("\n\n")
-      : mensaje;
+    const resultadosRespuesta = todosRes.filter((r) => r.modo !== "descartado");
+
+    // Si TODOS los adjuntos fueron descartados: NO responder correo ni eliminar de Recibidos; solo archivar en Descartados y avanzar
+    if (resultadosRespuesta.length === 0) {
+      item.estado = "descartado";
+      cerrarModalRespuestaCorreo();
+      actualizarBadgeCorreoCalc();
+      renderBarraCorreoActivo();
+      renderListaCorreosCalc();
+      if ($("chk-calc-auto-archivar")?.checked) {
+        archivarResultadosCorreo(todosRes, item).catch((e) => console.warn("Auto-archivar descarte:", e));
+      }
+      aviso(`⊘ ${todosRes.length} adjunto(s) archivado(s) en Descartados sin eliminar el correo (${item.subject})`);
+      const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && !mailState.descartados.has(x.threadId) && x.isUnread && x.estado !== "descartado" && (x.adjuntos || []).length > 0);
+      if (sigPend >= 0) {
+        abrirCorreoEnCalculadora(sigPend, 0);
+      }
+      return;
+    }
+
+    const estadoFinal = resultadosRespuesta.some((r) => r.modo === "rechazado") ? "rechazado" : "aprobado";
+    const textoPlanoFinal = resultadosRespuesta.length > 1
+      ? resultadosRespuesta.map((r, i) => `Comprobante ${i + 1} (${r.datos?.nroComp || r.nombreArchivo}) - ${r.modo.toUpperCase()}: ${r.mensaje}`).join("\n\n")
+      : (resultadosRespuesta[0]?.mensaje || mensaje);
 
     const btn = $("btn-mail-resp-confirmar");
     if (btn) { btn.disabled = true; btn.textContent = "Enviando..."; }
     try {
-      const htmlBody = enviarCorreo ? construirHtmlRespuestaConsolidadaCorreo(todosRes) : "";
+      const htmlBody = enviarCorreo ? construirHtmlRespuestaConsolidadaCorreo(resultadosRespuesta) : "";
       await mailFetchApi({
         action: "responder",
         threadId: item.threadId,
@@ -11642,15 +11832,17 @@ Reglas estrictas:
       actualizarBadgeCorreoCalc();
       renderBarraCorreoActivo();
       renderListaCorreosCalc();
+      const cantDesc = todosRes.length - resultadosRespuesta.length;
+      const notaDesc = cantDesc > 0 ? ` · ${cantDesc} descartado(s) guardado(s)` : "";
       aviso(
         estadoFinal === "aprobado"
-          ? `✓ Correo aprobado${enviarCorreo ? ` y respondido (${todosRes.length} comp.)` : ""} (${item.subject})`
-          : `✕ Correo respondido con rechazo (${todosRes.length} comp.) (${item.subject})`
+          ? `✓ Correo aprobado${enviarCorreo ? ` y respondido (${resultadosRespuesta.length} comp.)` : ""}${notaDesc} (${item.subject})`
+          : `✕ Correo respondido con rechazo (${resultadosRespuesta.length} comp.)${notaDesc} (${item.subject})`
       );
       if ($("chk-calc-auto-archivar")?.checked) {
         archivarResultadosCorreo(todosRes, item).catch((e) => console.warn("Auto-archivar:", e));
       }
-      const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && !mailState.descartados.has(x.threadId) && x.isUnread && (x.adjuntos || []).length > 0);
+      const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && !mailState.descartados.has(x.threadId) && x.isUnread && x.estado !== "descartado" && (x.adjuntos || []).length > 0);
       if (sigPend >= 0) {
         abrirCorreoEnCalculadora(sigPend, 0);
       }
@@ -11658,9 +11850,9 @@ Reglas estrictas:
       aviso("Error al responder correo: " + (err.message || err));
       if (btn) {
         btn.disabled = false;
-        btn.textContent = todosRes.length > 1
-          ? `✓ Confirmar y Enviar (${todosRes.length} comprobantes)`
-          : (mailState.modalModo === "rechazado" ? "✕ Confirmar y Enviar Rechazo" : "✓ Confirmar y Enviar Aprobación");
+        btn.textContent = resultadosRespuesta.length > 1
+          ? `✓ Confirmar y Enviar (${resultadosRespuesta.length} comprobantes)`
+          : (estadoFinal === "rechazado" ? "✕ Confirmar y Enviar Rechazo" : "✓ Confirmar y Enviar Aprobación");
       }
     }
   });
@@ -11772,7 +11964,7 @@ Reglas estrictas:
       <div class="calc-arch-row">
         <div class="calc-arch-row-info">
           <strong>${esc(h.nombreArchivo || h.concepto || h.comprobante || "Comprobante")}</strong>
-          <span>${esc(h.carpetaRel || "")} · ${esc(h.agente || "")} · ${esc(h.fechaArchivo || "")}</span>
+          <span>${esc(h.carpetaRel || "")} · ${esc(h.agente || "")} · ${esc(h.fechaArchivo || "")}${h.motivo ? ` · Motivo: ${esc(h.motivo)}` : ""}</span>
         </div>
         <span class="calc-arch-pill ${esc(cat)}">${esc(cat)} · $${esc(h.montoUsd || "0.00")}</span>
       </div>`;
@@ -11814,7 +12006,7 @@ Reglas estrictas:
     return true;
   }
 
-  function snapshotDatosParaArchivar(modo = "aprobado") {
+  function snapshotDatosParaArchivar(modo = "aprobado", motivo = "") {
     const nroComp = ($("calc-nro-comp")?.value || "").trim() || "SIN_COMP";
     const fechaComp = ($("calc-fecha-comp")?.value || "").trim() || new Date().toISOString().slice(0, 10);
     const codCli = ($("calc-codigo-cliente")?.value || "").trim();
@@ -11827,8 +12019,9 @@ Reglas estrictas:
       .filter((d) => d.numero_factura || d.numero_nc || d.retenido_bs > 0)
       .map((d) => ({ ...d }));
     const esSoloNc = docsClon.some((d) => d.tipo_doc === "NC") && !docsClon.some((d) => d.tipo_doc === "FACTURA");
+    const nombreFallback = ($("calc-archivo-nombre")?.textContent || "").trim();
     return {
-      nroComp,
+      nroComp: modo === "descartado" && nroComp === "SIN_COMP" ? "DESCARTADO" : nroComp,
       fechaComp,
       codCli,
       agente: nomCli,
@@ -11839,9 +12032,13 @@ Reglas estrictas:
       montoBsTxt: dMail.montoBsTxt,
       selloEstado: calcState.selloEstado,
       selloDetalle: calcState.selloDetalle,
-      ruta: esSoloNc
-        ? `Débito -> Otro Débito (${subtipoSoftlandTexto(calcState.tipoImpuesto, true)})`
-        : `Crédito -> Otro Crédito (${subtipoSoftlandTexto(calcState.tipoImpuesto, false)})`,
+      motivo: String(motivo || "").trim(),
+      nombreFallback: nombreFallback && nombreFallback !== "Sin documento cargado" ? nombreFallback : "",
+      ruta: modo === "descartado"
+        ? "Descartado (adjunto omitido)"
+        : (esSoloNc
+          ? `Débito -> Otro Débito (${subtipoSoftlandTexto(calcState.tipoImpuesto, true)})`
+          : `Crédito -> Otro Crédito (${subtipoSoftlandTexto(calcState.tipoImpuesto, false)})`),
       docs: docsClon,
       modo,
     };
@@ -11898,6 +12095,7 @@ Reglas estrictas:
       `Fecha Comp.  : ${snap.fechaComp || "—"}`,
       `Sello Agente : ${snap.selloEstado || "—"} (${snap.selloDetalle || "—"})`,
       `Monto Softl. : $${snap.montoUsd || "0.00"} (Tasa ${snap.tasaDoc || "0.0000"}) · Bs. ${snap.montoBsTxt || "—"}`,
+      ...(snap.motivo ? [`Motivo/Nota  : ${snap.motivo}`] : []),
       "",
       "DOCUMENTOS (FACTURAS / NOTAS DE CRÉDITO):",
       ...(lineasDocs.length ? lineasDocs : ["(Sin renglones detallados)"]),
@@ -11966,6 +12164,7 @@ Reglas estrictas:
       agente: snap.agente,
       montoUsd: snap.montoUsd || "0.00",
       tipoImp: snap.tipoImp || "IVA",
+      motivo: snap.motivo || "",
       carpetaRel: guardadoEnDisco ? `${archState.nombreCarpeta}/${categoria}` : `Historial (${categoria})`,
       fechaArchivo: new Date().toLocaleString("es-VE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }),
     });
@@ -11992,8 +12191,10 @@ Reglas estrictas:
     for (let i = 0; i < todosRes.length; i++) {
       const r = todosRes[i];
       if (!r) continue;
-      const cat = r.modo === "rechazado" ? "Rechazados" : "Procesados";
-      const snap = r.snap || snapshotDatosParaArchivar(r.modo);
+      const cat = r.modo === "rechazado" ? "Rechazados" : (r.modo === "descartado" ? "Descartados" : "Procesados");
+      const snap = r.snap || snapshotDatosParaArchivar(r.modo, r.mensaje || "");
+      if (r.mensaje && !snap.motivo) snap.motivo = r.mensaje;
+      if (r.modo === "descartado" && !snap.nombreFallback) snap.nombreFallback = r.nombreArchivo || item?.subject || "desc";
       const fileObj = r.fileObj || item?._cacheFiles?.[r.adjIdx] || calcState.ultimoArchivo;
       const ok = await archivarRegistroEnCarpeta(cat, snap, fileObj ? [fileObj] : [], {
         silenciosoSiSinCarpeta: true,

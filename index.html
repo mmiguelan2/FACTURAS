@@ -714,7 +714,7 @@
           <div class="calc-mail-filtros" id="calc-mail-filtros">
             <button type="button" class="calc-mail-ftab activa" data-mail-filtro="recibidos">Recibidos (No leídos)</button>
             <button type="button" class="calc-mail-ftab" data-mail-filtro="todos">Todos Recibidos</button>
-            <button type="button" class="calc-mail-ftab" data-mail-filtro="descartados">Descartados</button>
+            <button type="button" class="calc-mail-ftab" data-mail-filtro="descartados">Eliminados</button>
           </div>
           <input type="search" id="calc-mail-buscar" class="input-moderno calc-mail-buscar" placeholder="Buscar remitente, asunto o factura...">
           <span id="calc-mail-conteo" class="calc-mail-conteo">0 correos</span>
@@ -769,7 +769,7 @@
           <button type="button" class="btn btn-sm" id="btn-mail-sig" title="Siguiente correo">Siguiente →</button>
           <button type="button" class="btn btn-sm calc-btn-aprobar" id="btn-mail-aprobar">✓ Aprobar y responder</button>
           <button type="button" class="btn btn-sm calc-btn-rechazar" id="btn-mail-rechazar">✕ Rechazar y responder</button>
-          <button type="button" class="btn btn-sm" id="btn-mail-descartar" title="Ocultar este correo para no verlo más (sin responder nada)">🗑 Descartar</button>
+          <button type="button" class="btn btn-sm calc-btn-descartar" id="btn-mail-descartar" title="Descartar solo este adjunto (lo guarda en Descartados con su motivo y pasa al siguiente sin borrar el correo)">⊘ Descartar</button>
           <button type="button" class="btn btn-sm" id="btn-mail-cerrar-activo" title="Desvincular correo actual">×</button>
         </div>
       </div>
@@ -931,21 +931,31 @@
                   </tr>
                 </thead>
                 <tbody id="calc-tbody-docs"></tbody>
+                <tfoot id="calc-tfoot-docs">
+                  <tr class="calc-tfoot-row">
+                    <td colspan="4" class="calc-tfoot-lbl">Suma total del comprobante</td>
+                    <td class="num calc-tfoot-base" id="calc-tfoot-base">0,00</td>
+                    <td></td>
+                    <td class="num calc-tfoot-bs" id="calc-tfoot-bs">Bs. 0,00</td>
+                    <td class="num calc-tfoot-usd" id="calc-tfoot-usd">$0,00</td>
+                    <td></td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
 
             <div class="calc-totales-strip">
               <div class="calc-tot-item">
                 <span>Facturas (+)</span>
-                <strong id="calc-tot-fac">$0,00 <small>(Bs. 0,00)</small></strong>
+                <strong id="calc-tot-fac">$0,00 <small class="calc-tot-bs">Bs. 0,00</small></strong>
               </div>
               <div class="calc-tot-item calc-tot-nc" id="calc-tot-nc-box">
                 <span>Notas de Crédito (−)</span>
-                <strong id="calc-tot-nc">$0,00 <small>(Bs. 0,00)</small></strong>
+                <strong id="calc-tot-nc">$0,00 <small class="calc-tot-bs">Bs. 0,00</small></strong>
               </div>
               <div class="calc-tot-item calc-tot-neto">
-                <span>Total Neto Retenido</span>
-                <strong id="calc-tot-neto">$0,00 <small>(Bs. 0,00)</small></strong>
+                <span>Total Neto Retenido (Bs. y $)</span>
+                <strong id="calc-tot-neto">$0,00 <small class="calc-tot-bs">Bs. 0,00</small></strong>
               </div>
             </div>
           </div>
@@ -1759,29 +1769,38 @@
         <h3 id="mail-resp-titulo">Aprobar y Responder Correo</h3>
         <p id="mail-resp-subtitulo">Revisa o edita el comentario antes de enviar la respuesta en el mismo hilo.</p>
       </div>
-      <button type="button" class="btn-cerrar-modal" id="btn-mail-resp-x" aria-label="Cerrar">&times;</button>
+      <button type="button" class="btn-cerrar-modal" id="btn-mail-resp-x" aria-label="Cerrar">
+        <svg class="ico-cerrar-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5" class="rin-aro" stroke-width="1.6" stroke-dasharray="3 2"></circle>
+          <circle cx="12" cy="12" r="6" class="tuerca-nucleo" stroke-width="1.2" opacity="0.35"></circle>
+          <line x1="8.5" y1="8.5" x2="15.5" y2="15.5" stroke-width="2.4"></line>
+          <line x1="15.5" y1="8.5" x2="8.5" y2="15.5" stroke-width="2.4"></line>
+        </svg>
+      </button>
     </div>
 
-    <div class="mail-resp-dest" id="mail-resp-dest"></div>
+    <div class="mail-resp-scroll">
+      <div class="mail-resp-dest" id="mail-resp-dest"></div>
 
-    <div class="mail-resp-body">
-      <div class="mail-notas-header">
-        <span class="mail-notas-label">📋 NOTAS RÁPIDAS</span>
-        <button type="button" class="btn-mail-audit-insert" id="btn-mail-insertar-audit" hidden>✦ Insertar errores de auditoría</button>
+      <div class="mail-resp-body">
+        <div class="mail-notas-header">
+          <span class="mail-notas-label">📋 NOTAS RÁPIDAS</span>
+          <button type="button" class="btn-mail-audit-insert" id="btn-mail-insertar-audit" hidden>✦ Insertar errores de auditoría</button>
+        </div>
+        <div id="mail-notas-chips" class="mail-notas-chips"></div>
+
+        <div class="mail-guardar-nota-row">
+          <button type="button" class="btn-mail-add-nota" id="btn-mail-guardar-nota">+ Guardar como nota rápida</button>
+          <small id="mail-guardar-nota-hint">Escribe tu mensaje abajo y guárdalo para reutilizarlo con 1 clic.</small>
+        </div>
+
+        <textarea id="mail-resp-texto" class="mail-resp-textarea" rows="5" placeholder="Escribe o selecciona una nota rápida para responder al cliente/asesor..."></textarea>
+
+        <label class="mail-resp-check">
+          <input type="checkbox" id="mail-resp-enviar-chk" checked>
+          <span>Enviar respuesta por correo al remitente (en el mismo hilo) y marcar como leído</span>
+        </label>
       </div>
-      <div id="mail-notas-chips" class="mail-notas-chips"></div>
-
-      <div class="mail-guardar-nota-row">
-        <button type="button" class="btn-mail-add-nota" id="btn-mail-guardar-nota">+ Guardar como nota rápida</button>
-        <small id="mail-guardar-nota-hint">Escribe tu mensaje abajo y guárdalo para reutilizarlo con 1 clic.</small>
-      </div>
-
-      <textarea id="mail-resp-texto" class="mail-resp-textarea" rows="5" placeholder="Escribe o selecciona una nota rápida para responder al cliente/asesor..."></textarea>
-
-      <label class="mail-resp-check">
-        <input type="checkbox" id="mail-resp-enviar-chk" checked>
-        <span>Enviar respuesta por correo al remitente (en el mismo hilo) y marcar como leído</span>
-      </label>
     </div>
 
     <div class="mail-resp-footer">
