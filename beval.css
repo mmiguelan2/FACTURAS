@@ -2969,6 +2969,11 @@ body.es-vendedor .solo-admin {
   background: #475569 !important; color: #fff !important; border-color: #334155 !important; font-weight: 800 !important;
 }
 .calc-btn-descartar:hover { filter: brightness(1.08); }
+.calc-btn-enviar-ya {
+  background: var(--tinta) !important; color: var(--lima) !important; border-color: var(--tinta) !important; font-weight: 800 !important;
+}
+.calc-btn-enviar-ya:hover { filter: brightness(1.1); }
+.calc-btn-enviar-ya[hidden] { display: none !important; }
 
 /* Modal de Autorización y Notas Rápidas (fondo blanco sólido sobre el difuminado) */
 .modal-mail-resp-card {

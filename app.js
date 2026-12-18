@@ -11131,6 +11131,16 @@ Reglas estrictas:
     if ($("btn-mail-ant")) $("btn-mail-ant").disabled = mailState.activoIdx <= 0;
     if ($("btn-mail-sig")) $("btn-mail-sig").disabled = mailState.activoIdx >= mailState.items.length - 1;
 
+    const btnEnvParcial = $("btn-mail-enviar-parcial");
+    if (btnEnvParcial) {
+      const validosGuardados = Object.values(resMap).filter((r) => r && r.modo !== "descartado");
+      const hayPend = validosGuardados.length > 0 && Object.keys(resMap).length < adjs.length;
+      btnEnvParcial.hidden = !hayPend;
+      if (hayPend) {
+        btnEnvParcial.textContent = `✉ Enviar ahora (${validosGuardados.length})`;
+      }
+    }
+
     const pills = $("calc-mail-adjuntos-pills");
     if (pills) {
       pills.innerHTML = adjs.map((a, i) => {
@@ -11326,29 +11336,45 @@ Reglas estrictas:
   function construirHtmlRespuestaCorreo(modo, mensajeTexto) {
     const esRechazo = modo === "rechazado";
     const d = obtenerDatosResumenComprobanteMail();
-    const titulo = esRechazo ? "Comprobante de Retención Rechazado" : "Comprobante de Retención Procesado";
-    const colorTit = esRechazo ? "#c62828" : "#2e7d32";
-    const bgCard = esRechazo ? "#ffebee" : "#e8f5e9";
-    const brdCard = esRechazo ? "#ef9a9a" : "#a5d6a7";
-    const colorLbl = esRechazo ? "#b71c1c" : "#1b5e20";
     const msgHtml = esc(mensajeTexto || "").replace(/\r?\n/g, "<br>");
-    const cierre = esRechazo
-      ? "Por favor realizar las correcciones indicadas y reenviar el comprobante en este mismo hilo."
-      : "El comprobante ha sido archivado en nuestro sistema. No se requiere ninguna acción adicional de su parte.";
+
+    if (esRechazo) {
+      const datosMini = [
+        d.tipoImp ? `Tipo: <strong>${esc(d.tipoImp)}</strong>` : "",
+        d.fechaComp && d.fechaComp !== "—" ? `Fecha: <strong>${esc(d.fechaComp)}</strong>` : "",
+        d.montoBsTxt && d.montoBsTxt !== "—" ? `Monto: <strong>${esc(d.montoBsTxt)}</strong>` : "",
+      ].filter(Boolean).join(" &bull; ");
+      return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;color:#222;line-height:1.55;font-size:14px;">
+  <h2 style="margin:0 0 14px;color:#c62828;font-size:20px;font-weight:700;">Notificación de Error en Comprobante</h2>
+  <p style="margin:0 0 10px;">Estimado <strong>${esc(d.agente)}</strong>,</p>
+  <p style="margin:0 0 8px;">Hemos recibido su comprobante de retención Nro. <strong>${esc(d.nroComp)}</strong>.</p>
+  <p style="margin:0 0 14px;">Sin embargo, se han detectado inconsistencias que requieren su corrección:</p>
+  <div style="background:#f9e2e2;border:1px solid #f2b8b8;border-radius:8px;padding:16px 20px;margin:0 0 16px;color:#8b1e1e;">
+    <p style="margin:0 0 8px;font-weight:700;color:#7f1d1d;">Detalle del error:</p>
+    <p style="margin:0 0 12px;color:#8b1e1e;">${msgHtml || "Por favor verificar y reenviar el comprobante corregido."}</p>
+    ${datosMini ? `<p style="margin:0 0 12px;font-size:12.5px;color:#7f1d1d;opacity:.92;">${datosMini}</p>` : ""}
+    <p style="margin:0 0 12px;color:#8b1e1e;">Solicitamos amablemente verificar y reenviar el comprobante corregido (o en mejor estado si fue ilegible).</p>
+    <p style="margin:0;color:#8b1e1e;">Saludos cordiales,<br><strong>BEVAL, C.A.</strong></p>
+  </div>
+  <hr style="border:none;border-top:1px solid #d1d5db;margin:16px 0 12px;">
+  <p style="margin:0;font-size:12px;color:#6b7280;">Este mensaje fue generado automáticamente por el sistema de validación de retenciones.</p>
+</div>`;
+    }
 
     return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;color:#222;line-height:1.55;font-size:14px;">
-  <h2 style="margin:0 0 14px;color:${colorTit};font-size:20px;font-weight:700;">${titulo}</h2>
+  <h2 style="margin:0 0 14px;color:#2e7d32;font-size:20px;font-weight:700;">Comprobante de Retención Procesado</h2>
   <p style="margin:0 0 10px;">Estimado <strong>${esc(d.agente)}</strong>,</p>
   <p style="margin:0 0 16px;">${msgHtml}</p>
-  <div style="background:${bgCard};border:1px solid ${brdCard};border-radius:8px;padding:16px 20px;margin:0 0 16px;">
+  <div style="background:#e8f5e9;border:1px solid #a5d6a7;border-radius:8px;padding:16px 20px;margin:0 0 16px;">
     <table style="width:100%;border-collapse:collapse;font-size:14px;">
-      <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:${colorLbl};width:44%;">N° de Comprobante:</td><td style="padding:5px 0;color:${colorLbl};">${esc(d.nroComp)}</td></tr>
-      <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:${colorLbl};">Tipo de Retención:</td><td style="padding:5px 0;color:${colorLbl};">${esc(d.tipoImp)}</td></tr>
-      <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:${colorLbl};">Fecha de Retención:</td><td style="padding:5px 0;color:${colorLbl};">${esc(d.fechaComp)}</td></tr>
-      <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:${colorLbl};">Monto Total Retenido:</td><td style="padding:5px 0;color:${colorLbl};">${esc(d.montoBsTxt)}</td></tr>
+      <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:#1b5e20;width:44%;">N° de Comprobante:</td><td style="padding:5px 0;color:#1b5e20;">${esc(d.nroComp)}</td></tr>
+      <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:#1b5e20;">Tipo de Retención:</td><td style="padding:5px 0;color:#1b5e20;">${esc(d.tipoImp)}</td></tr>
+      <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:#1b5e20;">Fecha de Retención:</td><td style="padding:5px 0;color:#1b5e20;">${esc(d.fechaComp)}</td></tr>
+      <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:#1b5e20;">Monto Total Retenido:</td><td style="padding:5px 0;color:#1b5e20;">${esc(d.montoBsTxt)}</td></tr>
     </table>
   </div>
-  <p style="margin:0 0 18px;">${cierre}</p>
+  <p style="margin:0 0 14px;">El comprobante ha sido archivado en nuestro sistema. No se requiere ninguna acción adicional de su parte.</p>
+  <p style="margin:0 0 18px;">Saludos cordiales,<br><strong>BEVAL, C.A.</strong></p>
   <hr style="border:none;border-top:1px solid #d1d5db;margin:16px 0 12px;">
   <p style="margin:0;font-size:12px;color:#6b7280;">Este mensaje fue generado automáticamente por el sistema de validación de retenciones.</p>
 </div>`;
@@ -11365,7 +11391,7 @@ Reglas estrictas:
     const todosRechazo = aprobados.length === 0;
 
     const titulo = todosRechazo
-      ? `Comprobantes de Retención Rechazados (${resultados.length})`
+      ? `Notificación de Error en Comprobantes (${resultados.length})`
       : (hayRechazo
         ? `Resultado de Validación de Retenciones (${aprobados.length} procesado${aprobados.length === 1 ? "" : "s"}, ${rechazados.length} rechazado${rechazados.length === 1 ? "" : "s"})`
         : `Comprobantes de Retención Procesados (${resultados.length})`);
@@ -11374,35 +11400,41 @@ Reglas estrictas:
 
     const tarjetasHtml = resultados.map((r, i) => {
       const esRej = r.modo === "rechazado";
-      const bgCard = esRej ? "#ffebee" : "#e8f5e9";
-      const brdCard = esRej ? "#ef9a9a" : "#a5d6a7";
-      const colorLbl = esRej ? "#b71c1c" : "#1b5e20";
-      const estadoTxt = esRej ? "RECHAZADO" : "PROCESADO";
+      const bgCard = esRej ? "#f9e2e2" : "#e8f5e9";
+      const brdCard = esRej ? "#f2b8b8" : "#a5d6a7";
+      const colorLbl = esRej ? "#8b1e1e" : "#1b5e20";
+      const estadoTxt = esRej ? "RECHAZADA" : "PROCESADO";
       const d = r.datos || {};
       const msgHtml = esc(r.mensaje || "").replace(/\r?\n/g, "<br>");
-      return `<div style="background:${bgCard};border:1px solid ${brdCard};border-radius:8px;padding:14px 18px;margin:0 0 14px;">
+      return `<div style="background:${bgCard};border:1px solid ${brdCard};border-radius:8px;padding:15px 18px;margin:0 0 14px;color:${colorLbl};">
     <div style="font-weight:700;color:${colorLbl};font-size:14px;margin-bottom:8px;">
-      Comprobante ${i + 1} de ${resultados.length} · ${estadoTxt} <span style="font-weight:400;font-size:12px;">(${esc(r.nombreArchivo || "")})</span>
+      Comprobante ${i + 1} de ${resultados.length} &middot; ${estadoTxt} <span style="font-weight:400;font-size:12px;">(${esc(r.nombreArchivo || "")})</span>
     </div>
-    <table style="width:100%;border-collapse:collapse;font-size:13.5px;">
+    ${esRej ? `<p style="margin:0 0 8px;font-weight:700;color:#7f1d1d;">Detalle del error (Nro. ${esc(d.nroComp || "—")}):</p>
+    <p style="margin:0 0 10px;font-size:13.5px;color:#8b1e1e;">${msgHtml || "Por favor verificar y reenviar el comprobante corregido."}</p>
+    <p style="margin:0;font-size:12px;color:#7f1d1d;opacity:.92;">Tipo: <strong>${esc(d.tipoImp || "IVA")}</strong> &bull; Fecha: <strong>${esc(d.fechaComp || "—")}</strong> &bull; Monto: <strong>${esc(d.montoBsTxt || "—")}</strong></p>` : `<table style="width:100%;border-collapse:collapse;font-size:13.5px;">
       <tr><td style="padding:3px 12px 3px 0;font-weight:700;color:${colorLbl};width:44%;">N° de Comprobante:</td><td style="padding:3px 0;color:${colorLbl};">${esc(d.nroComp || "—")}</td></tr>
       <tr><td style="padding:3px 12px 3px 0;font-weight:700;color:${colorLbl};">Tipo de Retención:</td><td style="padding:3px 0;color:${colorLbl};">${esc(d.tipoImp || "IVA")}</td></tr>
       <tr><td style="padding:3px 12px 3px 0;font-weight:700;color:${colorLbl};">Fecha de Retención:</td><td style="padding:3px 0;color:${colorLbl};">${esc(d.fechaComp || "—")}</td></tr>
       <tr><td style="padding:3px 12px 3px 0;font-weight:700;color:${colorLbl};">Monto Total Retenido:</td><td style="padding:3px 0;color:${colorLbl};">${esc(d.montoBsTxt || "—")}</td></tr>
     </table>
-    ${msgHtml ? `<p style="margin:10px 0 0;font-size:13px;color:#222;">${msgHtml}</p>` : ""}
+    ${msgHtml ? `<p style="margin:10px 0 0;font-size:13px;color:#222;">${msgHtml}</p>` : ""}`}
   </div>`;
     }).join("\n");
 
+    const intro = todosRechazo
+      ? `Estimado <strong>${esc(agente)}</strong>,<br><br>Hemos recibido sus comprobantes de retención. Sin embargo, se han detectado inconsistencias que requieren su corrección:`
+      : `Estimado <strong>${esc(agente)}</strong>, le compartimos el detalle de cada comprobante recibido en este correo:`;
     const cierre = hayRechazo
-      ? "Para los comprobantes rechazados, por favor realizar las correcciones indicadas y reenviar en este mismo hilo. Los procesados ya quedaron archivados en nuestro sistema."
+      ? "Solicitamos amablemente verificar y reenviar el comprobante corregido en este mismo hilo (o en mejor estado si fue ilegible)."
       : "Todos los comprobantes han sido archivados en nuestro sistema. No se requiere ninguna acción adicional de su parte.";
 
     return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:640px;color:#222;line-height:1.55;font-size:14px;">
   <h2 style="margin:0 0 14px;color:${colorTit};font-size:19px;font-weight:700;">${titulo}</h2>
-  <p style="margin:0 0 14px;">Estimado <strong>${esc(agente)}</strong>, le compartimos el detalle de cada comprobante recibido en este correo:</p>
+  <p style="margin:0 0 14px;">${intro}</p>
   ${tarjetasHtml}
-  <p style="margin:4px 0 18px;">${cierre}</p>
+  <p style="margin:4px 0 14px;">${cierre}</p>
+  <p style="margin:0 0 18px;">Saludos cordiales,<br><strong>BEVAL, C.A.</strong></p>
   <hr style="border:none;border-top:1px solid #d1d5db;margin:16px 0 12px;">
   <p style="margin:0;font-size:12px;color:#6b7280;">Este mensaje fue generado automáticamente por el sistema de validación de retenciones.</p>
 </div>`;
@@ -11469,7 +11501,7 @@ Reglas estrictas:
         $("mail-resp-subtitulo").textContent = `¡Último adjunto del correo! Al confirmar se enviará la respuesta consolidada con los ${totalCompsEnviar} comprobante(s) válido(s) en este mismo hilo.`;
       } else {
         $("mail-resp-subtitulo").textContent = esRechazo
-          ? "Se enviará la tarjeta roja de rechazo y se aplicará la etiqueta RETENCIÓN/Rechazado."
+          ? "Se enviará la Notificación de Error en Comprobante y se aplicarán RETENCIÓN/Procesado y RETENCIÓN/Rechazada."
           : "Se enviará la tarjeta verde de Comprobante Procesado y se aplicarán RETENCIÓN/Aprobada y RETENCIÓN/Procesado.";
       }
     }
@@ -11495,7 +11527,7 @@ Reglas estrictas:
         : (!hayRespuestaReal
           ? "Sin cambios de etiqueta ni envío (solo archivado en Descartados)"
           : ((esRechazo || otrosValidos.some((x) => x.modo === "rechazado"))
-            ? "RETENCIÓN/Rechazado"
+            ? "RETENCIÓN/Procesado + RETENCIÓN/Rechazada"
             : "RETENCIÓN/Aprobada + RETENCIÓN/Procesado"));
       const txtTarjeta = esDescarte
         ? `<code>${esc(adjs[curAdjIdx]?.name || "Adjunto actual")}</code> &rarr; carpeta <strong>Descartados</strong>`
@@ -11521,7 +11553,13 @@ Reglas estrictas:
     }
 
     const chkRow = $("mail-resp-enviar-chk")?.closest("label");
-    if (chkRow) chkRow.hidden = quedanMasAdj || !hayRespuestaReal;
+    const chkSpan = chkRow?.querySelector("span");
+    if (chkRow) chkRow.hidden = (!quedanMasAdj && !hayRespuestaReal) || (quedanMasAdj && esDescarte);
+    if (chkSpan) {
+      chkSpan.textContent = quedanMasAdj
+        ? `Enviar respuesta de inmediato sin esperar a los ${pendientesOtros.length} adjunto(s) restante(s)`
+        : "Enviar respuesta por correo al remitente (en el mismo hilo) y marcar como leído";
+    }
 
     const errTexto = obtenerResumenErroresAuditoriaTexto();
     if ($("btn-mail-insertar-audit")) {
@@ -11544,7 +11582,9 @@ Reglas estrictas:
         ta.placeholder = "Escribe tu mensaje de aprobación...";
       }
     }
-    if ($("mail-resp-enviar-chk")) $("mail-resp-enviar-chk").checked = hayRespuestaReal;
+    if ($("mail-resp-enviar-chk")) {
+      $("mail-resp-enviar-chk").checked = quedanMasAdj ? false : hayRespuestaReal;
+    }
 
     renderNotasRapidasChipsModal();
     if ($("modal-mail-respuesta")) $("modal-mail-respuesta").hidden = false;
@@ -11683,6 +11723,25 @@ Reglas estrictas:
 
   $("btn-mail-aprobar")?.addEventListener("click", () => abrirModalRespuestaCorreo("aprobado"));
   $("btn-mail-rechazar")?.addEventListener("click", () => abrirModalRespuestaCorreo("rechazado"));
+  $("btn-mail-enviar-parcial")?.addEventListener("click", async () => {
+    const item = mailState.items[mailState.activoIdx];
+    if (!item) return;
+    const todosRes = (item.adjuntos || []).map((_, i) => item._resultadosAdj?.[i]).filter(Boolean);
+    const resultadosRespuesta = todosRes.filter((r) => r.modo !== "descartado");
+    if (resultadosRespuesta.length === 0) {
+      aviso("Guarda primero al menos una aprobación o rechazo antes de enviar.");
+      return;
+    }
+    const btnP = $("btn-mail-enviar-parcial");
+    if (btnP) { btnP.disabled = true; btnP.textContent = "Enviando..."; }
+    try {
+      await enviarRespuestaConsolidadaCorreo(item, todosRes, resultadosRespuesta, true);
+    } catch (err) {
+      aviso("Error al enviar respuesta al correo: " + (err.message || err));
+      if (btnP) btnP.disabled = false;
+      renderBarraCorreoActivo();
+    }
+  });
   $("btn-mail-resp-x")?.addEventListener("click", cerrarModalRespuestaCorreo);
   $("btn-mail-resp-cancel")?.addEventListener("click", cerrarModalRespuestaCorreo);
 
@@ -11745,6 +11804,46 @@ Reglas estrictas:
 
   $("mail-resp-texto")?.addEventListener("input", () => renderNotasRapidasChipsModal());
 
+  async function enviarRespuestaConsolidadaCorreo(item, todosRes, resultadosRespuesta, enviarCorreo = true) {
+    const estadoFinal = resultadosRespuesta.some((r) => r.modo === "rechazado") ? "rechazado" : "aprobado";
+    const textoPlanoFinal = resultadosRespuesta.length > 1
+      ? resultadosRespuesta.map((r, i) => `Comprobante ${i + 1} (${r.datos?.nroComp || r.nombreArchivo}) - ${r.modo.toUpperCase()}: ${r.mensaje}`).join("\n\n")
+      : (resultadosRespuesta[0]?.mensaje || "");
+    const htmlBody = enviarCorreo ? construirHtmlRespuestaConsolidadaCorreo(resultadosRespuesta) : "";
+
+    await mailFetchApi({
+      action: "responder",
+      threadId: item.threadId,
+      messageId: item.messageId,
+      estado: estadoFinal,
+      mensaje: textoPlanoFinal,
+      htmlBody,
+      enviarCorreo,
+    });
+    item.estado = estadoFinal;
+    item.isUnread = false;
+    cerrarModalRespuestaCorreo();
+    actualizarBadgeCorreoCalc();
+    renderBarraCorreoActivo();
+    renderListaCorreosCalc();
+
+    const cantDesc = todosRes.length - resultadosRespuesta.length;
+    const notaDesc = cantDesc > 0 ? ` · ${cantDesc} descartado(s) guardado(s)` : "";
+    aviso(
+      estadoFinal === "aprobado"
+        ? `✓ Correo aprobado${enviarCorreo ? ` y respondido (${resultadosRespuesta.length} comp.)` : ""}${notaDesc} (${item.subject})`
+        : `✕ Correo respondido con rechazo (${resultadosRespuesta.length} comp.)${notaDesc} (${item.subject})`
+    );
+    if ($("chk-calc-auto-archivar")?.checked) {
+      archivarResultadosCorreo(todosRes, item).catch((e) => console.warn("Auto-archivar:", e));
+    }
+    const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && !mailState.descartados.has(x.threadId) && x.isUnread && x.estado !== "descartado" && (x.adjuntos || []).length > 0);
+    if (sigPend >= 0) {
+      abrirCorreoEnCalculadora(sigPend, 0);
+    }
+    return estadoFinal;
+  }
+
   $("btn-mail-resp-confirmar")?.addEventListener("click", async () => {
     const item = mailState.items[mailState.activoIdx];
     if (!item) return;
@@ -11753,7 +11852,8 @@ Reglas estrictas:
     const mensaje = ($("mail-resp-texto")?.value || "").trim();
     const pendientesOtros = obtenerAdjuntosPendientesEnCorreo(item, curAdjIdx);
     const quedanMasAdj = pendientesOtros.length > 0;
-    const enviarCorreo = quedanMasAdj ? false : Boolean($("mail-resp-enviar-chk")?.checked);
+    const forzarEnvioInmediato = Boolean($("mail-resp-enviar-chk")?.checked);
+    const enviarCorreo = quedanMasAdj ? forzarEnvioInmediato : forzarEnvioInmediato;
 
     if ((quedanMasAdj || enviarCorreo) && !mensaje) {
       aviso("Escribe o selecciona un mensaje antes de continuar.");
@@ -11773,8 +11873,8 @@ Reglas estrictas:
       fileObj: item._cacheFiles?.[curAdjIdx] || calcState.ultimoArchivo || null,
     };
 
-    // Si aún quedan adjuntos pendientes en este MISMO correo, pasar al siguiente SIN enviar ni cerrar
-    if (quedanMasAdj) {
+    // Si aún quedan adjuntos pendientes y NO pidió envío inmediato, pasar al siguiente adjunto
+    if (quedanMasAdj && !forzarEnvioInmediato) {
       cerrarModalRespuestaCorreo();
       renderBarraCorreoActivo();
       const proxAdj = pendientesOtros[0];
@@ -11784,13 +11884,13 @@ Reglas estrictas:
       return;
     }
 
-    // Todos los adjuntos del correo fueron revisados
+    // Todos los adjuntos revisados O usuario activó envío inmediato: consolidar lo revisado
     const todosRes = adjs.length > 0
       ? adjs.map((_, i) => item._resultadosAdj[i]).filter(Boolean)
       : [item._resultadosAdj[curAdjIdx]];
     const resultadosRespuesta = todosRes.filter((r) => r.modo !== "descartado");
 
-    // Si TODOS los adjuntos fueron descartados: NO responder correo ni eliminar de Recibidos; solo archivar en Descartados y avanzar
+    // Si TODOS los adjuntos revisados fueron descartados: NO responder correo ni eliminar de Recibidos; solo archivar en Descartados
     if (resultadosRespuesta.length === 0) {
       item.estado = "descartado";
       cerrarModalRespuestaCorreo();
@@ -11808,51 +11908,18 @@ Reglas estrictas:
       return;
     }
 
-    const estadoFinal = resultadosRespuesta.some((r) => r.modo === "rechazado") ? "rechazado" : "aprobado";
-    const textoPlanoFinal = resultadosRespuesta.length > 1
-      ? resultadosRespuesta.map((r, i) => `Comprobante ${i + 1} (${r.datos?.nroComp || r.nombreArchivo}) - ${r.modo.toUpperCase()}: ${r.mensaje}`).join("\n\n")
-      : (resultadosRespuesta[0]?.mensaje || mensaje);
-
+    const estadoPrev = resultadosRespuesta.some((r) => r.modo === "rechazado") ? "rechazado" : "aprobado";
     const btn = $("btn-mail-resp-confirmar");
     if (btn) { btn.disabled = true; btn.textContent = "Enviando..."; }
     try {
-      const htmlBody = enviarCorreo ? construirHtmlRespuestaConsolidadaCorreo(resultadosRespuesta) : "";
-      await mailFetchApi({
-        action: "responder",
-        threadId: item.threadId,
-        messageId: item.messageId,
-        estado: estadoFinal,
-        mensaje: textoPlanoFinal,
-        htmlBody,
-        enviarCorreo,
-      });
-      item.estado = estadoFinal;
-      item.isUnread = false;
-      cerrarModalRespuestaCorreo();
-      actualizarBadgeCorreoCalc();
-      renderBarraCorreoActivo();
-      renderListaCorreosCalc();
-      const cantDesc = todosRes.length - resultadosRespuesta.length;
-      const notaDesc = cantDesc > 0 ? ` · ${cantDesc} descartado(s) guardado(s)` : "";
-      aviso(
-        estadoFinal === "aprobado"
-          ? `✓ Correo aprobado${enviarCorreo ? ` y respondido (${resultadosRespuesta.length} comp.)` : ""}${notaDesc} (${item.subject})`
-          : `✕ Correo respondido con rechazo (${resultadosRespuesta.length} comp.)${notaDesc} (${item.subject})`
-      );
-      if ($("chk-calc-auto-archivar")?.checked) {
-        archivarResultadosCorreo(todosRes, item).catch((e) => console.warn("Auto-archivar:", e));
-      }
-      const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && !mailState.descartados.has(x.threadId) && x.isUnread && x.estado !== "descartado" && (x.adjuntos || []).length > 0);
-      if (sigPend >= 0) {
-        abrirCorreoEnCalculadora(sigPend, 0);
-      }
+      await enviarRespuestaConsolidadaCorreo(item, todosRes, resultadosRespuesta, enviarCorreo);
     } catch (err) {
       aviso("Error al responder correo: " + (err.message || err));
       if (btn) {
         btn.disabled = false;
         btn.textContent = resultadosRespuesta.length > 1
           ? `✓ Confirmar y Enviar (${resultadosRespuesta.length} comprobantes)`
-          : (estadoFinal === "rechazado" ? "✕ Confirmar y Enviar Rechazo" : "✓ Confirmar y Enviar Aprobación");
+          : (estadoPrev === "rechazado" ? "✕ Confirmar y Enviar Rechazo" : "✓ Confirmar y Enviar Aprobación");
       }
     }
   });
