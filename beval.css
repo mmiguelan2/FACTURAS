@@ -2911,8 +2911,9 @@ body.es-vendedor .solo-admin {
   font-size: 10.5px; font-weight: 800; padding: 2px 8px; border-radius: 99px;
   border: 1px solid var(--linea); background: var(--sup); color: var(--tx-2); white-space: nowrap;
 }
-.calc-mail-badge.aprobado { background: var(--ok-suave); color: var(--ok); border-color: rgba(22, 163, 74, .3); }
-.calc-mail-badge.rechazado { background: rgba(220, 38, 38, .1); color: #dc2626; border-color: rgba(220, 38, 38, .3); }
+.calc-mail-badge.aprobado,
+.calc-mail-badge.procesado { background: #fad165; color: #1f2937; border-color: #eab308; }
+.calc-mail-badge.rechazado { background: #3c78d8; color: #ffffff; border-color: #2563eb; }
 .calc-mail-badge.mixto { background: rgba(245, 158, 11, .14); color: #b45309; border-color: rgba(245, 158, 11, .4); }
 .calc-mail-badge.descartado { background: rgba(100, 116, 139, .14); color: #475569; border-color: rgba(100, 116, 139, .38); }
 .calc-mail-badge.pendiente { background: rgba(245, 158, 11, .12); color: #b45309; border-color: rgba(245, 158, 11, .35); }
@@ -3510,5 +3511,8 @@ body.es-vendedor .solo-admin {
   border-color: rgba(250, 204, 21, .5);
 }
 .comp-estado-tag.proc {
-  background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7;
+  background: #fad165; color: #000000; border: 1px solid #eab308;
+}
+.comp-estado-tag.rech-azul {
+  background: #3c78d8; color: #ffffff; border: 1px solid #2563eb;
 }

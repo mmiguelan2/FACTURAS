@@ -11220,12 +11220,12 @@ Reglas estrictas:
       const lbls = item.labels || [];
       const cAp = item._conteoRes?.aprobados || 0;
       const cRe = item._conteoRes?.rechazados || 0;
-      const esMixto = item.estado === "mixto" || (cAp > 0 && cRe > 0) || (lbls.includes("RETENCIÓN/Aprobada") && (lbls.includes("RETENCIÓN/Rechazada") || lbls.includes("RETENCIÓN/Mixto")));
+      const esMixto = item.estado === "mixto" || (cAp > 0 && cRe > 0) || ((lbls.includes("RETENCIÓN/Aprobada") || lbls.includes("RETENCIÓN/Procesado")) && (lbls.includes("RETENCIÓN/Rechazado") || lbls.includes("RETENCIÓN/Rechazada") || lbls.includes("RETENCIÓN/Mixto")));
       let badgesEstadoHtml = "";
       if (esMixto) {
-        badgesEstadoHtml = `<span class="calc-mail-badge aprobado">✓ ${cAp ? `${cAp} ` : ""}Aprobado</span><span class="calc-mail-badge rechazado">✕ ${cRe ? `${cRe} ` : ""}Rechazado</span>`;
+        badgesEstadoHtml = `<span class="calc-mail-badge procesado">✓ ${cAp ? `${cAp} ` : ""}Procesado</span><span class="calc-mail-badge rechazado">✕ ${cRe ? `${cRe} ` : ""}Rechazado</span>`;
       } else if ((!item.isUnread && item.estado === "aprobado") || (cAp > 0 && cRe === 0)) {
-        badgesEstadoHtml = `<span class="calc-mail-badge aprobado">✓ ${cAp > 1 ? `${cAp} Aprobados` : "Aprobado"}</span>`;
+        badgesEstadoHtml = `<span class="calc-mail-badge procesado">✓ ${cAp > 1 ? `${cAp} Procesados` : "Procesado"}</span>`;
       } else if ((!item.isUnread && item.estado === "rechazado") || (cRe > 0 && cAp === 0)) {
         badgesEstadoHtml = `<span class="calc-mail-badge rechazado">✕ ${cRe > 1 ? `${cRe} Rechazados` : "Rechazado"}</span>`;
       } else if (item.estado === "descartado") {
@@ -11815,8 +11815,8 @@ Reglas estrictas:
         $("mail-resp-subtitulo").textContent = `¡Último comprobante del correo! Al confirmar se enviará la respuesta consolidada con el seguimiento de los ${totalCompsEnviar} comprobante(s) válido(s) en este mismo hilo.`;
       } else {
         $("mail-resp-subtitulo").textContent = esRechazo
-          ? "Se enviará la Notificación de Error en Comprobante y se aplicarán RETENCIÓN/Procesado y RETENCIÓN/Rechazada."
-          : "Se enviará la tarjeta verde de Comprobante Procesado y se aplicarán RETENCIÓN/Aprobada y RETENCIÓN/Procesado.";
+          ? "Se enviará la Notificación de Error en Comprobante y se aplicará la etiqueta azul RETENCIÓN/Rechazado."
+          : "Se enviará la confirmación de Comprobante Procesado y se aplicará la etiqueta amarilla RETENCIÓN/Procesado.";
       }
     }
     if ($("mail-resp-dest")) {
@@ -11853,9 +11853,8 @@ Reglas estrictas:
         const etqsHtml = quedanMasSlots
           ? `<span class="comp-estado-tag pend">Se aplicarán al terminar todos los comprobantes</span>`
           : [
-              `<span class="comp-estado-tag proc">RETENCIÓN/Procesado</span>`,
-              hayAprobAlFinal ? `<span class="comp-estado-tag ok">RETENCIÓN/Aprobada</span>` : "",
-              hayRechAlFinal ? `<span class="comp-estado-tag err">RETENCIÓN/Rechazada</span>` : "",
+              hayAprobAlFinal ? `<span class="comp-estado-tag proc">RETENCIÓN/Procesado</span>` : "",
+              hayRechAlFinal ? `<span class="comp-estado-tag rech-azul">RETENCIÓN/Rechazado</span>` : "",
             ].filter(Boolean).join(" ");
         const txtTarjeta = `Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.tipoImp)} · ${esc(d.fechaComp)} · <strong>${esc(d.montoBsTxt)}</strong>`;
         $("mail-resp-dest").innerHTML = `<strong>Para:</strong> ${esc(item.from)}<br><strong>Asunto:</strong> Re: ${esc(item.subject)}<br><strong>Tarjeta actual:</strong> ${txtTarjeta}<br><strong>Etiquetas Gmail:</strong> ${etqsHtml}${resumenMulti}`;
@@ -11974,10 +11973,36 @@ Reglas estrictas:
         localStorage.setItem(STORAGE_KEY_MAIL_TOKEN, tok);
       } catch {}
       actualizarBadgeCorreoCalc();
-      if (msg) msg.textContent = `✓ Conectado exitosamente a ${mailState.cuenta}.`;
+      const ver = String(res.version || "1.0.0");
+      if (ver < "1.5.0") {
+        if (msg) msg.textContent = `✓ Conectado a ${mailState.cuenta} (Puente v${ver}). Para activar los colores Amarillo/Azul en Gmail: pulsa "📋 Copiar Script" -> pégalo en script.google.com -> ejecuta "configurarColoresEtiquetas" -> Implementar nueva versión.`;
+      } else {
+        if (msg) msg.textContent = `✓ Conectado exitosamente a ${mailState.cuenta} (Puente v${ver}).`;
+        mailFetchApi({ action: "colorear_etiquetas", _overrideUrl: url, _overrideToken: tok }).catch(() => {});
+      }
       cargarBandejaCorreos();
     } catch (err) {
       if (msg) msg.textContent = `✕ No se pudo conectar: ${err.message || err}`;
+    }
+  });
+
+  $("btn-calc-mail-colores")?.addEventListener("click", async () => {
+    const url = ($("calc-mail-url")?.value || "").trim();
+    const tok = ($("calc-mail-token")?.value || "").trim();
+    const msg = $("calc-mail-cfg-msg");
+    if (msg) { msg.hidden = false; msg.textContent = "Aplicando colores Amarillo (Procesado) y Azul (Rechazado) en Gmail..."; }
+    try {
+      const res = await mailFetchApi({ action: "colorear_etiquetas", _overrideUrl: url, _overrideToken: tok });
+      const act = Array.isArray(res.actualizadas) && res.actualizadas.length ? res.actualizadas.join(", ") : "todas las etiquetas";
+      if (msg) msg.textContent = `✓ Etiquetas coloreadas en Gmail (${act}): Amarillo = RETENCIÓN/Procesado, Azul = RETENCIÓN/Rechazado.`;
+      aviso("✓ Colores Amarillo y Azul aplicados en Gmail");
+    } catch (err) {
+      const errMsg = String(err && err.message ? err.message : err);
+      if (/no reconocida|colorear_etiquetas/i.test(errMsg)) {
+        if (msg) msg.textContent = "⚠️ El Apps Script publicado en Gmail aún es una versión anterior. Pulsa '📋 Copiar Script', pégalo en script.google.com, ejecuta 'configurarColoresEtiquetas' e implementa una Nueva versión.";
+      } else {
+        if (msg) msg.textContent = `✕ No se pudo colorear etiquetas: ${errMsg}`;
+      }
     }
   });
 
