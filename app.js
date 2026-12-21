@@ -7871,6 +7871,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     selloDetalle: "",
     pdfComprobantes: [],
     pdfCompIdx: 0,
+    pdfCompEstados: {},
     motorEtiqueta: "",
   };
 
@@ -10099,6 +10100,63 @@ Reglas estrictas:
     };
   }
 
+  function capturarUiStateComprobanteActual() {
+    return {
+      tipoImpuesto: calcState.tipoImpuesto,
+      nroComp: $("calc-nro-comp")?.value || "",
+      fechaComp: $("calc-fecha-comp")?.value || "",
+      periodoFiscal: $("calc-periodo-fiscal")?.value || "",
+      codCli: $("calc-codigo-cliente")?.value || "",
+      agenteNombre: $("calc-agente-nombre")?.value || "",
+      agenteRif: $("calc-agente-rif")?.value || "",
+      benefRif: $("calc-benef-rif")?.value || "J-31159221-0",
+      totalPdfBs: $("calc-total-pdf-bs")?.value || "",
+      concepto: $("sf-val-concepto")?.value || "",
+      conceptoEditadoManual: Boolean(calcState.conceptoEditadoManual),
+      selloEstado: calcState.selloEstado || "pendiente",
+      selloDetalle: calcState.selloDetalle || "",
+      docs: (calcState.docs || []).map((d) => ({ ...d })),
+    };
+  }
+
+  function restaurarUiStateComprobante(ui) {
+    if (!ui) return;
+    if (ui.tipoImpuesto && ["IVA", "MUNICIPAL", "ISLR"].includes(ui.tipoImpuesto)) {
+      calcState.tipoImpuesto = ui.tipoImpuesto;
+      document.querySelectorAll("#calc-tipo-impuesto .calc-imp-btn").forEach((b) => {
+        b.classList.toggle("activa", b.dataset.imp === ui.tipoImpuesto);
+      });
+      if ($("th-calc-pct")) $("th-calc-pct").textContent = ui.tipoImpuesto === "IVA" ? "% Ret. IVA" : "% Ret.";
+    }
+    if ($("calc-nro-comp")) $("calc-nro-comp").value = ui.nroComp || "";
+    if ($("calc-fecha-comp")) $("calc-fecha-comp").value = ui.fechaComp || "";
+    if ($("calc-periodo-fiscal")) $("calc-periodo-fiscal").value = ui.periodoFiscal || "";
+    if ($("calc-codigo-cliente")) $("calc-codigo-cliente").value = ui.codCli || "";
+    if ($("calc-agente-nombre")) $("calc-agente-nombre").value = ui.agenteNombre || "";
+    if ($("calc-agente-rif")) $("calc-agente-rif").value = ui.agenteRif || "";
+    if ($("calc-benef-rif")) $("calc-benef-rif").value = ui.benefRif || "J-31159221-0";
+    if ($("calc-total-pdf-bs")) $("calc-total-pdf-bs").value = ui.totalPdfBs || "";
+    if ($("sf-val-concepto")) $("sf-val-concepto").value = ui.concepto || "";
+    calcState.conceptoEditadoManual = Boolean(ui.conceptoEditadoManual);
+    calcState.selloEstado = ui.selloEstado || "pendiente";
+    calcState.selloDetalle = ui.selloDetalle || "";
+    actualizarUiSelloCalc();
+    if (Array.isArray(ui.docs) && ui.docs.length > 0) {
+      calcState.docs = ui.docs.map((d) => ({ ...d }));
+      renderTablaDocsCalc();
+      ejecutarAuditoriaYCalculosCalc();
+    }
+  }
+
+  function obtenerDecisionComprobantePdf(compIdx) {
+    const itemMail = mailState.items?.[mailState.activoIdx];
+    const esAdjCorreo = Boolean(itemMail && itemMail._cacheFiles?.[mailState.activoAdjIdx] === calcState.ultimoArchivo);
+    if (esAdjCorreo) {
+      return itemMail._resultadosSlots?.[`${mailState.activoAdjIdx}:${compIdx}`] || null;
+    }
+    return calcState.pdfCompEstados?.[compIdx] || null;
+  }
+
   function renderPdfComprobantesBar() {
     const bar = $("calc-pdf-comp-bar");
     const meta = $("calc-pdf-comp-meta");
@@ -10112,19 +10170,44 @@ Reglas estrictas:
     }
     bar.hidden = false;
     const totalPags = (calcState.paginasCanvas || []).length;
+    let rev = 0, cAprob = 0, cRech = 0, cDesc = 0;
+    for (let i = 0; i < list.length; i++) {
+      const e = obtenerDecisionComprobantePdf(i);
+      if (e) {
+        rev++;
+        if (e.modo === "rechazado") cRech++;
+        else if (e.modo === "descartado") cDesc++;
+        else cAprob++;
+      }
+    }
     if (meta) {
-      meta.textContent = `${list.length} comprobantes · ${totalPags} páginas leídas (haz clic para alternar y procesar cada uno)`;
+      const partesMeta = [];
+      if (cAprob > 0) partesMeta.push(`<span class="comp-estado-tag ok">✓ ${cAprob} aprob.</span>`);
+      if (cRech > 0) partesMeta.push(`<span class="comp-estado-tag err">✕ ${cRech} rech.</span>`);
+      if (cDesc > 0) partesMeta.push(`<span class="comp-estado-tag desc">⊘ ${cDesc} desc.</span>`);
+      meta.innerHTML = `${list.length} comprobantes · ${totalPags} páginas leídas · ${rev}/${list.length} revisados ${partesMeta.length > 0 ? partesMeta.join(" ") : "(aprueba o rechaza uno a uno)"}`;
     }
     pills.innerHTML = list.map((c, idx) => {
       const activo = idx === calcState.pdfCompIdx;
+      const est = obtenerDecisionComprobantePdf(idx);
+      const clsEst = est ? (est.modo === "rechazado" ? "err" : (est.modo === "descartado" ? "desc" : "ok")) : "";
+      const tagHtml = est
+        ? (est.modo === "rechazado"
+          ? `<span class="comp-estado-tag err">✕ RECHAZADO</span>`
+          : (est.modo === "descartado"
+            ? `<span class="comp-estado-tag desc">⊘ DESCARTADO</span>`
+            : `<span class="comp-estado-tag ok">✓ APROBADO</span>`))
+        : `<span class="comp-estado-tag pend">PENDIENTE</span>`;
       const nDocs = (c.documentos || []).length;
       const totBs = Number(c.total_retenido_pdf_bs) > 0
         ? fmtBs(c.total_retenido_pdf_bs)
         : fmtBs((c.documentos || []).reduce((s, d) => s + (Math.abs(Number(d.retenido_bs)) || 0), 0));
       const pTag = c.pagina_inicio ? `Pág. ${c.pagina_inicio}` : `#${idx + 1}`;
-      return `<button type="button" class="btn-pdf-comp ${activo ? "activo" : ""}" data-pdf-comp-idx="${idx}">
-        <span>${idx + 1}. ${esc(c.nro_comprobante || pTag)}</span>
+      const nroMostrar = est?.datos?.nroComp && est.datos.nroComp !== "—" ? est.datos.nroComp : (c.nro_comprobante || pTag);
+      return `<button type="button" class="btn-pdf-comp ${activo ? "activo" : ""} ${clsEst}" data-pdf-comp-idx="${idx}" title="${est ? `${est.modo.toUpperCase()}: ${esc(est.mensaje || "")}` : "Haz clic para revisar este comprobante"}">
+        <span>${idx + 1}. ${esc(nroMostrar)}</span>
         <small style="opacity:.8;">· ${nDocs} doc · Bs. ${totBs}</small>
+        ${tagHtml}
       </button>`;
     }).join("");
   }
@@ -10143,7 +10226,12 @@ Reglas estrictas:
       calcState.rotacion = rotSug;
     }
     aplicarResultadoExtraccionCalc(comp, calcState.motorEtiqueta || "✦ IA");
+    const est = obtenerDecisionComprobantePdf(idx);
+    if (est?.uiState) {
+      restaurarUiStateComprobante(est.uiState);
+    }
     renderPdfComprobantesBar();
+    renderBarraCorreoActivo();
     renderizarPaginaVisorCalc();
   }
 
@@ -10227,6 +10315,7 @@ Reglas estrictas:
     const nombreLower = (file.name || "").toLowerCase();
     const esPdf = file.type === "application/pdf" || nombreLower.endsWith(".pdf");
     const paginasCanvas = [];
+    const paginasLineas = [];
     let lineasPos = [];
     let textoExtraido = "";
 
@@ -10238,6 +10327,7 @@ Reglas estrictas:
           const page = await pdf.getPage(p);
           const content = await page.getTextContent();
           const lns = reconstruirLineasPosicionalesPdf(content.items);
+          paginasLineas.push(lns);
           lineasPos.push(...lns);
 
           const vp = page.getViewport({ scale: 2.0 });
@@ -10313,8 +10403,35 @@ Reglas estrictas:
       if ($("btn-calc-reanalizar-ia")) $("btn-calc-reanalizar-ia").hidden = paginasCanvas.length === 0;
 
       if (!datosFinales) {
-        datosFinales = extraerDatosLocalComprobante(textoExtraido, lineasPos);
-        listaCompsIa = [datosFinales];
+        if (paginasLineas.length > 1) {
+          const compsPorPag = [];
+          for (let pIdx = 0; pIdx < paginasLineas.length; pIdx++) {
+            const pLns = paginasLineas[pIdx];
+            const dPag = extraerDatosLocalComprobante(pLns.join("\n"), pLns);
+            const tieneAlgo = Boolean(dPag.nro_comprobante || (dPag.documentos && dPag.documentos.length > 0));
+            if (!tieneAlgo) continue;
+            const prev = compsPorPag[compsPorPag.length - 1];
+            if (prev && dPag.nro_comprobante && prev.nro_comprobante === dPag.nro_comprobante) {
+              prev.pagina_fin = pIdx + 1;
+              prev.documentos.push(...(dPag.documentos || []));
+              if (dPag.total_retenido_pdf_bs > 0) prev.total_retenido_pdf_bs = dPag.total_retenido_pdf_bs;
+            } else {
+              compsPorPag.push({
+                ...dPag,
+                pagina_inicio: pIdx + 1,
+                pagina_fin: pIdx + 1,
+              });
+            }
+          }
+          if (compsPorPag.length >= 2) {
+            listaCompsIa = compsPorPag;
+            datosFinales = compsPorPag[0];
+          }
+        }
+        if (!datosFinales) {
+          datosFinales = extraerDatosLocalComprobante(textoExtraido, lineasPos);
+          listaCompsIa = [datosFinales];
+        }
         etiquetaMotor = textoExtraido.trim().length >= 25
           ? (esPdf && !errorIaMensaje ? "Lector Local Posicional" : "OCR Local (Respaldo)")
           : "Modo Manual (Imagen escaneada)";
@@ -10322,7 +10439,23 @@ Reglas estrictas:
 
       calcState.pdfComprobantes = listaCompsIa.length > 0 ? listaCompsIa : [datosFinales];
       calcState.pdfCompIdx = 0;
+      calcState.pdfCompEstados = {};
       calcState.motorEtiqueta = etiquetaMotor;
+
+      const itemMailAct = mailState.items?.[mailState.activoIdx];
+      const esAdjCorreoActivo = Boolean(itemMailAct && itemMailAct._cacheFiles?.[mailState.activoAdjIdx] === file);
+      if (esAdjCorreoActivo) {
+        if (!itemMailAct._pdfCompsPorAdj) itemMailAct._pdfCompsPorAdj = {};
+        itemMailAct._pdfCompsPorAdj[mailState.activoAdjIdx] = calcState.pdfComprobantes;
+        if (!itemMailAct._parsedPorAdj) itemMailAct._parsedPorAdj = {};
+        itemMailAct._parsedPorAdj[mailState.activoAdjIdx] = {
+          paginasCanvas,
+          pdfComprobantes: calcState.pdfComprobantes,
+          motorEtiqueta: etiquetaMotor,
+          textoExtraido,
+          lineasPos,
+        };
+      }
 
       const pagIni = Number(datosFinales?.pagina_inicio) || 1;
       if (pagIni >= 1 && pagIni <= paginasCanvas.length) {
@@ -10335,6 +10468,9 @@ Reglas estrictas:
 
       aplicarResultadoExtraccionCalc(datosFinales, etiquetaMotor);
       renderPdfComprobantesBar();
+      if (esAdjCorreoActivo) {
+        renderBarraCorreoActivo();
+      }
       if (errorIaMensaje) {
         aviso(`Aviso IA (${errorIaMensaje.slice(0, 70)}) · Leído con respaldo local`);
       } else {
@@ -10357,6 +10493,7 @@ Reglas estrictas:
     calcState.selloDetalle = "";
     calcState.pdfComprobantes = [];
     calcState.pdfCompIdx = 0;
+    calcState.pdfCompEstados = {};
     actualizarUiSelloCalc();
     renderPdfComprobantesBar();
     if ($("calc-motor-usado")) $("calc-motor-usado").hidden = true;
@@ -11080,13 +11217,22 @@ Reglas estrictas:
     cont.innerHTML = filtrados.map(({ item, origIdx }) => {
       const activo = origIdx === mailState.activoIdx;
       const nAdj = (item.adjuntos || []).length;
-      const etqEstado = (item.estado === "aprobado")
-        ? (item.isUnread ? "✓ Procesado (No leído)" : "✓ Procesado")
-        : (item.estado === "rechazado"
-          ? (item.isUnread ? "✕ Rechazado (No leído)" : "✕ Rechazado")
-          : (item.estado === "descartado"
-            ? "⊘ Descartado"
-            : (item.isUnread ? "No leído" : "Leído")));
+      const lbls = item.labels || [];
+      const cAp = item._conteoRes?.aprobados || 0;
+      const cRe = item._conteoRes?.rechazados || 0;
+      const esMixto = item.estado === "mixto" || (cAp > 0 && cRe > 0) || (lbls.includes("RETENCIÓN/Aprobada") && (lbls.includes("RETENCIÓN/Rechazada") || lbls.includes("RETENCIÓN/Mixto")));
+      let badgesEstadoHtml = "";
+      if (esMixto) {
+        badgesEstadoHtml = `<span class="calc-mail-badge aprobado">✓ ${cAp ? `${cAp} ` : ""}Aprobado</span><span class="calc-mail-badge rechazado">✕ ${cRe ? `${cRe} ` : ""}Rechazado</span>`;
+      } else if ((!item.isUnread && item.estado === "aprobado") || (cAp > 0 && cRe === 0)) {
+        badgesEstadoHtml = `<span class="calc-mail-badge aprobado">✓ ${cAp > 1 ? `${cAp} Aprobados` : "Aprobado"}</span>`;
+      } else if ((!item.isUnread && item.estado === "rechazado") || (cRe > 0 && cAp === 0)) {
+        badgesEstadoHtml = `<span class="calc-mail-badge rechazado">✕ ${cRe > 1 ? `${cRe} Rechazados` : "Rechazado"}</span>`;
+      } else if (item.estado === "descartado") {
+        badgesEstadoHtml = `<span class="calc-mail-badge descartado">⊘ Descartado (Sin enviar)</span>`;
+      } else {
+        badgesEstadoHtml = `<span class="calc-mail-badge pendiente">${item.isUnread ? "⏳ Pendiente" : "Leído"}</span>`;
+      }
       const btnAccion = verDescartados
         ? `<button type="button" class="btn btn-sm" data-mail-restaurar="${esc(item.threadId)}" title="Volver a mostrar en Recibidos">Restaurar</button>`
         : `<button type="button" class="btn btn-sm" data-mail-descartar-idx="${origIdx}" title="Eliminar/ocultar este correo de Recibidos sin responder">🗑 Eliminar</button>`;
@@ -11101,11 +11247,69 @@ Reglas estrictas:
         </div>
         <div class="calc-mail-item-der">
           <span class="calc-mail-badge">📎 ${nAdj} adj.</span>
-          <span class="calc-mail-badge ${item.isUnread ? "pendiente" : esc(item.estado)}">${etqEstado}</span>
+          ${badgesEstadoHtml}
           ${btnAccion}
         </div>
       </div>`;
     }).join("");
+  }
+
+  function claveSlotCorreo(adjIdx, compIdx = 0) {
+    return `${adjIdx}:${compIdx}`;
+  }
+
+  function obtenerSlotsCorreo(item) {
+    const adjs = item?.adjuntos || [];
+    const resSlots = item?._resultadosSlots || {};
+    const slots = [];
+    const esItemActivo = mailState.items?.[mailState.activoIdx] === item;
+    for (let aIdx = 0; aIdx < adjs.length; aIdx++) {
+      let comps = item?._pdfCompsPorAdj?.[aIdx];
+      if (
+        esItemActivo &&
+        mailState.activoAdjIdx === aIdx &&
+        calcState.ultimoArchivo &&
+        item?._cacheFiles?.[aIdx] === calcState.ultimoArchivo &&
+        Array.isArray(calcState.pdfComprobantes) &&
+        calcState.pdfComprobantes.length > 0
+      ) {
+        comps = calcState.pdfComprobantes;
+        if (!item._pdfCompsPorAdj) item._pdfCompsPorAdj = {};
+        item._pdfCompsPorAdj[aIdx] = comps;
+      }
+      const listaComps = Array.isArray(comps) && comps.length > 0 ? comps : [null];
+      for (let cIdx = 0; cIdx < listaComps.length; cIdx++) {
+        const sk = claveSlotCorreo(aIdx, cIdx);
+        slots.push({
+          slotKey: sk,
+          adjIdx: aIdx,
+          compIdx: cIdx,
+          totalCompsAdj: listaComps.length,
+          adjName: adjs[aIdx]?.name || `Adjunto_${aIdx + 1}`,
+          compPrevia: listaComps[cIdx],
+          res: resSlots[sk] || null,
+        });
+      }
+    }
+    return slots;
+  }
+
+  function obtenerSlotsPendientesEnCorreo(item, curAdjIdx = 0, curCompIdx = 0) {
+    const slots = obtenerSlotsCorreo(item);
+    const mismosDespues = [];
+    const mismosAntes = [];
+    const otrosAdj = [];
+    for (const s of slots) {
+      if (s.adjIdx === curAdjIdx && s.compIdx === curCompIdx) continue;
+      if (s.res) continue;
+      if (s.adjIdx === curAdjIdx) {
+        if (s.compIdx > curCompIdx) mismosDespues.push(s);
+        else mismosAntes.push(s);
+      } else {
+        otrosAdj.push(s);
+      }
+    }
+    return [...mismosDespues, ...mismosAntes, ...otrosAdj];
   }
 
   function renderBarraCorreoActivo() {
@@ -11118,11 +11322,19 @@ Reglas estrictas:
     }
     bar.hidden = false;
     const adjs = item.adjuntos || [];
-    const resMap = item._resultadosAdj || {};
-    const revCnt = Object.keys(resMap).length;
+    const slots = obtenerSlotsCorreo(item);
+    const revCnt = slots.filter((s) => Boolean(s.res)).length;
+    const curAdjIdx = mailState.activoAdjIdx || 0;
+    const curCompIdx = calcState.pdfCompIdx || 0;
+    const nCompsActual = Math.max(1, (calcState.pdfComprobantes || []).length);
+
     if ($("calc-mail-activo-idx")) {
-      const extraAdj = adjs.length > 1 ? ` · Adj. ${mailState.activoAdjIdx + 1}/${adjs.length} (${revCnt}/${adjs.length} rev.)` : "";
-      $("calc-mail-activo-idx").textContent = `Correo ${mailState.activoIdx + 1} / ${mailState.items.length}${extraAdj}`;
+      const partesExtra = [];
+      if (adjs.length > 1) partesExtra.push(`Adj. ${curAdjIdx + 1}/${adjs.length}`);
+      if (nCompsActual > 1) partesExtra.push(`Comp. ${curCompIdx + 1}/${nCompsActual}`);
+      if (slots.length > 1) partesExtra.push(`(${revCnt}/${slots.length} rev.)`);
+      const extraTxt = partesExtra.length > 0 ? ` · ${partesExtra.join(" · ")}` : "";
+      $("calc-mail-activo-idx").textContent = `Correo ${mailState.activoIdx + 1} / ${mailState.items.length}${extraTxt}`;
     }
     if ($("calc-mail-activo-asunto")) $("calc-mail-activo-asunto").textContent = item.subject || "(Sin asunto)";
     if ($("calc-mail-activo-meta")) {
@@ -11133,8 +11345,8 @@ Reglas estrictas:
 
     const btnEnvParcial = $("btn-mail-enviar-parcial");
     if (btnEnvParcial) {
-      const validosGuardados = Object.values(resMap).filter((r) => r && r.modo !== "descartado");
-      const hayPend = validosGuardados.length > 0 && Object.keys(resMap).length < adjs.length;
+      const validosGuardados = slots.filter((s) => s.res && s.res.modo !== "descartado");
+      const hayPend = validosGuardados.length > 0 && !["aprobado", "rechazado", "mixto"].includes(item.estado);
       btnEnvParcial.hidden = !hayPend;
       if (hayPend) {
         btnEnvParcial.textContent = `✉ Enviar ahora (${validosGuardados.length})`;
@@ -11144,12 +11356,28 @@ Reglas estrictas:
     const pills = $("calc-mail-adjuntos-pills");
     if (pills) {
       pills.innerHTML = adjs.map((a, i) => {
-        const r = resMap[i];
-        const ico = r ? (r.modo === "rechazado" ? "✕" : (r.modo === "descartado" ? "⊘" : "✓")) : "📎";
-        const clsEstado = r ? (r.modo === "rechazado" ? "err" : (r.modo === "descartado" ? "desc" : "ok")) : "";
+        const adjSlots = slots.filter((s) => s.adjIdx === i);
+        const revAdj = adjSlots.filter((s) => Boolean(s.res));
+        const todoRev = adjSlots.length > 0 && revAdj.length === adjSlots.length;
+        const hayRej = revAdj.some((s) => s.res.modo === "rechazado");
+        const todoDesc = todoRev && revAdj.every((s) => s.res.modo === "descartado");
+        const rUnico = adjSlots.length === 1 ? adjSlots[0].res : null;
+
+        let ico = "📎";
+        let clsEstado = "";
+        if (todoRev) {
+          ico = hayRej ? "✕" : (todoDesc ? "⊘" : "✓");
+          clsEstado = hayRej ? "err" : (todoDesc ? "desc" : "ok");
+        } else if (revAdj.length > 0) {
+          ico = "⏳";
+        }
+        const subProg = adjSlots.length > 1 ? ` (${revAdj.length}/${adjSlots.length})` : "";
+        const titleTxt = rUnico
+          ? `${a.name} (${rUnico.modo.toUpperCase()} · ${rUnico.modo === "descartado" ? (rUnico.mensaje || "Sin motivo") : `Comp. ${rUnico.datos?.nroComp || "—"}`})`
+          : (adjSlots.length > 1 ? `${a.name}: ${revAdj.length}/${adjSlots.length} comprobantes revisados` : a.name);
         return `
-        <button type="button" class="btn-mail-adj ${i === mailState.activoAdjIdx ? "activo" : ""} ${clsEstado}" data-mail-adj-idx="${i}" title="${esc(a.name)}${r ? ` (${r.modo.toUpperCase()} · ${r.modo === "descartado" ? (r.mensaje || "Sin motivo") : `Comp. ${r.datos?.nroComp || "—"}`})` : ""}">
-          ${ico} ${adjs.length > 1 ? `${i + 1}. ` : ""}${esc(a.name)}
+        <button type="button" class="btn-mail-adj ${i === curAdjIdx ? "activo" : ""} ${clsEstado}" data-mail-adj-idx="${i}" title="${esc(titleTxt)}">
+          ${ico} ${adjs.length > 1 ? `${i + 1}. ` : ""}${esc(a.name)}${subProg}
         </button>
       `;
       }).join("");
@@ -11227,7 +11455,7 @@ Reglas estrictas:
     }
   }
 
-  async function abrirCorreoEnCalculadora(idx, adjIdx = 0) {
+  async function abrirCorreoEnCalculadora(idx, adjIdx = 0, compIdxInicial = 0) {
     const item = mailState.items[idx];
     if (!item) return;
     mailState.activoIdx = idx;
@@ -11249,8 +11477,33 @@ Reglas estrictas:
       precargarAdjuntosEnSegundoPlano(item, adjIdx);
     }
 
+    const parsedCached = item._parsedPorAdj?.[adjIdx];
+    if (item._cacheFiles[adjIdx] && parsedCached) {
+      calcState.ultimoArchivo = item._cacheFiles[adjIdx];
+      calcState.paginasCanvas = parsedCached.paginasCanvas || [];
+      calcState.pdfComprobantes = parsedCached.pdfComprobantes || [];
+      calcState.motorEtiqueta = parsedCached.motorEtiqueta || "";
+      calcState.ultimoTextoPosicional = parsedCached.textoExtraido || "";
+      calcState.ultimasLineasPosicionales = parsedCached.lineasPos || [];
+      calcState.zoom = 1.0;
+      calcState.rotacion = 0;
+      if ($("calc-archivo-nombre")) $("calc-archivo-nombre").textContent = item._cacheFiles[adjIdx].name || adj.name;
+      if ($("calc-dropzone")) $("calc-dropzone").hidden = true;
+      if ($("calc-procesando")) $("calc-procesando").hidden = true;
+      if ($("calc-raw-details")) {
+        $("calc-raw-details").hidden = !calcState.ultimoTextoPosicional.trim();
+        if ($("calc-raw-text")) $("calc-raw-text").textContent = calcState.ultimoTextoPosicional;
+      }
+      if ($("btn-calc-reanalizar-ia")) $("btn-calc-reanalizar-ia").hidden = calcState.paginasCanvas.length === 0;
+      seleccionarPdfComprobante(compIdxInicial);
+      return;
+    }
+
     if (item._cacheFiles[adjIdx]) {
       await procesarArchivoCalculadora(item._cacheFiles[adjIdx], false);
+      if (compIdxInicial > 0 && compIdxInicial < (calcState.pdfComprobantes || []).length) {
+        seleccionarPdfComprobante(compIdxInicial);
+      }
       return;
     }
 
@@ -11266,6 +11519,9 @@ Reglas estrictas:
       const file = base64AFile(res.base64, res.name || adj.name, res.contentType || adj.contentType);
       item._cacheFiles[adjIdx] = file;
       await procesarArchivoCalculadora(file, false);
+      if (compIdxInicial > 0 && compIdxInicial < (calcState.pdfComprobantes || []).length) {
+        seleccionarPdfComprobante(compIdxInicial);
+      }
     } catch (err) {
       if ($("calc-procesando")) $("calc-procesando").hidden = true;
       aviso("No se pudo descargar el adjunto: " + (err.message || err));
@@ -11324,33 +11580,45 @@ Reglas estrictas:
     const montoBs = netoBs > 0 ? netoBs : totalPdfBs;
     const montoBsTxt = montoBs > 0 ? `${fmtBs(montoBs)} Bs` : "—";
 
+    const docsTxt = etiquetasDocsParaNombreArchivo(calcState.docs).join(" / ") || "—";
+
     return {
       agente: agente || "Cliente",
       nroComp,
       tipoImp,
       fechaComp,
       montoBsTxt,
+      docsTxt,
     };
+  }
+
+  function etiquetaColorEmailHtml(esRechazo) {
+    if (esRechazo) {
+      return `<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#dc2626;color:#ffffff;font-size:11.5px;font-weight:700;letter-spacing:.3px;vertical-align:middle;">✕ RECHAZADO</span>`;
+    }
+    return `<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#16a34a;color:#ffffff;font-size:11.5px;font-weight:700;letter-spacing:.3px;vertical-align:middle;">✓ APROBADO</span>`;
   }
 
   function construirHtmlRespuestaCorreo(modo, mensajeTexto) {
     const esRechazo = modo === "rechazado";
     const d = obtenerDatosResumenComprobanteMail();
     const msgHtml = esc(mensajeTexto || "").replace(/\r?\n/g, "<br>");
+    const badgeHtml = etiquetaColorEmailHtml(esRechazo);
 
     if (esRechazo) {
       const datosMini = [
+        d.docsTxt && d.docsTxt !== "—" ? `Fact/NC: <strong>${esc(d.docsTxt)}</strong>` : "",
         d.tipoImp ? `Tipo: <strong>${esc(d.tipoImp)}</strong>` : "",
         d.fechaComp && d.fechaComp !== "—" ? `Fecha: <strong>${esc(d.fechaComp)}</strong>` : "",
         d.montoBsTxt && d.montoBsTxt !== "—" ? `Monto: <strong>${esc(d.montoBsTxt)}</strong>` : "",
       ].filter(Boolean).join(" &bull; ");
       return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;color:#222;line-height:1.55;font-size:14px;">
-  <h2 style="margin:0 0 14px;color:#c62828;font-size:20px;font-weight:700;">Notificación de Error en Comprobante</h2>
+  <h2 style="margin:0 0 14px;color:#c62828;font-size:20px;font-weight:700;">Notificación de Error en Comprobante &nbsp;${badgeHtml}</h2>
   <p style="margin:0 0 10px;">Estimado <strong>${esc(d.agente)}</strong>,</p>
   <p style="margin:0 0 8px;">Hemos recibido su comprobante de retención Nro. <strong>${esc(d.nroComp)}</strong>.</p>
   <p style="margin:0 0 14px;">Sin embargo, se han detectado inconsistencias que requieren su corrección:</p>
   <div style="background:#f9e2e2;border:1px solid #f2b8b8;border-radius:8px;padding:16px 20px;margin:0 0 16px;color:#8b1e1e;">
-    <p style="margin:0 0 8px;font-weight:700;color:#7f1d1d;">Detalle del error:</p>
+    <p style="margin:0 0 8px;font-weight:700;color:#7f1d1d;">Detalle del error: &nbsp;${badgeHtml}</p>
     <p style="margin:0 0 12px;color:#8b1e1e;">${msgHtml || "Por favor verificar y reenviar el comprobante corregido."}</p>
     ${datosMini ? `<p style="margin:0 0 12px;font-size:12.5px;color:#7f1d1d;opacity:.92;">${datosMini}</p>` : ""}
     <p style="margin:0 0 12px;color:#8b1e1e;">Solicitamos amablemente verificar y reenviar el comprobante corregido (o en mejor estado si fue ilegible).</p>
@@ -11362,12 +11630,13 @@ Reglas estrictas:
     }
 
     return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;color:#222;line-height:1.55;font-size:14px;">
-  <h2 style="margin:0 0 14px;color:#2e7d32;font-size:20px;font-weight:700;">Comprobante de Retención Procesado</h2>
+  <h2 style="margin:0 0 14px;color:#2e7d32;font-size:20px;font-weight:700;">Comprobante de Retención Procesado &nbsp;${badgeHtml}</h2>
   <p style="margin:0 0 10px;">Estimado <strong>${esc(d.agente)}</strong>,</p>
   <p style="margin:0 0 16px;">${msgHtml}</p>
   <div style="background:#e8f5e9;border:1px solid #a5d6a7;border-radius:8px;padding:16px 20px;margin:0 0 16px;">
     <table style="width:100%;border-collapse:collapse;font-size:14px;">
       <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:#1b5e20;width:44%;">N° de Comprobante:</td><td style="padding:5px 0;color:#1b5e20;">${esc(d.nroComp)}</td></tr>
+      ${d.docsTxt && d.docsTxt !== "—" ? `<tr><td style="padding:5px 12px 5px 0;font-weight:700;color:#1b5e20;">Factura(s) / Doc.:</td><td style="padding:5px 0;color:#1b5e20;">${esc(d.docsTxt)}</td></tr>` : ""}
       <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:#1b5e20;">Tipo de Retención:</td><td style="padding:5px 0;color:#1b5e20;">${esc(d.tipoImp)}</td></tr>
       <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:#1b5e20;">Fecha de Retención:</td><td style="padding:5px 0;color:#1b5e20;">${esc(d.fechaComp)}</td></tr>
       <tr><td style="padding:5px 12px 5px 0;font-weight:700;color:#1b5e20;">Monto Total Retenido:</td><td style="padding:5px 0;color:#1b5e20;">${esc(d.montoBsTxt)}</td></tr>
@@ -11393,27 +11662,66 @@ Reglas estrictas:
     const titulo = todosRechazo
       ? `Notificación de Error en Comprobantes (${resultados.length})`
       : (hayRechazo
-        ? `Resultado de Validación de Retenciones (${aprobados.length} procesado${aprobados.length === 1 ? "" : "s"}, ${rechazados.length} rechazado${rechazados.length === 1 ? "" : "s"})`
+        ? `Resultado de Validación de Retenciones (${aprobados.length} aprobado${aprobados.length === 1 ? "" : "s"}, ${rechazados.length} rechazado${rechazados.length === 1 ? "" : "s"})`
         : `Comprobantes de Retención Procesados (${resultados.length})`);
     const colorTit = todosRechazo ? "#c62828" : (hayRechazo ? "#b45309" : "#2e7d32");
     const agente = resultados.find((r) => r.datos?.agente && r.datos.agente !== "Cliente")?.datos?.agente || "Cliente";
+
+    const pillsResumen = [
+      aprobados.length > 0 ? `<span style="display:inline-block;padding:4px 12px;border-radius:999px;background:#16a34a;color:#ffffff;font-size:12px;font-weight:700;margin-right:6px;">✓ ${aprobados.length} APROBADO${aprobados.length === 1 ? "" : "S"}</span>` : "",
+      rechazados.length > 0 ? `<span style="display:inline-block;padding:4px 12px;border-radius:999px;background:#dc2626;color:#ffffff;font-size:12px;font-weight:700;">✕ ${rechazados.length} RECHAZADO${rechazados.length === 1 ? "" : "S"}</span>` : "",
+    ].filter(Boolean).join("");
+
+    const filasTablaHtml = resultados.map((r, i) => {
+      const esRej = r.modo === "rechazado";
+      const d = r.datos || {};
+      return `<tr style="border-bottom:1px solid #e5e7eb;">
+        <td style="padding:7px 8px;color:#4b5563;">${i + 1}</td>
+        <td style="padding:7px 8px;font-weight:700;color:#111827;">${esc(d.nroComp || "—")}</td>
+        <td style="padding:7px 8px;color:#374151;">${esc(d.docsTxt || "—")}</td>
+        <td style="padding:7px 8px;color:#374151;">${esc(d.fechaComp || "—")}</td>
+        <td style="padding:7px 8px;text-align:right;font-weight:700;color:#111827;">${esc(d.montoBsTxt || "—")}</td>
+        <td style="padding:7px 8px;text-align:center;">${etiquetaColorEmailHtml(esRej)}</td>
+      </tr>`;
+    }).join("\n");
+
+    const tablaSeguimientoHtml = `<div style="margin:0 0 16px;border:1px solid #d1d5db;border-radius:8px;overflow:hidden;">
+    <div style="background:#f3f4f6;padding:8px 12px;font-weight:700;font-size:12.5px;color:#1f2937;border-bottom:1px solid #d1d5db;">
+      Resumen de Seguimiento (${resultados.length} comprobantes)
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+      <thead>
+        <tr style="background:#f9fafb;border-bottom:1px solid #e5e7eb;color:#4b5563;text-align:left;">
+          <th style="padding:6px 8px;">#</th>
+          <th style="padding:6px 8px;">N° Comprobante</th>
+          <th style="padding:6px 8px;">Factura / N/C</th>
+          <th style="padding:6px 8px;">Fecha</th>
+          <th style="padding:6px 8px;text-align:right;">Monto Retenido</th>
+          <th style="padding:6px 8px;text-align:center;">Estado</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${filasTablaHtml}
+      </tbody>
+    </table>
+  </div>`;
 
     const tarjetasHtml = resultados.map((r, i) => {
       const esRej = r.modo === "rechazado";
       const bgCard = esRej ? "#f9e2e2" : "#e8f5e9";
       const brdCard = esRej ? "#f2b8b8" : "#a5d6a7";
       const colorLbl = esRej ? "#8b1e1e" : "#1b5e20";
-      const estadoTxt = esRej ? "RECHAZADA" : "PROCESADO";
       const d = r.datos || {};
       const msgHtml = esc(r.mensaje || "").replace(/\r?\n/g, "<br>");
       return `<div style="background:${bgCard};border:1px solid ${brdCard};border-radius:8px;padding:15px 18px;margin:0 0 14px;color:${colorLbl};">
     <div style="font-weight:700;color:${colorLbl};font-size:14px;margin-bottom:8px;">
-      Comprobante ${i + 1} de ${resultados.length} &middot; ${estadoTxt} <span style="font-weight:400;font-size:12px;">(${esc(r.nombreArchivo || "")})</span>
+      Comprobante ${i + 1} de ${resultados.length} &nbsp;${etiquetaColorEmailHtml(esRej)}&nbsp; <span style="font-weight:400;font-size:12px;">(${esc(r.nombreArchivo || "")})</span>
     </div>
     ${esRej ? `<p style="margin:0 0 8px;font-weight:700;color:#7f1d1d;">Detalle del error (Nro. ${esc(d.nroComp || "—")}):</p>
     <p style="margin:0 0 10px;font-size:13.5px;color:#8b1e1e;">${msgHtml || "Por favor verificar y reenviar el comprobante corregido."}</p>
-    <p style="margin:0;font-size:12px;color:#7f1d1d;opacity:.92;">Tipo: <strong>${esc(d.tipoImp || "IVA")}</strong> &bull; Fecha: <strong>${esc(d.fechaComp || "—")}</strong> &bull; Monto: <strong>${esc(d.montoBsTxt || "—")}</strong></p>` : `<table style="width:100%;border-collapse:collapse;font-size:13.5px;">
+    <p style="margin:0;font-size:12px;color:#7f1d1d;opacity:.92;">${d.docsTxt && d.docsTxt !== "—" ? `Fact/NC: <strong>${esc(d.docsTxt)}</strong> &bull; ` : ""}Tipo: <strong>${esc(d.tipoImp || "IVA")}</strong> &bull; Fecha: <strong>${esc(d.fechaComp || "—")}</strong> &bull; Monto: <strong>${esc(d.montoBsTxt || "—")}</strong></p>` : `<table style="width:100%;border-collapse:collapse;font-size:13.5px;">
       <tr><td style="padding:3px 12px 3px 0;font-weight:700;color:${colorLbl};width:44%;">N° de Comprobante:</td><td style="padding:3px 0;color:${colorLbl};">${esc(d.nroComp || "—")}</td></tr>
+      ${d.docsTxt && d.docsTxt !== "—" ? `<tr><td style="padding:3px 12px 3px 0;font-weight:700;color:${colorLbl};">Factura(s) / Doc.:</td><td style="padding:3px 0;color:${colorLbl};">${esc(d.docsTxt)}</td></tr>` : ""}
       <tr><td style="padding:3px 12px 3px 0;font-weight:700;color:${colorLbl};">Tipo de Retención:</td><td style="padding:3px 0;color:${colorLbl};">${esc(d.tipoImp || "IVA")}</td></tr>
       <tr><td style="padding:3px 12px 3px 0;font-weight:700;color:${colorLbl};">Fecha de Retención:</td><td style="padding:3px 0;color:${colorLbl};">${esc(d.fechaComp || "—")}</td></tr>
       <tr><td style="padding:3px 12px 3px 0;font-weight:700;color:${colorLbl};">Monto Total Retenido:</td><td style="padding:3px 0;color:${colorLbl};">${esc(d.montoBsTxt || "—")}</td></tr>
@@ -11424,14 +11732,16 @@ Reglas estrictas:
 
     const intro = todosRechazo
       ? `Estimado <strong>${esc(agente)}</strong>,<br><br>Hemos recibido sus comprobantes de retención. Sin embargo, se han detectado inconsistencias que requieren su corrección:`
-      : `Estimado <strong>${esc(agente)}</strong>, le compartimos el detalle de cada comprobante recibido en este correo:`;
+      : `Estimado <strong>${esc(agente)}</strong>, le compartimos el seguimiento de cada comprobante recibido en este correo:`;
     const cierre = hayRechazo
       ? "Solicitamos amablemente verificar y reenviar el comprobante corregido en este mismo hilo (o en mejor estado si fue ilegible)."
       : "Todos los comprobantes han sido archivados en nuestro sistema. No se requiere ninguna acción adicional de su parte.";
 
     return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:640px;color:#222;line-height:1.55;font-size:14px;">
-  <h2 style="margin:0 0 14px;color:${colorTit};font-size:19px;font-weight:700;">${titulo}</h2>
+  <h2 style="margin:0 0 10px;color:${colorTit};font-size:19px;font-weight:700;">${titulo}</h2>
+  <div style="margin:0 0 14px;">${pillsResumen}</div>
   <p style="margin:0 0 14px;">${intro}</p>
+  ${tablaSeguimientoHtml}
   ${tarjetasHtml}
   <p style="margin:4px 0 14px;">${cierre}</p>
   <p style="margin:0 0 18px;">Saludos cordiales,<br><strong>BEVAL, C.A.</strong></p>
@@ -11461,14 +11771,17 @@ Reglas estrictas:
     const esRechazo = mailState.modalModo === "rechazado";
     const esDescarte = mailState.modalModo === "descartado";
     const adjs = item.adjuntos || [];
-    const curAdjIdx = mailState.activoAdjIdx;
-    const pendientesOtros = obtenerAdjuntosPendientesEnCorreo(item, curAdjIdx);
-    const quedanMasAdj = pendientesOtros.length > 0;
-    const resMapPre = item._resultadosAdj || {};
-    const otrosValidos = adjs
-      .map((_, i) => (i === curAdjIdx ? null : resMapPre[i]))
-      .filter((r) => r && r.modo !== "descartado");
-    const hayRespuestaReal = !esDescarte || otrosValidos.length > 0;
+    const curAdjIdx = mailState.activoAdjIdx || 0;
+    const curCompIdx = calcState.pdfCompIdx || 0;
+    const curSlotKey = claveSlotCorreo(curAdjIdx, curCompIdx);
+    const slots = obtenerSlotsCorreo(item);
+    const curSlotPos = Math.max(0, slots.findIndex((s) => s.slotKey === curSlotKey));
+    const totalSlots = Math.max(1, slots.length);
+    const pendientesOtros = obtenerSlotsPendientesEnCorreo(item, curAdjIdx, curCompIdx);
+    const quedanMasSlots = pendientesOtros.length > 0;
+    const otrosValidos = slots
+      .filter((s) => s.slotKey !== curSlotKey && s.res && s.res.modo !== "descartado")
+      .map((s) => s.res);
     const totalCompsEnviar = otrosValidos.length + (esDescarte ? 0 : 1);
     const d = obtenerDatosResumenComprobanteMail();
 
@@ -11478,27 +11791,28 @@ Reglas estrictas:
       ico.className = `mail-resp-ico ${esDescarte ? "descarte" : (esRechazo ? "rechazo" : "")}`;
     }
     if ($("mail-resp-titulo")) {
-      if (adjs.length > 1) {
-        $("mail-resp-titulo").textContent = esDescarte
-          ? `Descartar Adjunto ${curAdjIdx + 1} de ${adjs.length}`
-          : (esRechazo ? `Rechazar Adjunto ${curAdjIdx + 1} de ${adjs.length}` : `Aprobar Adjunto ${curAdjIdx + 1} de ${adjs.length}`);
+      if (esDescarte) {
+        $("mail-resp-titulo").textContent = totalSlots > 1
+          ? `Descartar Comprobante ${curSlotPos + 1} de ${totalSlots} (Control interno)`
+          : "Descartar Adjunto (Solo control de página)";
+      } else if (totalSlots > 1) {
+        $("mail-resp-titulo").textContent = esRechazo
+          ? `Rechazar Comprobante ${curSlotPos + 1} de ${totalSlots}`
+          : `Aprobar Comprobante ${curSlotPos + 1} de ${totalSlots}`;
       } else {
-        $("mail-resp-titulo").textContent = esDescarte
-          ? "Descartar Adjunto (Sin eliminar el correo)"
-          : (esRechazo ? "Rechazar y Devolver Correo" : "Aprobar y Responder Correo");
+        $("mail-resp-titulo").textContent = esRechazo ? "Rechazar y Devolver Correo" : "Aprobar y Responder Correo";
       }
     }
     if ($("mail-resp-subtitulo")) {
-      if (quedanMasAdj) {
-        $("mail-resp-subtitulo").textContent = esDescarte
-          ? `Se guardará este adjunto en Descartados con tu motivo (sin incluirlo en la respuesta ni eliminar el correo). Pasaremos al adjunto ${pendientesOtros[0] + 1}/${adjs.length}.`
-          : `Queda(n) ${pendientesOtros.length} adjunto(s) por revisar en este correo. Al guardar, pasaremos al adjunto ${pendientesOtros[0] + 1}/${adjs.length} y enviaremos UNA sola respuesta al terminar.`;
-      } else if (esDescarte && otrosValidos.length > 0) {
-        $("mail-resp-subtitulo").textContent = `¡Último adjunto! Este adjunto se guardará en Descartados (excluido de la respuesta) y se enviará la respuesta consolidada con los ${otrosValidos.length} comprobante(s) aprobado(s)/rechazado(s).`;
-      } else if (esDescarte) {
-        $("mail-resp-subtitulo").textContent = "Se guardará en la carpeta Descartados con el motivo indicado. No se enviará correo ni se eliminará este correo de Recibidos.";
-      } else if (adjs.length > 1) {
-        $("mail-resp-subtitulo").textContent = `¡Último adjunto del correo! Al confirmar se enviará la respuesta consolidada con los ${totalCompsEnviar} comprobante(s) válido(s) en este mismo hilo.`;
+      const proxSlotPos = quedanMasSlots ? (slots.findIndex((s) => s.slotKey === pendientesOtros[0].slotKey) + 1) : 0;
+      if (esDescarte) {
+        $("mail-resp-subtitulo").textContent = quedanMasSlots
+          ? `Solo control de la página: se guardará este comprobante en Descartados con tu motivo (sin enviar correo) y pasaremos al comprobante ${proxSlotPos}/${totalSlots}.`
+          : "Solo control de la página: se guardará este archivo en Descartados con tu motivo. No se enviará nada por correo ni se borrará el correo.";
+      } else if (quedanMasSlots) {
+        $("mail-resp-subtitulo").textContent = `Queda(n) ${pendientesOtros.length} comprobante(s) por revisar en este correo. Al guardar, pasaremos al ${proxSlotPos}/${totalSlots} y enviaremos UNA sola respuesta con el seguimiento completo al terminar.`;
+      } else if (totalSlots > 1) {
+        $("mail-resp-subtitulo").textContent = `¡Último comprobante del correo! Al confirmar se enviará la respuesta consolidada con el seguimiento de los ${totalCompsEnviar} comprobante(s) válido(s) en este mismo hilo.`;
       } else {
         $("mail-resp-subtitulo").textContent = esRechazo
           ? "Se enviará la Notificación de Error en Comprobante y se aplicarán RETENCIÓN/Procesado y RETENCIÓN/Rechazada."
@@ -11506,45 +11820,58 @@ Reglas estrictas:
       }
     }
     if ($("mail-resp-dest")) {
-      let resumenMulti = "";
-      if (adjs.length > 1) {
-        const filasPrev = adjs.map((a, i) => {
-          if (i === curAdjIdx) {
-            const lblAct = esDescarte ? "⊘ DESCARTAR" : (esRechazo ? "✕ RECHAZAR" : "✓ APROBAR");
-            return `• <strong>Adj. ${i + 1} (${esc(a.name)}) [ACTUAL]:</strong> ${lblAct}${esDescarte ? " (va a carpeta Descartados)" : ` · Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.montoBsTxt)}`}`;
-          }
-          const r = resMapPre[i];
-          if (r) {
-            const lblR = r.modo === "descartado" ? "⊘ Descartado" : (r.modo === "rechazado" ? "✕ Rechazado" : "✓ Aprobado");
-            return `• Adj. ${i + 1} (${esc(a.name)}): ${lblR}${r.modo === "descartado" ? "" : ` · Comp. <code>${esc(r.datos?.nroComp || "—")}</code> · ${esc(r.datos?.montoBsTxt || "—")}`}`;
-          }
-          return `• Adj. ${i + 1} (${esc(a.name)}): <em>Pendiente de revisar</em>`;
-        }).join("<br>");
-        resumenMulti = `<br><div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--linea-fuerte);font-size:11.5px;">${filasPrev}</div>`;
+      if (esDescarte) {
+        $("mail-resp-dest").innerHTML = `<strong>Comprobante / Archivo:</strong> <code>${esc(d.nroComp !== "—" ? `${d.nroComp} (${adjs[curAdjIdx]?.name || "PDF"})` : (adjs[curAdjIdx]?.name || "Adjunto actual"))}</code><br><strong>Carpeta local:</strong> Descartados (solo archivador y control de la página)<br><strong>Correo / Gmail:</strong> No se enviará ningún mensaje ni se modificará el correo.`;
+      } else {
+        let resumenMulti = "";
+        if (totalSlots > 1) {
+          const filasPrev = slots.map((s, i) => {
+            const labelBase = s.totalCompsAdj > 1
+              ? `Comp. ${i + 1} (${esc(s.compPrevia?.nro_comprobante || `Pág. ${s.compPrevia?.pagina_inicio || s.compIdx + 1}`)})`
+              : `Adj. ${i + 1} (${esc(s.adjName)})`;
+            if (s.slotKey === curSlotKey) {
+              const tagAct = esRechazo
+                ? `<span class="comp-estado-tag err">✕ RECHAZADO</span>`
+                : `<span class="comp-estado-tag ok">✓ APROBADO</span>`;
+              return `• <strong>${labelBase} [ACTUAL]:</strong> ${tagAct} · Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.montoBsTxt)}`;
+            }
+            const r = s.res;
+            if (r) {
+              const tagR = r.modo === "descartado"
+                ? `<span class="comp-estado-tag desc">⊘ DESCARTADO (NO SE ENVÍA)</span>`
+                : (r.modo === "rechazado"
+                  ? `<span class="comp-estado-tag err">✕ RECHAZADO</span>`
+                  : `<span class="comp-estado-tag ok">✓ APROBADO</span>`);
+              return `• ${labelBase}: ${tagR}${r.modo === "descartado" ? "" : ` · Comp. <code>${esc(r.datos?.nroComp || "—")}</code> · ${esc(r.datos?.montoBsTxt || "—")}`}`;
+            }
+            return `• ${labelBase}: <span class="comp-estado-tag pend">PENDIENTE</span>`;
+          }).join("<br>");
+          resumenMulti = `<br><div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--linea-fuerte);font-size:11.5px;max-height:140px;overflow-y:auto;line-height:1.7;">${filasPrev}</div>`;
+        }
+        const hayAprobAlFinal = !esRechazo || otrosValidos.some((x) => x.modo !== "rechazado");
+        const hayRechAlFinal = esRechazo || otrosValidos.some((x) => x.modo === "rechazado");
+        const etqsHtml = quedanMasSlots
+          ? `<span class="comp-estado-tag pend">Se aplicarán al terminar todos los comprobantes</span>`
+          : [
+              `<span class="comp-estado-tag proc">RETENCIÓN/Procesado</span>`,
+              hayAprobAlFinal ? `<span class="comp-estado-tag ok">RETENCIÓN/Aprobada</span>` : "",
+              hayRechAlFinal ? `<span class="comp-estado-tag err">RETENCIÓN/Rechazada</span>` : "",
+            ].filter(Boolean).join(" ");
+        const txtTarjeta = `Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.tipoImp)} · ${esc(d.fechaComp)} · <strong>${esc(d.montoBsTxt)}</strong>`;
+        $("mail-resp-dest").innerHTML = `<strong>Para:</strong> ${esc(item.from)}<br><strong>Asunto:</strong> Re: ${esc(item.subject)}<br><strong>Tarjeta actual:</strong> ${txtTarjeta}<br><strong>Etiquetas Gmail:</strong> ${etqsHtml}${resumenMulti}`;
       }
-      const etqs = quedanMasAdj
-        ? "Se aplicarán al terminar todos los adjuntos"
-        : (!hayRespuestaReal
-          ? "Sin cambios de etiqueta ni envío (solo archivado en Descartados)"
-          : ((esRechazo || otrosValidos.some((x) => x.modo === "rechazado"))
-            ? "RETENCIÓN/Procesado + RETENCIÓN/Rechazada"
-            : "RETENCIÓN/Aprobada + RETENCIÓN/Procesado"));
-      const txtTarjeta = esDescarte
-        ? `<code>${esc(adjs[curAdjIdx]?.name || "Adjunto actual")}</code> &rarr; carpeta <strong>Descartados</strong>`
-        : `Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.tipoImp)} · ${esc(d.fechaComp)} · <strong>${esc(d.montoBsTxt)}</strong>`;
-      $("mail-resp-dest").innerHTML = `<strong>Para:</strong> ${esc(item.from)}<br><strong>Asunto:</strong> Re: ${esc(item.subject)}<br><strong>${esDescarte ? "Destino" : "Tarjeta actual"}:</strong> ${txtTarjeta}<br><strong>Etiquetas Gmail:</strong> ${esc(etqs)}${resumenMulti}`;
     }
     const btnConf = $("btn-mail-resp-confirmar");
     if (btnConf) {
       btnConf.disabled = false;
-      btnConf.className = `btn ${esDescarte && (quedanMasAdj || !hayRespuestaReal) ? "calc-btn-descartar" : (esRechazo ? "calc-btn-rechazar" : "calc-btn-aprobar")}`;
-      if (quedanMasAdj) {
-        const icoB = esDescarte ? "⊘" : (esRechazo ? "✕" : "✓");
-        btnConf.textContent = `${icoB} Guardar Adj. ${curAdjIdx + 1}/${adjs.length} y seguir al ${pendientesOtros[0] + 1}/${adjs.length}`;
-      } else if (esDescarte && otrosValidos.length > 0) {
-        btnConf.textContent = `✓ Guardar Descarte y Enviar (${otrosValidos.length} comprobante${otrosValidos.length === 1 ? "" : "s"})`;
-      } else if (esDescarte) {
-        btnConf.textContent = "⊘ Guardar Descarte y Pasar";
+      btnConf.className = `btn ${esDescarte ? "calc-btn-descartar" : (esRechazo ? "calc-btn-rechazar" : "calc-btn-aprobar")}`;
+      const proxSlotPos = quedanMasSlots ? (slots.findIndex((s) => s.slotKey === pendientesOtros[0].slotKey) + 1) : 0;
+      if (esDescarte) {
+        btnConf.textContent = quedanMasSlots
+          ? `⊘ Guardar Descarte (${curSlotPos + 1}/${totalSlots}) y seguir`
+          : "⊘ Guardar Descarte en Página";
+      } else if (quedanMasSlots) {
+        btnConf.textContent = `${esRechazo ? "✕" : "✓"} Guardar Comp. ${curSlotPos + 1}/${totalSlots} y seguir al ${proxSlotPos}/${totalSlots}`;
       } else if (totalCompsEnviar > 1) {
         btnConf.textContent = `✓ Confirmar y Enviar (${totalCompsEnviar} comprobantes)`;
       } else {
@@ -11554,10 +11881,10 @@ Reglas estrictas:
 
     const chkRow = $("mail-resp-enviar-chk")?.closest("label");
     const chkSpan = chkRow?.querySelector("span");
-    if (chkRow) chkRow.hidden = (!quedanMasAdj && !hayRespuestaReal) || (quedanMasAdj && esDescarte);
-    if (chkSpan) {
-      chkSpan.textContent = quedanMasAdj
-        ? `Enviar respuesta de inmediato sin esperar a los ${pendientesOtros.length} adjunto(s) restante(s)`
+    if (chkRow) chkRow.hidden = esDescarte;
+    if (!esDescarte && chkSpan) {
+      chkSpan.textContent = quedanMasSlots
+        ? `Enviar respuesta de inmediato sin esperar a los ${pendientesOtros.length} comprobante(s) restante(s)`
         : "Enviar respuesta por correo al remitente (en el mismo hilo) y marcar como leído";
     }
 
@@ -11568,7 +11895,7 @@ Reglas estrictas:
 
     const ta = $("mail-resp-texto");
     if (ta) {
-      const prevGuardado = item._resultadosAdj?.[curAdjIdx]?.mensaje;
+      const prevGuardado = item._resultadosSlots?.[curSlotKey]?.mensaje;
       if (prevGuardado) {
         ta.value = prevGuardado;
       } else if (esDescarte) {
@@ -11583,7 +11910,7 @@ Reglas estrictas:
       }
     }
     if ($("mail-resp-enviar-chk")) {
-      $("mail-resp-enviar-chk").checked = quedanMasAdj ? false : hayRespuestaReal;
+      $("mail-resp-enviar-chk").checked = esDescarte ? false : (quedanMasSlots ? false : true);
     }
 
     renderNotasRapidasChipsModal();
@@ -11726,7 +12053,7 @@ Reglas estrictas:
   $("btn-mail-enviar-parcial")?.addEventListener("click", async () => {
     const item = mailState.items[mailState.activoIdx];
     if (!item) return;
-    const todosRes = (item.adjuntos || []).map((_, i) => item._resultadosAdj?.[i]).filter(Boolean);
+    const todosRes = obtenerSlotsCorreo(item).map((s) => s.res).filter(Boolean);
     const resultadosRespuesta = todosRes.filter((r) => r.modo !== "descartado");
     if (resultadosRespuesta.length === 0) {
       aviso("Guarda primero al menos una aprobación o rechazo antes de enviar.");
@@ -11805,7 +12132,9 @@ Reglas estrictas:
   $("mail-resp-texto")?.addEventListener("input", () => renderNotasRapidasChipsModal());
 
   async function enviarRespuestaConsolidadaCorreo(item, todosRes, resultadosRespuesta, enviarCorreo = true) {
-    const estadoFinal = resultadosRespuesta.some((r) => r.modo === "rechazado") ? "rechazado" : "aprobado";
+    const cantAprob = resultadosRespuesta.filter((r) => r.modo !== "rechazado").length;
+    const cantRech = resultadosRespuesta.filter((r) => r.modo === "rechazado").length;
+    const estadoFinal = (cantAprob > 0 && cantRech > 0) ? "mixto" : (cantRech > 0 ? "rechazado" : "aprobado");
     const textoPlanoFinal = resultadosRespuesta.length > 1
       ? resultadosRespuesta.map((r, i) => `Comprobante ${i + 1} (${r.datos?.nroComp || r.nombreArchivo}) - ${r.modo.toUpperCase()}: ${r.mensaje}`).join("\n\n")
       : (resultadosRespuesta[0]?.mensaje || "");
@@ -11816,11 +12145,18 @@ Reglas estrictas:
       threadId: item.threadId,
       messageId: item.messageId,
       estado: estadoFinal,
+      tieneAprobados: cantAprob > 0,
+      tieneRechazados: cantRech > 0,
       mensaje: textoPlanoFinal,
       htmlBody,
       enviarCorreo,
     });
     item.estado = estadoFinal;
+    item._conteoRes = {
+      aprobados: cantAprob,
+      rechazados: cantRech,
+      descartados: todosRes.length - resultadosRespuesta.length,
+    };
     item.isUnread = false;
     cerrarModalRespuestaCorreo();
     actualizarBadgeCorreoCalc();
@@ -11830,9 +12166,11 @@ Reglas estrictas:
     const cantDesc = todosRes.length - resultadosRespuesta.length;
     const notaDesc = cantDesc > 0 ? ` · ${cantDesc} descartado(s) guardado(s)` : "";
     aviso(
-      estadoFinal === "aprobado"
-        ? `✓ Correo aprobado${enviarCorreo ? ` y respondido (${resultadosRespuesta.length} comp.)` : ""}${notaDesc} (${item.subject})`
-        : `✕ Correo respondido con rechazo (${resultadosRespuesta.length} comp.)${notaDesc} (${item.subject})`
+      estadoFinal === "mixto"
+        ? `✓✕ Correo respondido (${cantAprob} aprob., ${cantRech} rech.)${notaDesc} (${item.subject})`
+        : (estadoFinal === "aprobado"
+          ? `✓ Correo aprobado${enviarCorreo ? ` y respondido (${resultadosRespuesta.length} comp.)` : ""}${notaDesc} (${item.subject})`
+          : `✕ Correo respondido con rechazo (${resultadosRespuesta.length} comp.)${notaDesc} (${item.subject})`)
     );
     if ($("chk-calc-auto-archivar")?.checked) {
       archivarResultadosCorreo(todosRes, item).catch((e) => console.warn("Auto-archivar:", e));
@@ -11848,62 +12186,112 @@ Reglas estrictas:
     const item = mailState.items[mailState.activoIdx];
     if (!item) return;
     const adjs = item.adjuntos || [];
-    const curAdjIdx = mailState.activoAdjIdx;
+    const curAdjIdx = mailState.activoAdjIdx || 0;
+    const curCompIdx = calcState.pdfCompIdx || 0;
+    const curSlotKey = claveSlotCorreo(curAdjIdx, curCompIdx);
+    const slots = obtenerSlotsCorreo(item);
+    const curSlotPos = Math.max(0, slots.findIndex((s) => s.slotKey === curSlotKey));
+    const totalSlots = Math.max(1, slots.length);
     const mensaje = ($("mail-resp-texto")?.value || "").trim();
-    const pendientesOtros = obtenerAdjuntosPendientesEnCorreo(item, curAdjIdx);
-    const quedanMasAdj = pendientesOtros.length > 0;
-    const forzarEnvioInmediato = Boolean($("mail-resp-enviar-chk")?.checked);
-    const enviarCorreo = quedanMasAdj ? forzarEnvioInmediato : forzarEnvioInmediato;
+    const pendientesOtros = obtenerSlotsPendientesEnCorreo(item, curAdjIdx, curCompIdx);
+    const quedanMasSlots = pendientesOtros.length > 0;
+    const esModoDescarte = mailState.modalModo === "descartado";
+    const forzarEnvioInmediato = esModoDescarte ? false : Boolean($("mail-resp-enviar-chk")?.checked);
+    const enviarCorreo = quedanMasSlots ? forzarEnvioInmediato : forzarEnvioInmediato;
 
-    if ((quedanMasAdj || enviarCorreo) && !mensaje) {
+    if ((quedanMasSlots || enviarCorreo) && !mensaje) {
       aviso("Escribe o selecciona un mensaje antes de continuar.");
       return;
     }
 
-    // Guardar decisión y captura exacta de ESTE adjunto (para archivar cada uno con su propio comprobante/descarte y motivo)
-    if (!item._resultadosAdj) item._resultadosAdj = {};
-    const snapActual = snapshotDatosParaArchivar(mailState.modalModo, mensaje);
-    item._resultadosAdj[curAdjIdx] = {
+    // Guardar decisión y captura exacta de ESTE comprobante/adjunto
+    if (!item._resultadosSlots) item._resultadosSlots = {};
+    const resActual = {
+      slotKey: curSlotKey,
       adjIdx: curAdjIdx,
+      compIdx: curCompIdx,
       nombreArchivo: adjs[curAdjIdx]?.name || `Comprobante_${curAdjIdx + 1}`,
       modo: mailState.modalModo,
       mensaje,
       datos: obtenerDatosResumenComprobanteMail(),
-      snap: snapActual,
+      snap: snapshotDatosParaArchivar(mailState.modalModo, mensaje),
+      uiState: capturarUiStateComprobanteActual(),
       fileObj: item._cacheFiles?.[curAdjIdx] || calcState.ultimoArchivo || null,
     };
+    item._resultadosSlots[curSlotKey] = resActual;
 
-    // Si aún quedan adjuntos pendientes y NO pidió envío inmediato, pasar al siguiente adjunto
-    if (quedanMasAdj && !forzarEnvioInmediato) {
+    const avanzarASlot = (proxSlot, msgAviso) => {
+      aviso(msgAviso);
+      if (proxSlot.adjIdx === curAdjIdx && (calcState.pdfComprobantes || []).length > 1) {
+        seleccionarPdfComprobante(proxSlot.compIdx);
+      } else {
+        abrirCorreoEnCalculadora(mailState.activoIdx, proxSlot.adjIdx, proxSlot.compIdx);
+      }
+    };
+
+    // El descarte es 100% control local de la página: NUNCA envía correo ni toca Gmail
+    if (esModoDescarte) {
       cerrarModalRespuestaCorreo();
-      renderBarraCorreoActivo();
-      const proxAdj = pendientesOtros[0];
-      const etiModo = mailState.modalModo === "descartado" ? "Descarte guardado" : `Adjunto ${curAdjIdx + 1}/${adjs.length} guardado`;
-      aviso(`✓ ${etiModo} (${curAdjIdx + 1}/${adjs.length}) · Cargando adjunto ${proxAdj + 1}/${adjs.length}...`);
-      abrirCorreoEnCalculadora(mailState.activoIdx, proxAdj);
+      if ($("chk-calc-auto-archivar")?.checked) {
+        archivarResultadosCorreo([resActual], item).catch((e) => console.warn("Auto-archivar descarte:", e));
+      }
+      const validosPendEnvio = obtenerSlotsCorreo(item).map((s) => s.res).filter((r) => r && r.modo !== "descartado");
+      if (quedanMasSlots) {
+        renderPdfComprobantesBar();
+        renderBarraCorreoActivo();
+        const prox = pendientesOtros[0];
+        const proxPos = slots.findIndex((s) => s.slotKey === prox.slotKey) + 1;
+        avanzarASlot(prox, `⊘ Descarte guardado en página (${curSlotPos + 1}/${totalSlots}) · Cargando ${proxPos}/${totalSlots}...`);
+      } else if (validosPendEnvio.length > 0) {
+        actualizarBadgeCorreoCalc();
+        renderPdfComprobantesBar();
+        renderBarraCorreoActivo();
+        renderListaCorreosCalc();
+        aviso(`⊘ Descarte guardado solo en página · Tienes ${validosPendEnvio.length} respuesta(s) lista(s) en "✉ Enviar ahora (${validosPendEnvio.length})".`);
+      } else {
+        item.estado = "descartado";
+        actualizarBadgeCorreoCalc();
+        renderPdfComprobantesBar();
+        renderBarraCorreoActivo();
+        renderListaCorreosCalc();
+        aviso(`⊘ Descarte guardado solo en página (${item.subject})`);
+        const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && !mailState.descartados.has(x.threadId) && x.isUnread && x.estado !== "descartado" && (x.adjuntos || []).length > 0);
+        if (sigPend >= 0) {
+          abrirCorreoEnCalculadora(sigPend, 0, 0);
+        }
+      }
       return;
     }
 
-    // Todos los adjuntos revisados O usuario activó envío inmediato: consolidar lo revisado
-    const todosRes = adjs.length > 0
-      ? adjs.map((_, i) => item._resultadosAdj[i]).filter(Boolean)
-      : [item._resultadosAdj[curAdjIdx]];
+    // Si aún quedan comprobantes/adjuntos pendientes y NO pidió envío inmediato, pasar al siguiente uno a uno
+    if (quedanMasSlots && !forzarEnvioInmediato) {
+      cerrarModalRespuestaCorreo();
+      renderPdfComprobantesBar();
+      renderBarraCorreoActivo();
+      const prox = pendientesOtros[0];
+      const proxPos = slots.findIndex((s) => s.slotKey === prox.slotKey) + 1;
+      avanzarASlot(prox, `✓ Comprobante ${curSlotPos + 1}/${totalSlots} (${resActual.datos?.nroComp || "—"}) guardado · Cargando ${proxPos}/${totalSlots}...`);
+      return;
+    }
+
+    // Todos los comprobantes revisados O usuario activó envío inmediato: consolidar seguimiento completo
+    const todosRes = obtenerSlotsCorreo(item).map((s) => s.res).filter(Boolean);
     const resultadosRespuesta = todosRes.filter((r) => r.modo !== "descartado");
 
-    // Si TODOS los adjuntos revisados fueron descartados: NO responder correo ni eliminar de Recibidos; solo archivar en Descartados
     if (resultadosRespuesta.length === 0) {
       item.estado = "descartado";
       cerrarModalRespuestaCorreo();
       actualizarBadgeCorreoCalc();
+      renderPdfComprobantesBar();
       renderBarraCorreoActivo();
       renderListaCorreosCalc();
       if ($("chk-calc-auto-archivar")?.checked) {
         archivarResultadosCorreo(todosRes, item).catch((e) => console.warn("Auto-archivar descarte:", e));
       }
-      aviso(`⊘ ${todosRes.length} adjunto(s) archivado(s) en Descartados sin eliminar el correo (${item.subject})`);
+      aviso(`⊘ ${todosRes.length} comprobante(s) archivado(s) en Descartados sin eliminar el correo (${item.subject})`);
       const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && !mailState.descartados.has(x.threadId) && x.isUnread && x.estado !== "descartado" && (x.adjuntos || []).length > 0);
       if (sigPend >= 0) {
-        abrirCorreoEnCalculadora(sigPend, 0);
+        abrirCorreoEnCalculadora(sigPend, 0, 0);
       }
       return;
     }
@@ -11913,6 +12301,7 @@ Reglas estrictas:
     if (btn) { btn.disabled = true; btn.textContent = "Enviando..."; }
     try {
       await enviarRespuestaConsolidadaCorreo(item, todosRes, resultadosRespuesta, enviarCorreo);
+      renderPdfComprobantesBar();
     } catch (err) {
       aviso("Error al responder correo: " + (err.message || err));
       if (btn) {
@@ -12255,9 +12644,9 @@ Reglas estrictas:
   async function archivarResultadosCorreo(todosRes, item) {
     if (!Array.isArray(todosRes) || todosRes.length === 0) return;
     let countOk = 0;
-    for (let i = 0; i < todosRes.length; i++) {
-      const r = todosRes[i];
-      if (!r) continue;
+    const pendientes = todosRes.filter((r) => r && !r._archivado);
+    for (let i = 0; i < pendientes.length; i++) {
+      const r = pendientes[i];
       const cat = r.modo === "rechazado" ? "Rechazados" : (r.modo === "descartado" ? "Descartados" : "Procesados");
       const snap = r.snap || snapshotDatosParaArchivar(r.modo, r.mensaje || "");
       if (r.mensaje && !snap.motivo) snap.motivo = r.mensaje;
@@ -12265,11 +12654,12 @@ Reglas estrictas:
       const fileObj = r.fileObj || item?._cacheFiles?.[r.adjIdx] || calcState.ultimoArchivo;
       const ok = await archivarRegistroEnCarpeta(cat, snap, fileObj ? [fileObj] : [], {
         silenciosoSiSinCarpeta: true,
-        sinAviso: todosRes.length > 1,
+        sinAviso: pendientes.length > 1,
       });
+      r._archivado = true;
       if (ok) countOk++;
     }
-    if (todosRes.length > 1 && countOk > 0) {
+    if (pendientes.length > 1 && countOk > 0) {
       aviso(`✓ ${countOk} comprobantes del correo archivados en sus carpetas correspondientes`);
     }
   }
@@ -12316,10 +12706,29 @@ Reglas estrictas:
 
   async function archivarComprobanteActual(opts = {}) {
     const categoria = opts.categoria || $("calc-arch-destino")?.value || "Procesados";
-    const snap = snapshotDatosParaArchivar(categoria === "Rechazados" ? "rechazado" : "aprobado");
+    const modoArch = categoria === "Rechazados" ? "rechazado" : (categoria === "Descartados" ? "descartado" : "aprobado");
+    const snap = snapshotDatosParaArchivar(modoArch);
     const itemMail = mailState.items?.[mailState.activoIdx];
     const fileObj = itemMail?._cacheFiles?.[mailState.activoAdjIdx] || calcState.ultimoArchivo || null;
-    return archivarRegistroEnCarpeta(categoria, snap, fileObj ? [fileObj] : [], opts);
+    const ok = await archivarRegistroEnCarpeta(categoria, snap, fileObj ? [fileObj] : [], opts);
+    if ((calcState.pdfComprobantes || []).length > 1) {
+      const curCompIdx = calcState.pdfCompIdx || 0;
+      if (!calcState.pdfCompEstados) calcState.pdfCompEstados = {};
+      calcState.pdfCompEstados[curCompIdx] = {
+        modo: modoArch,
+        datos: { nroComp: snap.nroComp },
+        uiState: capturarUiStateComprobanteActual(),
+      };
+      renderPdfComprobantesBar();
+      if (mailState.activoIdx < 0) {
+        const sigLocal = (calcState.pdfComprobantes || []).findIndex((_, i) => i > curCompIdx && !calcState.pdfCompEstados[i]);
+        const prevLocal = sigLocal >= 0 ? sigLocal : (calcState.pdfComprobantes || []).findIndex((_, i) => i !== curCompIdx && !calcState.pdfCompEstados[i]);
+        if (prevLocal >= 0) {
+          seleccionarPdfComprobante(prevLocal);
+        }
+      }
+    }
+    return ok;
   }
 
   $("btn-calc-archivador-toggle")?.addEventListener("click", () => {

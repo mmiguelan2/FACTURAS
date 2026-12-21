@@ -2913,6 +2913,8 @@ body.es-vendedor .solo-admin {
 }
 .calc-mail-badge.aprobado { background: var(--ok-suave); color: var(--ok); border-color: rgba(22, 163, 74, .3); }
 .calc-mail-badge.rechazado { background: rgba(220, 38, 38, .1); color: #dc2626; border-color: rgba(220, 38, 38, .3); }
+.calc-mail-badge.mixto { background: rgba(245, 158, 11, .14); color: #b45309; border-color: rgba(245, 158, 11, .4); }
+.calc-mail-badge.descartado { background: rgba(100, 116, 139, .14); color: #475569; border-color: rgba(100, 116, 139, .38); }
 .calc-mail-badge.pendiente { background: rgba(245, 158, 11, .12); color: #b45309; border-color: rgba(245, 158, 11, .35); }
 
 /* Barra del correo activo sobre el visor */
@@ -3460,8 +3462,53 @@ body.es-vendedor .solo-admin {
   border: 1px solid var(--linea-fuerte);
   background: var(--sup-2); color: var(--tx);
   font-size: 12px; font-weight: 700; cursor: pointer;
+  transition: transform .12s ease, box-shadow .12s ease;
 }
 .btn-pdf-comp:hover { border-color: var(--lima-honda); background: var(--lima-50); }
 .btn-pdf-comp.activo {
   background: var(--tinta); color: var(--lima); border-color: var(--tinta);
+}
+.btn-pdf-comp.ok {
+  background: var(--ok-suave); color: var(--ok); border-color: rgba(22, 163, 74, .45);
+}
+.btn-pdf-comp.err {
+  background: rgba(220, 38, 38, .12); color: #dc2626; border-color: rgba(220, 38, 38, .45);
+}
+.btn-pdf-comp.desc {
+  background: rgba(100, 116, 139, .14); color: #475569; border-color: rgba(100, 116, 139, .45);
+}
+.btn-pdf-comp.activo.ok,
+.btn-pdf-comp.activo.err,
+.btn-pdf-comp.activo.desc {
+  box-shadow: 0 0 0 2.5px var(--tinta);
+  transform: translateY(-1px);
+}
+.btn-pdf-comp.activo.ok {
+  background: var(--ok-suave); color: var(--ok); border-color: rgba(22, 163, 74, .7);
+}
+.btn-pdf-comp.activo.err {
+  background: rgba(220, 38, 38, .15); color: #dc2626; border-color: rgba(220, 38, 38, .7);
+}
+.btn-pdf-comp.activo.desc {
+  background: rgba(100, 116, 139, .18); color: #334155; border-color: rgba(100, 116, 139, .7);
+}
+.comp-estado-tag {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 8px; border-radius: 999px;
+  font-size: 10px; font-weight: 800; letter-spacing: .03em; line-height: 1.3;
+  white-space: nowrap;
+}
+.comp-estado-tag.ok { background: #16a34a; color: #ffffff; }
+.comp-estado-tag.err { background: #dc2626; color: #ffffff; }
+.comp-estado-tag.desc { background: #64748b; color: #ffffff; }
+.comp-estado-tag.pend {
+  background: rgba(245, 158, 11, .2); color: #b45309;
+  border: 1px solid rgba(245, 158, 11, .45);
+}
+.btn-pdf-comp.activo .comp-estado-tag.pend {
+  background: rgba(250, 204, 21, .22); color: var(--lima);
+  border-color: rgba(250, 204, 21, .5);
+}
+.comp-estado-tag.proc {
+  background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7;
 }
