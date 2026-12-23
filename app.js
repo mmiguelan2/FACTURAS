@@ -7950,6 +7950,21 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     } catch { return GEMINI_MODEL_DEFAULT; }
   }
 
+  const MESES_ES_NUM_CALC = {
+    enero: "01", ene: "01",
+    febrero: "02", feb: "02",
+    marzo: "03", mar: "03",
+    abril: "04", abr: "04",
+    mayo: "05", may: "05",
+    junio: "06", jun: "06",
+    julio: "07", jul: "07",
+    agosto: "08", ago: "08",
+    septiembre: "09", setiembre: "09", sep: "09", set: "09",
+    octubre: "10", oct: "10",
+    noviembre: "11", nov: "11",
+    diciembre: "12", dic: "12",
+  };
+
   function normPeriodoFiscalCalc(v) {
     const raw = String(v || "").trim();
     if (!raw) return "";
@@ -7957,6 +7972,15 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     if (mYm) return `${mYm[1]}${mYm[2]}`;
     const mMy = raw.match(/^(0[1-9]|1[0-2])[-\/\s]?(20\d{2})$/);
     if (mMy) return `${mMy[2]}${mMy[1]}`;
+    const lower = raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const mYear = lower.match(/\b(202\d)\b/);
+    if (mYear) {
+      for (const [mesTxt, mesNum] of Object.entries(MESES_ES_NUM_CALC)) {
+        if (new RegExp(`\\b${mesTxt}\\b`).test(lower)) {
+          return `${mYear[1]}${mesNum}`;
+        }
+      }
+    }
     return raw.replace(/\D/g, "").slice(0, 8);
   }
 
@@ -9662,15 +9686,19 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     }
 
     const mPer = txt.match(/(?:4\.\s*)?PERIODO\s+FISCAL\s*[:#-]?\s*((?:20\d{2}[-\/]?(?:0[1-9]|1[0-2]))|(?:(?:0[1-9]|1[0-2])[-\/]?20\d{2}))/i);
-    const mPerAnoMes = txt.match(/A[ÑN]O\s*:\s*(20\d{2})\s*MES\s*:\s*(0?[1-9]|1[0-2])\b/i);
+    const mPerAnoMes = txt.match(/A[ÑN]O\s*:\s*(20\d{2})\s*MES\s*:\s*(0?[1-9]|1[0-2]|[A-ZÁÉÍÓÚ]{3,12})\b/i);
     if (mPer) {
       res.periodo_fiscal = normPeriodoFiscalCalc(mPer[1]);
     } else if (mPerAnoMes) {
-      res.periodo_fiscal = `${mPerAnoMes[1]}${mPerAnoMes[2].padStart(2, "0")}`;
+      const mesRaw = mPerAnoMes[2].trim();
+      res.periodo_fiscal = /^\d+$/.test(mesRaw)
+        ? `${mPerAnoMes[1]}${mesRaw.padStart(2, "0")}`
+        : normPeriodoFiscalCalc(`${mPerAnoMes[1]} ${mesRaw}`);
     }
 
     const mFechaExpl = txt.match(/(?:1\.\s*FECHA|FECHA\s+DE\s+EMISI[OÓ]N|FECHA\s+COMPROBANTE)\s*[:#-]?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{4})/i)
-      || txt.match(/FECHA\s+DE\s+EMISI[OÓ]N[\s\S]{0,45}?\b(0?[1-9]|[12]\d|3[01])\s+(0?[1-9]|1[0-2])\s+(202\d)\b/i);
+      || txt.match(/FECHA\s+DE\s+EMISI[OÓ]N[\s\S]{0,45}?\b(0?[1-9]|[12]\d|3[01])\s+(0?[1-9]|1[0-2])\s+(202\d)\b/i)
+      || (lineas.slice(0, 8).join("\n").match(/\bFECHA\s*:\s*(\d{1,2}[/-]\d{1,2}[/-]\d{4})\b/i));
     if (mFechaExpl) {
       res.fecha_comprobante = mFechaExpl[3]
         ? `${mFechaExpl[3]}-${String(mFechaExpl[2]).padStart(2, "0")}-${String(mFechaExpl[1]).padStart(2, "0")}`
@@ -9719,9 +9747,9 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     for (let i = 0; i < lineas.length; i++) {
       const ln = lineas[i];
       if (/AGENTE\s+DE\s+RETENCI[OÓ]N/i.test(ln) && !/DIRECCI[OÓ]N/i.test(ln)) {
-        const mInline = ln.match(/RAZ[OÓ]N\s+SOCIAL\s*:\s*(.+)$/i);
+        const mInline = ln.match(/RAZ[OÓ]N\s+SOCIAL(?:\s+DEL\s+AGENTE\s+DE\s+RETENCI[OÓ]N)?\s*:\s*(.+)$/i);
         if (mInline && mInline[1].trim().length > 3) {
-          res.agente_nombre = mInline[1].replace(/\bR\.?I\.?F\.?.*$/i, "").trim();
+          res.agente_nombre = mInline[1].replace(/\s*\|.*$/, "").replace(/\bR\.?I\.?F\.?.*$/i, "").trim();
           break;
         }
         const sig = lineas[i + 1] || "";
@@ -9952,7 +9980,9 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     if (!s) return "";
     const mGuion = s.match(/\b(\d{2}-\d{2}-\d{3,4})\b/);
     if (mGuion) return mGuion[1];
-    const mCli = s.match(/cliente\s*[:#-]?\s*(\d{7})\b/i) || s.match(/retenci[oó]n\s+iva\s*[-:]?\s*(\d{7})\b/i);
+    const mCli = s.match(/cliente\s*[:#-]?\s*(\d{7})\b/i)
+      || s.match(/fact\s*#?\s*\d+[\s.,;-]*cliente\s*[:#-]?\s*(\d{7})\b/i)
+      || s.match(/retenci[oó]n\s+iva\s*[-:]?\s*(\d{7})\b/i);
     if (mCli) {
       const d = mCli[1];
       return `${d.slice(0, 2)}-${d.slice(2, 4)}-${d.slice(4)}`;
@@ -10413,6 +10443,22 @@ Reglas estrictas:
       if (b.length >= 2 && b[0] === 0x42 && b[1] === 0x4d) {
         return { formato: "image", mime: "image/bmp" };
       }
+      // PK.. OpenXML ZIP (.xlsx, .xls OpenXML, .ods, .docx)
+      if (b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04) {
+        const probeSlice = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
+        const probeAscii = new TextDecoder("latin1").decode(probeSlice);
+        if (/\.docx$/i.test(nombreLower) || tipoLower.includes("wordprocessingml") || (probeAscii.includes("word/") && !probeAscii.includes("xl/"))) {
+          return { formato: "docx", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
+        }
+        return { formato: "excel", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
+      }
+      // OLE2 Compound Document (.xls o .doc clásico)
+      if (b.length >= 4 && b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0) {
+        if (/\.doc$/i.test(nombreLower) || (tipoLower.includes("msword") && !/\.xls/i.test(nombreLower))) {
+          return { formato: "doc_legacy", mime: "application/msword" };
+        }
+        return { formato: "excel", mime: "application/vnd.ms-excel" };
+      }
     } catch {}
     if (tipoLower === "application/pdf" || nombreLower.endsWith(".pdf")) {
       return { formato: "pdf", mime: "application/pdf" };
@@ -10420,7 +10466,286 @@ Reglas estrictas:
     if (tipoLower.startsWith("image/") || /\.(png|jpe?g|jfif|webp|bmp|gif)$/i.test(nombreLower)) {
       return { formato: "image", mime: tipoLower.startsWith("image/") ? tipoLower : "image/jpeg" };
     }
+    if (/\.(xlsx?|xlsm|ods|csv)$/i.test(nombreLower) || tipoLower.includes("excel") || tipoLower.includes("spreadsheet")) {
+      return { formato: "excel", mime: "application/vnd.ms-excel" };
+    }
+    if (/\.docx$/i.test(nombreLower) || tipoLower.includes("wordprocessingml")) {
+      return { formato: "docx", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
+    }
     return { formato: "otro", mime: tipoLower || "application/octet-stream" };
+  }
+
+  async function extraerMediaYTextoDeOpenXmlZip(buf) {
+    const imagenes = [];
+    let textoWord = "";
+    try {
+      const u8 = new Uint8Array(buf);
+      if (u8.length < 22 || u8[0] !== 0x50 || u8[1] !== 0x4b) return { imagenes, textoWord };
+      const dv = new DataView(buf);
+      let eocd = -1;
+      const minPos = Math.max(0, u8.length - 65557);
+      for (let i = u8.length - 22; i >= minPos; i--) {
+        if (dv.getUint32(i, true) === 0x06054b50) {
+          eocd = i;
+          break;
+        }
+      }
+      if (eocd < 0) return { imagenes, textoWord };
+      const totalEntries = dv.getUint16(eocd + 10, true);
+      let pos = dv.getUint32(eocd + 16, true);
+      const decUtf8 = new TextDecoder("utf-8");
+
+      for (let e = 0; e < totalEntries && pos + 46 <= u8.length; e++) {
+        if (dv.getUint32(pos, true) !== 0x02014b50) break;
+        const method = dv.getUint16(pos + 10, true);
+        const compSize = dv.getUint32(pos + 20, true);
+        const nameLen = dv.getUint16(pos + 28, true);
+        const extraLen = dv.getUint16(pos + 30, true);
+        const commentLen = dv.getUint16(pos + 32, true);
+        const localOff = dv.getUint32(pos + 42, true);
+        const entryName = decUtf8.decode(u8.subarray(pos + 46, pos + 46 + nameLen));
+        pos += 46 + nameLen + extraLen + commentLen;
+
+        const esMediaImg = /^(?:xl|word)\/media\/.+\.(?:png|jpe?g|jfif|webp|bmp|gif)$/i.test(entryName);
+        const esDocXml = /^word\/document\.xml$/i.test(entryName);
+        if (!esMediaImg && !esDocXml) continue;
+        if (localOff + 30 > u8.length || dv.getUint32(localOff, true) !== 0x04034b50) continue;
+
+        const lfNameLen = dv.getUint16(localOff + 26, true);
+        const lfExtraLen = dv.getUint16(localOff + 28, true);
+        const dataStart = localOff + 30 + lfNameLen + lfExtraLen;
+        if (dataStart + compSize > u8.length) continue;
+        const compSlice = u8.subarray(dataStart, dataStart + compSize);
+
+        let rawBytes = null;
+        if (method === 0) {
+          rawBytes = compSlice;
+        } else if (method === 8 && typeof DecompressionStream !== "undefined") {
+          const ds = new DecompressionStream("deflate-raw");
+          const stream = new Blob([compSlice]).stream().pipeThrough(ds);
+          rawBytes = new Uint8Array(await new Response(stream).arrayBuffer());
+        }
+        if (!rawBytes) continue;
+
+        if (esDocXml) {
+          const xmlStr = decUtf8.decode(rawBytes);
+          textoWord = xmlStr
+            .replace(/<\/w:tc>/gi, " | ")
+            .replace(/<\/w:(?:p|tr)>/gi, "\n")
+            .replace(/<[^>]+>/g, "")
+            .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+            .split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+        } else if (esMediaImg && rawBytes.length >= 1200) {
+          const ext = entryName.split(".").pop().toLowerCase();
+          const mime = ext === "png" ? "image/png" : (ext === "webp" ? "image/webp" : (ext === "gif" ? "image/gif" : "image/jpeg"));
+          const url = URL.createObjectURL(new Blob([rawBytes], { type: mime }));
+          try {
+            const img = await new Promise((res, rej) => {
+              const im = new Image();
+              im.onload = () => res(im);
+              im.onerror = rej;
+              im.src = url;
+            });
+            imagenes.push({ name: entryName.split("/").pop(), img });
+          } catch {}
+          URL.revokeObjectURL(url);
+        }
+      }
+    } catch (errZip) {
+      console.warn("Aviso inspeccionando media OpenXML:", errZip);
+    }
+    return { imagenes, textoWord };
+  }
+
+  function formatearCeldaExcelTextoCalc(val) {
+    if (val === null || val === undefined) return "";
+    if (typeof val === "number" && isFinite(val)) {
+      if (Number.isInteger(val)) return String(val);
+      if (Math.abs(val) > 0 && Math.abs(val) < 1) {
+        return fmtBs(Math.round(val * 10000) / 10000);
+      }
+      return fmtBs(Math.round(val * 100) / 100);
+    }
+    return String(val).replace(/\s+/g, " ").trim();
+  }
+
+  function renderizarDocumentoTextoEImagenesACanvas(lineasTexto, imagenesEmbebidas, subtituloOrigen) {
+    const W = 1750;
+    const pad = 48;
+    const lineH = 29;
+    const maxLineas = Math.min(85, lineasTexto.length);
+    let imgTotalH = 0;
+    const imgsEsc = (imagenesEmbebidas || []).map((it) => {
+      const sc = Math.min(1.2, 620 / Math.max(it.img.width, 1), 360 / Math.max(it.img.height, 1));
+      const dw = Math.round(it.img.width * sc);
+      const dh = Math.round(it.img.height * sc);
+      return { name: it.name, img: it.img, dw, dh };
+    });
+    if (imgsEsc.length > 0) {
+      imgTotalH = 68 + Math.max(...imgsEsc.map((x) => x.dh)) + 30;
+    }
+    const H = Math.max(920, pad * 2 + 74 + maxLineas * lineH + imgTotalH);
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, W, H);
+
+    // Encabezado visual del documento renderizado
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(24, 20, W - 48, 52);
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.strokeRect(24, 20, W - 48, 52);
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 20px sans-serif";
+    ctx.fillText(subtituloOrigen || "Vista previa de Comprobante (Hoja de Cálculo)", 42, 53);
+
+    let y = 104;
+    for (let i = 0; i < maxLineas; i++) {
+      const ln = lineasTexto[i];
+      const esCabTabla = /FECHA.*FACTURA|BASE\s+IMPONIBLE|IMPUESTO.*RETENIDO/i.test(ln);
+      const esTotales = /\bTOTALES\b|\bTOTAL\s+A\s+PAGAR\b/i.test(ln);
+      if (esCabTabla || esTotales) {
+        ctx.fillStyle = esCabTabla ? "#eef2ff" : "#f1f5f9";
+        ctx.fillRect(32, y - 20, W - 64, lineH - 1);
+        ctx.font = "bold 17px monospace";
+        ctx.fillStyle = "#0f172a";
+      } else {
+        ctx.font = "16.5px monospace";
+        ctx.fillStyle = "#1e293b";
+      }
+      ctx.fillText(ln.slice(0, 148), pad, y);
+      y += lineH;
+    }
+
+    if (imgsEsc.length > 0) {
+      y += 18;
+      ctx.strokeStyle = "#94a3b8";
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pad, y);
+      ctx.lineTo(W - pad, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      y += 28;
+      ctx.fillStyle = "#334155";
+      ctx.font = "bold 17px sans-serif";
+      ctx.fillText("Sello / Firma incrustada en el archivo:", pad, y);
+      y += 16;
+      let xImg = pad;
+      for (const im of imgsEsc) {
+        if (xImg + im.dw > W - pad) break;
+        ctx.strokeStyle = "#e2e8f0";
+        ctx.strokeRect(xImg - 4, y - 4, im.dw + 8, im.dh + 8);
+        ctx.drawImage(im.img, xImg, y, im.dw, im.dh);
+        xImg += im.dw + 28;
+      }
+    }
+    return c;
+  }
+
+  function extraerDatosDesdeMatrizExcelCalc(filasRaw) {
+    const lineasTexto = filasRaw.map((row) => row.map(formatearCeldaExcelTextoCalc).filter(Boolean).join(" | ")).filter(Boolean);
+    const base = extraerDatosLocalComprobante(lineasTexto.join("\n"), lineasTexto);
+
+    // Mapear tabla exactamente por encabezados de columna del Excel (evita confundir N° Control sin guion con Nota de Crédito)
+    let headerIdx = -1;
+    let mapCol = {};
+    for (let r = 0; r < filasRaw.length; r++) {
+      const cells = filasRaw[r].map((c) => normalizarTexto(String(c ?? "")).toLowerCase());
+      const tieneFact = cells.some((x) => x.includes("factura") || x.includes("documento"));
+      const tieneBaseORet = cells.some((x) => x.includes("base") || x.includes("retenido") || x.includes("retencion"));
+      if (tieneFact && tieneBaseORet) {
+        headerIdx = r;
+        cells.forEach((txtC, cIdx) => {
+          if (!txtC) return;
+          if (mapCol.fecha === undefined && /\bfecha\b/.test(txtC)) mapCol.fecha = cIdx;
+          if (mapCol.nc === undefined && (txtC.includes("credito") && (txtC.includes("nota") || txtC.includes("n/c") || txtC.includes("nro") || txtC.includes("n°") || txtC.includes("no")))) mapCol.nc = cIdx;
+          else if (mapCol.afectada === undefined && txtC.includes("afectad")) mapCol.afectada = cIdx;
+          else if (mapCol.control === undefined && txtC.includes("control")) mapCol.control = cIdx;
+          else if (mapCol.nd === undefined && txtC.includes("debito") && txtC.includes("nota")) mapCol.nd = cIdx;
+          else if (mapCol.trans === undefined && txtC.includes("trans")) mapCol.trans = cIdx;
+          else if (mapCol.factura === undefined && (txtC.includes("factura") || txtC.includes("documento"))) mapCol.factura = cIdx;
+          if (mapCol.total === undefined && txtC.includes("total") && !txtC.includes("reten")) mapCol.total = cIdx;
+          if (mapCol.base === undefined && (txtC.includes("base") || txtC.includes("imponible") || txtC.includes("gravad"))) mapCol.base = cIdx;
+          if (mapCol.alic === undefined && txtC.includes("alic")) mapCol.alic = cIdx;
+          if (mapCol.iva === undefined && (txtC.includes("impuesto") || txtC.includes("causado") || (txtC.includes("iva") && !txtC.includes("reten") && !txtC.includes("sin") && !txtC.includes("incluy")))) mapCol.iva = cIdx;
+          if (mapCol.ret === undefined && txtC.includes("reten")) mapCol.ret = cIdx;
+        });
+        break;
+      }
+    }
+
+    if (headerIdx >= 0 && mapCol.ret !== undefined) {
+      const docsExcel = [];
+      for (let r = headerIdx + 1; r < filasRaw.length; r++) {
+        const row = filasRaw[r];
+        const rowJoin = row.map((x) => String(x ?? "").trim()).join(" ");
+        if (!rowJoin) continue;
+        if (/\bTOTALES\b|\bTOTAL\s+A\s+PAGAR\b|\bTOTAL\s+GENERAL\b/i.test(rowJoin)) {
+          const valTotRet = parseMontoFlex(row[mapCol.ret]);
+          if (Math.abs(valTotRet) > 0) base.total_retenido_pdf_bs = Math.round(Math.abs(valTotRet) * 100) / 100;
+          break;
+        }
+        const retVal = Math.round(Math.abs(parseMontoFlex(row[mapCol.ret])) * 100) / 100;
+        if (!(retVal > 0)) continue;
+
+        let rawFecha = mapCol.fecha !== undefined ? row[mapCol.fecha] : "";
+        let fechaIso = "";
+        if (typeof rawFecha === "number" && rawFecha > 35000 && rawFecha < 60000 && window.XLSX?.SSF) {
+          const dt = window.XLSX.SSF.parse_date_code(rawFecha);
+          if (dt && dt.y >= 2020) {
+            fechaIso = `${dt.y}-${String(dt.m).padStart(2, "0")}-${String(dt.d).padStart(2, "0")}`;
+          }
+        } else {
+          fechaIso = parseFechaIso(String(rawFecha || ""));
+        }
+
+        const limpiarIdDoc = (v) => {
+          if (v === null || v === undefined) return "";
+          const s = typeof v === "number" && Number.isInteger(v) ? String(v) : String(v).trim();
+          return (!s || s === "-" || s === "0") ? "" : s.replace(/\.0+$/, "");
+        };
+        const numFac = mapCol.factura !== undefined ? limpiarIdDoc(row[mapCol.factura]) : "";
+        const numNc = mapCol.nc !== undefined ? limpiarIdDoc(row[mapCol.nc]) : "";
+        const numAfec = mapCol.afectada !== undefined ? limpiarIdDoc(row[mapCol.afectada]) : "";
+        const transStr = mapCol.trans !== undefined ? String(row[mapCol.trans] || "") : "";
+        const esNc = Boolean(numNc) || /\b03\b|N\/C|NOTA\s+DE\s+CR/i.test(transStr) || parseMontoFlex(row[mapCol.ret]) < 0;
+
+        const baseVal = mapCol.base !== undefined ? Math.round(Math.abs(parseMontoFlex(row[mapCol.base])) * 100) / 100 : 0;
+        const totVal = mapCol.total !== undefined ? Math.round(Math.abs(parseMontoFlex(row[mapCol.total])) * 100) / 100 : 0;
+        const ivaVal = mapCol.iva !== undefined ? Math.round(Math.abs(parseMontoFlex(row[mapCol.iva])) * 100) / 100 : 0;
+        let alicVal = mapCol.alic !== undefined ? Math.abs(parseMontoFlex(row[mapCol.alic])) : 16;
+        if (alicVal > 0 && alicVal < 1) alicVal = Math.round(alicVal * 10000) / 100;
+        if (!(alicVal > 0)) alicVal = 16;
+
+        let pctRet = porcentajePorDefectoImpuesto(base.tipo_impuesto);
+        if (base.tipo_impuesto === "IVA" && ivaVal > 0) {
+          const rPct = Math.round((retVal / ivaVal) * 100);
+          if (rPct === 75 || rPct === 100) pctRet = rPct;
+        } else if (baseVal > 0 && base.tipo_impuesto !== "IVA") {
+          pctRet = Math.round((retVal / baseVal) * 10000) / 100;
+        }
+
+        docsExcel.push({
+          tipo_doc: esNc ? "NC" : "FACTURA",
+          numero_factura: esNc ? (numAfec || numFac) : (numFac || numAfec),
+          numero_nc: esNc ? (numNc || (!numAfec ? numFac : "")) : "",
+          fecha_emision: fechaIso,
+          monto_total_bs: totVal,
+          base_bs: baseVal,
+          alicuota_iva: alicVal,
+          iva_causado_bs: ivaVal,
+          porcentaje: pctRet,
+          retenido_bs: retVal,
+        });
+      }
+      if (docsExcel.length > 0) {
+        base.documentos = docsExcel;
+      }
+    }
+    return { datosExcel: base, lineasTexto };
   }
 
   async function procesarArchivoCalculadora(file, forzarSoloIA = false) {
@@ -10440,10 +10765,14 @@ Reglas estrictas:
     const detFmt = await detectarFormatoRealArchivoCalc(file);
     const esPdf = detFmt.formato === "pdf";
     const esImagen = detFmt.formato === "image";
+    const esExcel = detFmt.formato === "excel";
+    const esDocx = detFmt.formato === "docx";
     const paginasCanvas = [];
     const paginasLineas = [];
     let lineasPos = [];
     let textoExtraido = "";
+    let datosExcelEstructurado = null;
+    let tieneImagenSelloOffice = false;
 
     try {
       if (esPdf && window.pdfjsLib) {
@@ -10468,6 +10797,90 @@ Reglas estrictas:
           paginasCanvas.push(c);
         }
         textoExtraido = lineasPos.join("\n");
+      } else if (esExcel && window.XLSX) {
+        const buf = await file.arrayBuffer();
+        const zipMedia = await extraerMediaYTextoDeOpenXmlZip(buf);
+        tieneImagenSelloOffice = zipMedia.imagenes.length > 0;
+        const wb = window.XLSX.read(buf, { type: "array", cellNF: true, cellDates: false });
+        const todasFilasVisibles = [];
+
+        (wb.SheetNames || []).forEach((sName, sIdx) => {
+          if (wb.Workbook?.Sheets?.[sIdx]?.Hidden) return;
+          const ws = wb.Sheets[sName];
+          if (!ws || !ws["!ref"]) return;
+          const range = window.XLSX.utils.decode_range(ws["!ref"]);
+          const rowsMeta = ws["!rows"] || [];
+          const filasHoja = [];
+          const maxR = Math.min(range.e.r, range.s.r + 250);
+          const maxC = Math.min(range.e.c, range.s.c + 30);
+
+          for (let r = range.s.r; r <= maxR; r++) {
+            const rm = rowsMeta[r];
+            // Saltar filas ocultas o colapsadas (<3pt de alto, ej. plantillas reutilizadas con N° viejo oculto)
+            if (rm && (rm.hidden || (typeof rm.hpt === "number" && rm.hpt < 3) || (typeof rm.hpx === "number" && rm.hpx < 4))) {
+              continue;
+            }
+            const fila = [];
+            let tieneValor = false;
+            for (let cIdx = range.s.c; cIdx <= maxC; cIdx++) {
+              const addr = window.XLSX.utils.encode_cell({ r, c: cIdx });
+              const cell = ws[addr];
+              if (!cell || cell.v === undefined || cell.v === null || String(cell.v).trim() === "") {
+                fila.push("");
+                continue;
+              }
+              const wStr = cell.w !== undefined ? String(cell.w).trim() : "";
+              const usarW = typeof cell.v === "number" && /\d{1,2}[/-]\d{1,2}[/-]\d{2,4}/.test(wStr);
+              const val = usarW ? wStr : cell.v;
+              fila.push(val);
+              tieneValor = true;
+            }
+            if (tieneValor) filasHoja.push(fila);
+          }
+
+          if (filasHoja.length > 0) {
+            todasFilasVisibles.push(...filasHoja);
+            const { datosExcel, lineasTexto } = extraerDatosDesdeMatrizExcelCalc(filasHoja);
+            if (!datosExcelEstructurado || (datosExcel.documentos?.length > 0 && !(datosExcelEstructurado.documentos?.length > 0))) {
+              datosExcelEstructurado = datosExcel;
+            }
+            paginasLineas.push(lineasTexto);
+            lineasPos.push(...lineasTexto);
+            const canvasHoja = renderizarDocumentoTextoEImagenesACanvas(
+              lineasTexto,
+              sIdx === 0 ? zipMedia.imagenes : [],
+              `Excel: ${file.name || "Comprobante.xls"} · ${sName}`
+            );
+            paginasCanvas.push(canvasHoja);
+          }
+        });
+        textoExtraido = lineasPos.join("\n");
+      } else if (esDocx) {
+        const buf = await file.arrayBuffer();
+        const zipMedia = await extraerMediaYTextoDeOpenXmlZip(buf);
+        tieneImagenSelloOffice = zipMedia.imagenes.length > 0;
+        if (zipMedia.textoWord) {
+          lineasPos = zipMedia.textoWord.split(/\r?\n/).filter(Boolean);
+          textoExtraido = lineasPos.join("\n");
+        }
+        if (zipMedia.imagenes.length > 0 && lineasPos.length < 3) {
+          // Word con foto pegada del comprobante: usar cada imagen directamente a resolución completa
+          for (const im of zipMedia.imagenes) {
+            const c = document.createElement("canvas");
+            c.width = im.img.width;
+            c.height = im.img.height;
+            c.getContext("2d").drawImage(im.img, 0, 0);
+            paginasCanvas.push(c);
+          }
+        } else if (lineasPos.length > 0 || zipMedia.imagenes.length > 0) {
+          paginasCanvas.push(
+            renderizarDocumentoTextoEImagenesACanvas(
+              lineasPos,
+              zipMedia.imagenes,
+              `Word: ${file.name || "Comprobante.docx"}`
+            )
+          );
+        }
       } else if (esImagen) {
         const blobImg = (file.type && file.type.startsWith("image/")) ? file : new Blob([await file.arrayBuffer()], { type: detFmt.mime });
         const imgUrl = URL.createObjectURL(blobImg);
@@ -10509,7 +10922,23 @@ Reglas estrictas:
         }
       }
 
-      // Si no se resolvió con Gemini y no hay texto digital (foto JPG o PDF escaneado), correr OCR Tesseract como respaldo
+      // Si viene de Excel estructurado y la IA no corrió (o devolvió 0 filas), usar extracción exacta de celdas Excel
+      if (esExcel && datosExcelEstructurado && (!datosFinales || !(datosFinales.documentos?.length > 0))) {
+        const selloIa = datosFinales?.tiene_sello;
+        const detSelloIa = datosFinales?.detalle_sello;
+        datosFinales = {
+          ...datosExcelEstructurado,
+          ...(selloIa !== undefined ? { tiene_sello: selloIa, detalle_sello: detSelloIa } : {}),
+        };
+        if (datosFinales.tiene_sello === undefined && !tieneImagenSelloOffice) {
+          datosFinales.tiene_sello = false;
+          datosFinales.detalle_sello = "Archivo Excel sin imagen de sello incrustada.";
+        }
+        listaCompsIa = [datosFinales];
+        if (!etiquetaMotor.startsWith("✦ IA")) {
+          etiquetaMotor = "Lector Excel Directo";
+        }
+      }
       if (!datosFinales && textoExtraido.trim().length < 25 && paginasCanvas.length > 0 && window.Tesseract) {
         for (let idx = 0; idx < paginasCanvas.length; idx++) {
           if ($("calc-procesando-titulo")) $("calc-procesando-titulo").textContent = "Leyendo imagen con OCR local...";
