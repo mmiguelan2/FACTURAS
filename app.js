@@ -7845,7 +7845,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
   // =========================================================================
   const STORAGE_KEY_TASAS_BCV = "beval_tasas_bcv_cache_v1";
   const STORAGE_KEY_GEMINI_API = "beval_gemini_api_key_v1";
-  const STORAGE_KEY_GEMINI_MODEL = "beval_gemini_model_v1";
+  const STORAGE_KEY_GEMINI_MODEL = "beval_gemini_model_v2";
 
   const calcState = {
     iniciado: false,
@@ -7873,6 +7873,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     pdfCompIdx: 0,
     pdfCompEstados: {},
     motorEtiqueta: "",
+    noComprobanteMotivo: "",
   };
 
   function parseMontoFlex(val) {
@@ -7932,7 +7933,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
   const GEMINI_MODELOS_FALLBACK = [
     "gemini-3-flash-preview",
     "gemini-2.5-pro",
-    "gemini-3.5-flash",
+    "gemini-flash-latest",
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
   ];
@@ -9210,6 +9211,22 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     if (!auditBox || !auditLista) return;
 
     if (docsConDatos.length === 0) {
+      if (calcState.noComprobanteMotivo || (calcState.paginasCanvas && calcState.paginasCanvas.length > 0)) {
+        const itemMailAct = mailState.items?.[mailState.activoIdx];
+        const adjsMail = itemMailAct?.adjuntos || [];
+        const sigAdjIdx = adjsMail.length > 1 ? ((mailState.activoAdjIdx + 1) % adjsMail.length) : -1;
+        const btnSigAdj = sigAdjIdx >= 0 && sigAdjIdx !== mailState.activoAdjIdx
+          ? ` <button type="button" class="btn-audit-fix" data-jump-mail-adj="${sigAdjIdx}">Ver adjunto ${sigAdjIdx + 1}/${adjsMail.length} &rarr;</button>`
+          : "";
+        const btnReleer = obtenerGeminiKey()
+          ? ` <button type="button" class="btn-audit-fix" data-audit-releer-ia="1">↻ Re-leer con IA</button>`
+          : "";
+        auditBox.className = "calc-audit-box alerta";
+        if (auditTit) auditTit.textContent = calcState.noComprobanteMotivo ? "Adjunto no es un Comprobante de Retención" : "No se detectó tabla de retención legible";
+        if (auditBadge) auditBadge.textContent = calcState.noComprobanteMotivo ? "No es retención" : "Revisar imagen";
+        auditLista.innerHTML = `<li class="item-warn"><strong>${esc(calcState.noComprobanteMotivo || "La imagen está muy borrosa o no contiene una tabla de retención estándar.")}</strong>${btnSigAdj}${btnReleer}</li>`;
+        return;
+      }
       auditBox.className = "calc-audit-box neutro";
       if (auditTit) auditTit.textContent = "Auditoría de Comprobante y Fechas";
       if (auditBadge) auditBadge.textContent = "Esperando datos";
@@ -9596,12 +9613,12 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         x: Number(it.transform[4]) || 0,
         y: Number(it.transform[5]) || 0,
       }));
-    limpios.sort((a, b) => (Math.abs(b.y - a.y) > 4.2 ? b.y - a.y : a.x - b.x));
+    limpios.sort((a, b) => (Math.abs(b.y - a.y) > 6.2 ? b.y - a.y : a.x - b.x));
 
     const filas = [];
     for (const item of limpios) {
       const ultima = filas[filas.length - 1];
-      if (ultima && Math.abs(ultima.y - item.y) <= 4.2) {
+      if (ultima && Math.abs(ultima.y - item.y) <= 6.2) {
         ultima.items.push(item);
       } else {
         filas.push({ y: item.y, items: [item] });
@@ -9652,9 +9669,12 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       res.periodo_fiscal = `${mPerAnoMes[1]}${mPerAnoMes[2].padStart(2, "0")}`;
     }
 
-    const mFechaExpl = txt.match(/(?:1\.\s*FECHA|FECHA\s+DE\s+EMISI[OÓ]N|FECHA\s+COMPROBANTE)\s*[:#-]?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{4})/i);
+    const mFechaExpl = txt.match(/(?:1\.\s*FECHA|FECHA\s+DE\s+EMISI[OÓ]N|FECHA\s+COMPROBANTE)\s*[:#-]?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{4})/i)
+      || txt.match(/FECHA\s+DE\s+EMISI[OÓ]N[\s\S]{0,45}?\b(0?[1-9]|[12]\d|3[01])\s+(0?[1-9]|1[0-2])\s+(202\d)\b/i);
     if (mFechaExpl) {
-      res.fecha_comprobante = parseFechaIso(mFechaExpl[1]);
+      res.fecha_comprobante = mFechaExpl[3]
+        ? `${mFechaExpl[3]}-${String(mFechaExpl[2]).padStart(2, "0")}-${String(mFechaExpl[1]).padStart(2, "0")}`
+        : parseFechaIso(mFechaExpl[1]);
     }
 
     // Buscar par (Fecha + Nro Comprobante) en líneas posicionales (típico Municipal y formatos SENIAT en cajas)
@@ -9889,20 +9909,55 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     const rot90 = rot === 90 || rot === 270;
     const origW = rot90 ? srcCanvas.height : srcCanvas.width;
     const origH = rot90 ? srcCanvas.width : srcCanvas.height;
-    const maxDim = (calcState.paginasCanvas?.length || 1) > 2 ? 1900 : 2400;
-    const escala = Math.min(1, maxDim / Math.max(origW, origH, 1));
+    const maxOrig = Math.max(origW, origH, 1);
+    const maxDim = (calcState.paginasCanvas?.length || 1) > 2 ? 2000 : 2500;
+    // Si es una foto pequeña de WhatsApp/correo (<1600px), ampliar suavemente a 1850px para mejorar lectura de dígitos pequeños
+    const minDim = maxOrig < 1600 ? 1850 : maxOrig;
+    const targetDim = Math.min(maxDim, Math.max(maxOrig, minDim));
+    const escala = targetDim / maxOrig;
     const w = Math.max(1, Math.round(origW * escala));
     const h = Math.max(1, Math.round(origH * escala));
     const tmp = document.createElement("canvas");
     tmp.width = w;
     tmp.height = h;
     const ctx = tmp.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, w, h);
+    if (maxOrig < 1500) {
+      ctx.filter = "contrast(1.09)";
+    }
     ctx.translate(w / 2, h / 2);
     ctx.rotate((rot * Math.PI) / 180);
     ctx.drawImage(srcCanvas, (-srcCanvas.width * escala) / 2, (-srcCanvas.height * escala) / 2, srcCanvas.width * escala, srcCanvas.height * escala);
+    ctx.filter = "none";
     return tmp.toDataURL("image/jpeg", 0.94).split(",")[1];
+  }
+
+  function obtenerContextoCorreoActivoParaIA() {
+    if (mailState.activoIdx < 0 || !mailState.items?.[mailState.activoIdx]) return "";
+    const it = mailState.items[mailState.activoIdx];
+    const adj = it.adjuntos?.[mailState.activoAdjIdx];
+    return [
+      it.subject ? `Asunto del correo: ${it.subject}` : "",
+      it.from ? `Remitente: ${it.from}` : "",
+      adj?.name ? `Nombre del archivo adjunto: ${adj.name}` : "",
+      it.snippet ? `Extracto del correo: ${it.snippet.slice(0, 220)}` : "",
+    ].filter(Boolean).join("\n");
+  }
+
+  function extraerCodigoClienteDesdeAsuntoCorreo(subject) {
+    const s = String(subject || "");
+    if (!s) return "";
+    const mGuion = s.match(/\b(\d{2}-\d{2}-\d{3,4})\b/);
+    if (mGuion) return mGuion[1];
+    const mCli = s.match(/cliente\s*[:#-]?\s*(\d{7})\b/i) || s.match(/retenci[oó]n\s+iva\s*[-:]?\s*(\d{7})\b/i);
+    if (mCli) {
+      const d = mCli[1];
+      return `${d.slice(0, 2)}-${d.slice(2, 4)}-${d.slice(4)}`;
+    }
+    return "";
   }
 
   function nComprobantesPdfTexto(n) {
@@ -9928,6 +9983,8 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
     const todosComprobantes = [];
     let ultimoModeloUsado = modeloPrincipal;
+    let motivoNoComprobanteGlobal = "";
+    const ctxCorreo = obtenerContextoCorreoActivoParaIA();
 
     for (let bIdx = 0; bIdx < batches.length; bIdx++) {
       const batch = batches[bIdx];
@@ -9943,6 +10000,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       const prompt = `Eres un auditor fiscal experto en Venezuela y en el ERP Softland para la empresa BEVAL (RIF J-31159221-0).
 Analiza TODAS las imágenes entregadas (corresponden a las páginas ${pagDesde} a ${pagHasta} de un total de ${totalPags} página(s)) y devuelve EXCLUSIVAMENTE un JSON válido con esta estructura exacta:
 {
+  "no_es_comprobante_motivo": "vacío '' si hay al menos un comprobante de retención fiscal; si NINGUNA página es comprobante de retención fiscal, explica brevemente qué es (ej: 'Comprobante de Transferencia Bancaria / Pago Móvil', 'Recibo de Cobro interno Beval', 'Relación interna de Retención Beval (hoja resumen del vendedor, revisa la foto adjunta del comprobante del cliente)', o 'Imagen borrosa / ilegible')",
   "comprobantes": [
     {
       "pagina_inicio": numero_entero_de_pagina_donde_inicia_este_comprobante,
@@ -9979,7 +10037,8 @@ Analiza TODAS las imágenes entregadas (corresponden a las páginas ${pagDesde} 
 }
 Reglas estrictas:
 - MULTI-COMPROBANTE Y MULTI-PÁGINA: si el archivo trae VARIOS comprobantes de retención distintos (diferentes N° Comprobante en distintas páginas), devuélvelos TODOS como objetos separados dentro de "comprobantes". Si un mismo comprobante continúa en varias páginas, mantén sus documentos agrupados en ese comprobante.
-- IGNORAR PÁGINAS QUE NO SON COMPROBANTES: si una página es un comprobante de transferencia bancaria (BBVA, Banesco, Mercantil, pago a proveedores, nota de entrega, factura comercial sin tabla de retención), NO la incluyas como comprobante ni inventes filas de retención a partir de ella.
+- IGNORAR PÁGINAS QUE NO SON COMPROBANTES FISCALES DEL CLIENTE: si una página es un comprobante de transferencia bancaria (BFC, BBVA, Banesco, Mercantil, BNC, pago móvil), un "RECIBO DE COBRO" con logo Beval, una hoja resumen "beval RELACIÓN DE RETENCIÓN" generada por la app de vendedores, una nota de entrega o factura comercial sin tabla de retención, NO la incluyas en "comprobantes" e indícalo en "no_es_comprobante_motivo".
+- FORMATOS VARIADOS DE COMPROBANTES EN FOTOS Y ESCANEOS (CamScanner / WhatsApp / Bloques verticales): lee tanto tablas horizontales clásicas como comprobantes con bloques verticales ("DATOS DEL DOCUMENTO: FECHA EMISION / NRO. DOCUMENTO / NRO. CONTROL" a la izquierda y "DATOS DE MONTOS: MONTO GRAVADO BASE IMPONIBLE / IVA CAUSADO / IVA RETENIDO" a la derecha) o fechas separadas en 3 casillas (DD | MM | AAAA).
 - PÁGINAS DE LADO O VOLTEADAS: lee con total precisión incluso si la página está girada 90°, 180° o 270°, e indica en "rotacion_sugerida" los grados en sentido horario (0, 90, 180 o 270) necesarios para enderezarla verticalmente y leerla normal.
 - Extrae TODAS las filas de la tabla de cada comprobante (aunque sean 10, 20 o más facturas/notas de crédito). No incluyas la fila de Totales como documento.
 - PRECISIÓN DÍGITO A DÍGITO EN NÚMEROS DE FACTURA Y N/C:
@@ -9997,6 +10056,9 @@ Reglas estrictas:
 - Convierte todos los montos con formato venezolano (1.234,56) a número JSON estándar (1234.56).`;
 
       parts.push({ text: prompt });
+      if (ctxCorreo) {
+        parts.push({ text: `Contexto referencial del correo donde llegó el archivo (ÚSALO SOLO para desempatar dígitos borrosos si coinciden visualmente con la imagen; JAMÁS inventes números ni montos que no estén impresos en el documento):\n${ctxCorreo}` });
+      }
       if (textoAuxiliar && textoAuxiliar.trim()) {
         parts.push({ text: `Texto digital extraído como apoyo:\n${textoAuxiliar.slice(0, 14000)}` });
       }
@@ -10011,9 +10073,15 @@ Reglas estrictas:
 
       let ultimoError = null;
       let resBatch = null;
-      for (const modelo of candidatos) {
+      // Dar 1 reintento con pausa corta al modelo principal si recibe 429/503 antes de bajar a modelos secundarios
+      const planIntentos = [candidatos[0], candidatos[0], ...candidatos.slice(1)];
+      for (let mTry = 0; mTry < planIntentos.length; mTry++) {
+        const modelo = planIntentos[mTry];
+        if (mTry === 1) {
+          await new Promise((r) => setTimeout(r, 1600));
+        }
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 28000);
+        const timer = setTimeout(() => ctrl.abort(), 32000);
         try {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent?key=${encodeURIComponent(apiKey)}`;
           const resp = await fetch(url, {
@@ -10032,8 +10100,13 @@ Reglas estrictas:
           if (!resp.ok) {
             const errTxt = await resp.text().catch(() => "");
             ultimoError = new Error(`${modelo} HTTP ${resp.status}: ${errTxt.slice(0, 140)}`);
-            if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+            const esKeyInvalida = resp.status === 401 || resp.status === 403 || /API_KEY_INVALID|API key not valid/i.test(errTxt);
+            if (esKeyInvalida) {
               throw ultimoError;
+            }
+            // Si el modelo no existe (404) o dio 400 en el primer intento, saltar directo al siguiente modelo distinto sin repetir el mismo
+            if (mTry === 0 && (resp.status === 404 || resp.status === 400)) {
+              mTry = 1;
             }
             continue;
           }
@@ -10047,7 +10120,8 @@ Reglas estrictas:
         } catch (err) {
           clearTimeout(timer);
           ultimoError = err;
-          if (String(err?.message || "").includes("HTTP 400") || String(err?.message || "").includes("HTTP 401") || String(err?.message || "").includes("HTTP 403")) {
+          const msgE = String(err?.message || "");
+          if (msgE.includes("HTTP 401") || msgE.includes("HTTP 403") || /API_KEY_INVALID|API key not valid/i.test(msgE)) {
             throw err;
           }
         }
@@ -10056,6 +10130,9 @@ Reglas estrictas:
         throw ultimoError || new Error("Ningún modelo de Gemini respondió.");
       }
 
+      if (resBatch.no_es_comprobante_motivo && !motivoNoComprobanteGlobal) {
+        motivoNoComprobanteGlobal = String(resBatch.no_es_comprobante_motivo).trim();
+      }
       const listaB = Array.isArray(resBatch.comprobantes)
         ? resBatch.comprobantes
         : (resBatch.documentos || resBatch.nro_comprobante ? [resBatch] : []);
@@ -10088,15 +10165,17 @@ Reglas estrictas:
 
     if (todosComprobantes.length === 0) {
       return {
-        datos: { tipo_impuesto: "IVA", nro_comprobante: "", documentos: [] },
+        datos: { tipo_impuesto: "IVA", nro_comprobante: "", documentos: [], no_es_comprobante_motivo: motivoNoComprobanteGlobal },
         comprobantes: [],
         modeloUsado: ultimoModeloUsado,
+        noComprobanteMotivo: motivoNoComprobanteGlobal,
       };
     }
     return {
       datos: todosComprobantes[0],
       comprobantes: todosComprobantes,
       modeloUsado: ultimoModeloUsado,
+      noComprobanteMotivo: "",
     };
   }
 
@@ -10255,7 +10334,12 @@ Reglas estrictas:
     if ($("calc-nro-comp")) $("calc-nro-comp").value = datos.nro_comprobante || "";
     if ($("calc-fecha-comp")) $("calc-fecha-comp").value = parseFechaIso(datos.fecha_comprobante || "");
     if ($("calc-periodo-fiscal")) $("calc-periodo-fiscal").value = normPeriodoFiscalCalc(datos.periodo_fiscal || "");
-    if ($("calc-codigo-cliente")) $("calc-codigo-cliente").value = "";
+    if ($("calc-codigo-cliente")) {
+      const codAsunto = mailState.activoIdx >= 0
+        ? extraerCodigoClienteDesdeAsuntoCorreo(mailState.items?.[mailState.activoIdx]?.subject || "")
+        : "";
+      $("calc-codigo-cliente").value = codAsunto || "";
+    }
     if ($("calc-agente-nombre")) $("calc-agente-nombre").value = datos.agente_nombre || "";
     if ($("calc-agente-rif")) $("calc-agente-rif").value = datos.agente_rif ? normRifCalc(datos.agente_rif) : "";
     if ($("calc-benef-rif")) $("calc-benef-rif").value = datos.beneficiario_rif ? normRifCalc(datos.beneficiario_rif) : "J-31159221-0";
@@ -10299,21 +10383,63 @@ Reglas estrictas:
     ejecutarAuditoriaYCalculosCalc();
   }
 
+  async function detectarFormatoRealArchivoCalc(file) {
+    const nombreLower = (file?.name || "").toLowerCase();
+    const tipoLower = (file?.type || "").toLowerCase();
+    try {
+      const headBuf = await file.slice(0, 16).arrayBuffer();
+      const b = new Uint8Array(headBuf);
+      // %PDF-
+      if (b.length >= 4 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) {
+        return { formato: "pdf", mime: "application/pdf" };
+      }
+      // JPEG / JFIF
+      if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
+        return { formato: "image", mime: "image/jpeg" };
+      }
+      // PNG
+      if (b.length >= 4 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) {
+        return { formato: "image", mime: "image/png" };
+      }
+      // GIF
+      if (b.length >= 4 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) {
+        return { formato: "image", mime: "image/gif" };
+      }
+      // WEBP (RIFF....WEBP)
+      if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) {
+        return { formato: "image", mime: "image/webp" };
+      }
+      // BMP
+      if (b.length >= 2 && b[0] === 0x42 && b[1] === 0x4d) {
+        return { formato: "image", mime: "image/bmp" };
+      }
+    } catch {}
+    if (tipoLower === "application/pdf" || nombreLower.endsWith(".pdf")) {
+      return { formato: "pdf", mime: "application/pdf" };
+    }
+    if (tipoLower.startsWith("image/") || /\.(png|jpe?g|jfif|webp|bmp|gif)$/i.test(nombreLower)) {
+      return { formato: "image", mime: tipoLower.startsWith("image/") ? tipoLower : "image/jpeg" };
+    }
+    return { formato: "otro", mime: tipoLower || "application/octet-stream" };
+  }
+
   async function procesarArchivoCalculadora(file, forzarSoloIA = false) {
     if (!file) return;
     await cargarTasasBcvEnVivo(false);
 
     calcState.ultimoArchivo = file;
     calcState.rotacion = 0;
+    calcState.noComprobanteMotivo = "";
     if ($("calc-archivo-nombre")) $("calc-archivo-nombre").textContent = file.name || "Imagen pegada";
     if ($("calc-dropzone")) $("calc-dropzone").hidden = true;
     if ($("calc-preview-scroll")) $("calc-preview-scroll").hidden = true;
     if ($("calc-procesando")) $("calc-procesando").hidden = false;
     if ($("calc-procesando-titulo")) $("calc-procesando-titulo").textContent = "Analizando comprobante...";
-    if ($("calc-procesando-txt")) $("calc-procesando-txt").textContent = "Renderizando páginas y extrayendo tabla de retención...";
+    if ($("calc-procesando-txt")) $("calc-procesando-txt").textContent = "Renderizando páginas en alta nitidez y extrayendo tabla...";
 
-    const nombreLower = (file.name || "").toLowerCase();
-    const esPdf = file.type === "application/pdf" || nombreLower.endsWith(".pdf");
+    const detFmt = await detectarFormatoRealArchivoCalc(file);
+    const esPdf = detFmt.formato === "pdf";
+    const esImagen = detFmt.formato === "image";
     const paginasCanvas = [];
     const paginasLineas = [];
     let lineasPos = [];
@@ -10323,6 +10449,7 @@ Reglas estrictas:
       if (esPdf && window.pdfjsLib) {
         const buf = await file.arrayBuffer();
         const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+        const targetMaxPx = pdf.numPages > 3 ? 2100 : 2600;
         for (let p = 1; p <= pdf.numPages; p++) {
           const page = await pdf.getPage(p);
           const content = await page.getTextContent();
@@ -10330,16 +10457,20 @@ Reglas estrictas:
           paginasLineas.push(lns);
           lineasPos.push(...lns);
 
-          const vp = page.getViewport({ scale: 2.0 });
+          const vpBase = page.getViewport({ scale: 1.0 });
+          const maxSide = Math.max(vpBase.width, vpBase.height, 1);
+          const adaptiveScale = Math.min(3.6, Math.max(1.05, targetMaxPx / maxSide));
+          const vp = page.getViewport({ scale: adaptiveScale });
           const c = document.createElement("canvas");
-          c.width = vp.width;
-          c.height = vp.height;
+          c.width = Math.round(vp.width);
+          c.height = Math.round(vp.height);
           await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
           paginasCanvas.push(c);
         }
         textoExtraido = lineasPos.join("\n");
-      } else if (file.type.startsWith("image/") || /\.(png|jpe?g|webp|bmp)$/i.test(nombreLower)) {
-        const imgUrl = URL.createObjectURL(file);
+      } else if (esImagen) {
+        const blobImg = (file.type && file.type.startsWith("image/")) ? file : new Blob([await file.arrayBuffer()], { type: detFmt.mime });
+        const imgUrl = URL.createObjectURL(blobImg);
         const img = await new Promise((res, rej) => {
           const i = new Image();
           i.onload = () => res(i);
@@ -10370,6 +10501,7 @@ Reglas estrictas:
           const resIa = await analizarComprobanteConGeminiIA(paginasCanvas, textoExtraido);
           datosFinales = resIa.datos;
           listaCompsIa = Array.isArray(resIa.comprobantes) ? resIa.comprobantes : (datosFinales ? [datosFinales] : []);
+          calcState.noComprobanteMotivo = resIa.noComprobanteMotivo || "";
           etiquetaMotor = `✦ IA ${resIa.modeloUsado}`;
         } catch (errIa) {
           errorIaMensaje = errIa?.message || String(errIa);
@@ -10452,6 +10584,7 @@ Reglas estrictas:
           paginasCanvas,
           pdfComprobantes: calcState.pdfComprobantes,
           motorEtiqueta: etiquetaMotor,
+          noComprobanteMotivo: calcState.noComprobanteMotivo || "",
           textoExtraido,
           lineasPos,
         };
@@ -10494,13 +10627,19 @@ Reglas estrictas:
     calcState.pdfComprobantes = [];
     calcState.pdfCompIdx = 0;
     calcState.pdfCompEstados = {};
+    calcState.noComprobanteMotivo = "";
     actualizarUiSelloCalc();
     renderPdfComprobantesBar();
     if ($("calc-motor-usado")) $("calc-motor-usado").hidden = true;
     if ($("calc-nro-comp")) $("calc-nro-comp").value = "";
     if ($("calc-fecha-comp")) $("calc-fecha-comp").value = "";
     if ($("calc-periodo-fiscal")) $("calc-periodo-fiscal").value = "";
-    if ($("calc-codigo-cliente")) $("calc-codigo-cliente").value = "";
+    if ($("calc-codigo-cliente")) {
+      const codAsunto = mailState.activoIdx >= 0
+        ? extraerCodigoClienteDesdeAsuntoCorreo(mailState.items?.[mailState.activoIdx]?.subject || "")
+        : "";
+      $("calc-codigo-cliente").value = codAsunto || "";
+    }
     if ($("calc-agente-nombre")) $("calc-agente-nombre").value = "";
     if ($("calc-agente-rif")) $("calc-agente-rif").value = "";
     if ($("calc-benef-rif")) $("calc-benef-rif").value = C.RIF_EMPRESA || "J-31159221-0";
@@ -10899,6 +11038,18 @@ Reglas estrictas:
 
   // Botón de auto-corrección de fecha o verificación de sello desde auditoría
   $("calc-audit-lista")?.addEventListener("click", (e) => {
+    const btnJumpAdj = e.target.closest("[data-jump-mail-adj]");
+    if (btnJumpAdj) {
+      if (mailState.activoIdx >= 0) {
+        abrirCorreoEnCalculadora(mailState.activoIdx, Number(btnJumpAdj.dataset.jumpMailAdj));
+      }
+      return;
+    }
+    const btnReleerIa = e.target.closest("[data-audit-releer-ia]");
+    if (btnReleerIa) {
+      $("btn-calc-reanalizar-ia")?.click();
+      return;
+    }
     const btnBd = e.target.closest("[data-buscar-fact-bd]");
     if (btnBd) {
       const nFact = btnBd.dataset.buscarFactBd;
@@ -11169,6 +11320,56 @@ Reglas estrictas:
     return data;
   }
 
+  function dividirDireccionesCorreoUi(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return [];
+    const partes = [];
+    let actual = "";
+    let enComillas = false;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s.charAt(i);
+      if (ch === '"' && (i === 0 || s.charAt(i - 1) !== "\\")) {
+        enComillas = !enComillas;
+        actual += ch;
+      } else if ((ch === "," || ch === ";") && !enComillas) {
+        if (actual.trim()) partes.push(actual.trim());
+        actual = "";
+      } else {
+        actual += ch;
+      }
+    }
+    if (actual.trim()) partes.push(actual.trim());
+    return partes;
+  }
+
+  function extraerEmailSimpleUi(tok) {
+    const s = String(tok || "").trim();
+    const m = s.match(/<([^<>@\s]+@[^<>@\s]+)>/);
+    if (m && m[1]) return m[1].trim().toLowerCase();
+    const m2 = s.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+    return m2 && m2[1] ? m2[1].trim().toLowerCase() : "";
+  }
+
+  function obtenerCopiadosCorreoLista(item) {
+    if (!item) return [];
+    if (Array.isArray(item.copiados) && item.copiados.length > 0) {
+      return item.copiados;
+    }
+    const propio = String(mailState.cuenta || "retenciones@beval.biz").trim().toLowerCase();
+    const remEmail = extraerEmailSimpleUi(item.from || "");
+    const vistos = new Set([propio, remEmail].filter(Boolean));
+    const res = [];
+    for (const campo of [item.to || "", item.cc || ""]) {
+      for (const tok of dividirDireccionesCorreoUi(campo)) {
+        const em = extraerEmailSimpleUi(tok);
+        if (!em || vistos.has(em)) continue;
+        vistos.add(em);
+        res.push(tok);
+      }
+    }
+    return res;
+  }
+
   function fmtFechaCorreoCorta(isoStr) {
     if (!isoStr) return "";
     try {
@@ -11209,14 +11410,28 @@ Reglas estrictas:
       return;
     }
 
+    const avisoVersionHtml = (!verDescartados && mailState.bridgeVersion && mailState.bridgeVersion < "1.6.0")
+      ? `<div class="calc-ia-msg" style="margin-bottom:8px;background:#fffbeb;border:1px solid #f59e0b;color:#78350f;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;font-size:12px;">
+          <span>⚠️ <b>Falta actualizar el puente en Google Apps Script</b> (actual: v${esc(mailState.bridgeVersion)} &rarr; requerida: v1.6.0) para activar <b>Responder a todos los copiados</b> y colores en Gmail.</span>
+          <span style="display:inline-flex;gap:6px;align-items:center;">
+            <button type="button" class="btn btn-sm" data-mail-copy-gs="1">📋 1. Copiar Script</button>
+            <a class="btn btn-sm primario" href="https://script.google.com/u/1/home/projects/1m38w4aPFnj2kobdZ-VSZRLMBcEfjpAdsNGnoM28WeT6EbJeqLPiwta9-/edit" target="_blank" rel="noopener" style="text-decoration:none;">2. Abrir Apps Script &rarr; Nueva versión</a>
+          </span>
+        </div>`
+      : "";
+
     if (filtrados.length === 0) {
-      cont.innerHTML = `<div class="calc-mail-vacio">No hay correos en <b>${verDescartados ? "Eliminados" : "Recibidos"}</b>${q ? ` para "${esc(mailState.busqueda)}"` : ""}.</div>`;
+      cont.innerHTML = `${avisoVersionHtml}<div class="calc-mail-vacio">No hay correos en <b>${verDescartados ? "Eliminados" : "Recibidos"}</b>${q ? ` para "${esc(mailState.busqueda)}"` : ""}.</div>`;
       return;
     }
 
-    cont.innerHTML = filtrados.map(({ item, origIdx }) => {
+    cont.innerHTML = avisoVersionHtml + filtrados.map(({ item, origIdx }) => {
       const activo = origIdx === mailState.activoIdx;
       const nAdj = (item.adjuntos || []).length;
+      const copiados = obtenerCopiadosCorreoLista(item);
+      const badgeCopiados = copiados.length > 0
+        ? `<span class="calc-mail-badge" title="${esc(`Responder a todos incluye: ${copiados.join(", ")}`)}">👥 +${copiados.length} CC</span>`
+        : "";
       const lbls = item.labels || [];
       const cAp = item._conteoRes?.aprobados || 0;
       const cRe = item._conteoRes?.rechazados || 0;
@@ -11246,6 +11461,7 @@ Reglas estrictas:
           <div class="calc-mail-item-snip">${esc(item.snippet || "")}</div>
         </div>
         <div class="calc-mail-item-der">
+          ${badgeCopiados}
           <span class="calc-mail-badge">📎 ${nAdj} adj.</span>
           ${badgesEstadoHtml}
           ${btnAccion}
@@ -11375,9 +11591,10 @@ Reglas estrictas:
         const titleTxt = rUnico
           ? `${a.name} (${rUnico.modo.toUpperCase()} · ${rUnico.modo === "descartado" ? (rUnico.mensaje || "Sin motivo") : `Comp. ${rUnico.datos?.nroComp || "—"}`})`
           : (adjSlots.length > 1 ? `${a.name}: ${revAdj.length}/${adjSlots.length} comprobantes revisados` : a.name);
+        const etiquetaNombre = a.esSoporteBeval ? `Soporte Beval (${a.name})` : a.name;
         return `
         <button type="button" class="btn-mail-adj ${i === curAdjIdx ? "activo" : ""} ${clsEstado}" data-mail-adj-idx="${i}" title="${esc(titleTxt)}">
-          ${ico} ${adjs.length > 1 ? `${i + 1}. ` : ""}${esc(a.name)}${subProg}
+          ${ico} ${adjs.length > 1 ? `${i + 1}. ` : ""}${esc(etiquetaNombre)}${subProg}
         </button>
       `;
       }).join("");
@@ -11407,6 +11624,7 @@ Reglas estrictas:
         : { action: "listar", filtro: "todos" };
       const res = await mailFetchApi(apiPayload);
       if (res.correo) mailState.cuenta = res.correo;
+      mailState.bridgeVersion = String(res.version || "1.1.0");
       mailState.items = Array.isArray(res.items) ? res.items : [];
       mailState.activoIdx = -1;
       mailState.activoAdjIdx = 0;
@@ -11442,8 +11660,9 @@ Reglas estrictas:
         const adj = adjs[i];
         const res = await mailFetchApi({
           action: "adjunto",
-          messageId: item.messageId,
+          messageId: adj.messageId || item.messageId,
           index: adj.index,
+          inline: Boolean(adj.inline),
         });
         item._cacheFiles[i] = base64AFile(res.base64, res.name || adj.name, res.contentType || adj.contentType);
         if (mailState.items[mailState.activoIdx] === item) {
@@ -11472,17 +11691,14 @@ Reglas estrictas:
     const adj = adjs[adjIdx] || adjs[0];
     if (!item._cacheFiles) item._cacheFiles = {};
 
-    // Precargar en segundo plano los demás adjuntos del mismo correo para que la seguidilla sea instantánea
-    if (adjs.length > 1) {
-      precargarAdjuntosEnSegundoPlano(item, adjIdx);
-    }
-
     const parsedCached = item._parsedPorAdj?.[adjIdx];
     if (item._cacheFiles[adjIdx] && parsedCached) {
+      if (adjs.length > 1) precargarAdjuntosEnSegundoPlano(item, adjIdx);
       calcState.ultimoArchivo = item._cacheFiles[adjIdx];
       calcState.paginasCanvas = parsedCached.paginasCanvas || [];
       calcState.pdfComprobantes = parsedCached.pdfComprobantes || [];
       calcState.motorEtiqueta = parsedCached.motorEtiqueta || "";
+      calcState.noComprobanteMotivo = parsedCached.noComprobanteMotivo || "";
       calcState.ultimoTextoPosicional = parsedCached.textoExtraido || "";
       calcState.ultimasLineasPosicionales = parsedCached.lineasPos || [];
       calcState.zoom = 1.0;
@@ -11500,6 +11716,7 @@ Reglas estrictas:
     }
 
     if (item._cacheFiles[adjIdx]) {
+      if (adjs.length > 1) precargarAdjuntosEnSegundoPlano(item, adjIdx);
       await procesarArchivoCalculadora(item._cacheFiles[adjIdx], false);
       if (compIdxInicial > 0 && compIdxInicial < (calcState.pdfComprobantes || []).length) {
         seleccionarPdfComprobante(compIdxInicial);
@@ -11513,11 +11730,16 @@ Reglas estrictas:
     try {
       const res = await mailFetchApi({
         action: "adjunto",
-        messageId: item.messageId,
+        messageId: adj.messageId || item.messageId,
         index: adj.index,
+        inline: Boolean(adj.inline),
       });
       const file = base64AFile(res.base64, res.name || adj.name, res.contentType || adj.contentType);
       item._cacheFiles[adjIdx] = file;
+      // Iniciar precarga de los demás adjuntos DESPUÉS de bajar el primero para no saturar Apps Script
+      if (adjs.length > 1) {
+        precargarAdjuntosEnSegundoPlano(item, adjIdx);
+      }
       await procesarArchivoCalculadora(file, false);
       if (compIdxInicial > 0 && compIdxInicial < (calcState.pdfComprobantes || []).length) {
         seleccionarPdfComprobante(compIdxInicial);
@@ -11857,7 +12079,11 @@ Reglas estrictas:
               hayRechAlFinal ? `<span class="comp-estado-tag rech-azul">RETENCIÓN/Rechazado</span>` : "",
             ].filter(Boolean).join(" ");
         const txtTarjeta = `Comp. <code>${esc(d.nroComp)}</code> · ${esc(d.tipoImp)} · ${esc(d.fechaComp)} · <strong>${esc(d.montoBsTxt)}</strong>`;
-        $("mail-resp-dest").innerHTML = `<strong>Para:</strong> ${esc(item.from)}<br><strong>Asunto:</strong> Re: ${esc(item.subject)}<br><strong>Tarjeta actual:</strong> ${txtTarjeta}<br><strong>Etiquetas Gmail:</strong> ${etqsHtml}${resumenMulti}`;
+        const listaCopiados = obtenerCopiadosCorreoLista(item);
+        const htmlCopiados = listaCopiados.length > 0
+          ? `<br><strong>En copia (CC):</strong> ${esc(listaCopiados.join(", "))}`
+          : ` <span style="color:var(--tx-3);font-weight:500;">(+ todos los copiados del correo)</span>`;
+        $("mail-resp-dest").innerHTML = `<strong>Responder a todos:</strong> ${esc(item.from)}${htmlCopiados}<br><strong>Asunto:</strong> Re: ${esc(item.subject)}<br><strong>Tarjeta actual:</strong> ${txtTarjeta}<br><strong>Etiquetas Gmail:</strong> ${etqsHtml}${resumenMulti}`;
       }
     }
     const btnConf = $("btn-mail-resp-confirmar");
@@ -11974,10 +12200,11 @@ Reglas estrictas:
       } catch {}
       actualizarBadgeCorreoCalc();
       const ver = String(res.version || "1.0.0");
-      if (ver < "1.5.0") {
-        if (msg) msg.textContent = `✓ Conectado a ${mailState.cuenta} (Puente v${ver}). Para activar los colores Amarillo/Azul en Gmail: pulsa "📋 Copiar Script" -> pégalo en script.google.com -> ejecuta "configurarColoresEtiquetas" -> Implementar nueva versión.`;
+      mailState.bridgeVersion = ver;
+      if (ver < "1.6.0") {
+        if (msg) msg.textContent = `✓ Conectado a ${mailState.cuenta} (Puente v${ver}). Falta publicar v1.6.0 en script.google.com ("📋 Copiar Script" -> Pegar -> Implementar -> Gestionar implementaciones -> Lápiz -> Nueva versión) para activar Responder a todos los copiados y colores Amarillo/Azul.`;
       } else {
-        if (msg) msg.textContent = `✓ Conectado exitosamente a ${mailState.cuenta} (Puente v${ver}).`;
+        if (msg) msg.textContent = `✓ Conectado exitosamente a ${mailState.cuenta} (Puente v${ver} · Responder a todos activo).`;
         mailFetchApi({ action: "colorear_etiquetas", _overrideUrl: url, _overrideToken: tok }).catch(() => {});
       }
       cargarBandejaCorreos();
@@ -12032,6 +12259,12 @@ Reglas estrictas:
   });
 
   $("calc-mail-lista")?.addEventListener("click", (e) => {
+    const btnCopyGs = e.target.closest("[data-mail-copy-gs]");
+    if (btnCopyGs) {
+      e.stopPropagation();
+      $("btn-calc-mail-copiar-gs")?.click();
+      return;
+    }
     const btnDesc = e.target.closest("[data-mail-descartar-idx]");
     if (btnDesc) {
       e.stopPropagation();
