@@ -8819,7 +8819,10 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       b.classList.toggle("activa", b.dataset.imp === tipo);
     });
     const thPct = $("th-calc-pct");
-    if (thPct) thPct.textContent = tipo === "IVA" ? "% Ret. IVA" : "% Ret.";
+    if (thPct) {
+      thPct.textContent = "%";
+      thPct.title = tipo === "IVA" ? "% Retención sobre el IVA causado (75% o 100%)" : "% Retención sobre Base Imponible";
+    }
     if (recalcularPorcentajesVacios) {
       calcState.docs.forEach((d) => {
         if (!d.retenido_bs && !d.base_bs) {
@@ -8859,8 +8862,8 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       return `<tr data-doc-id="${d.id}" class="${esNc ? "fila-nc" : ""}">
         <td>
           <select class="calc-inp-cell" data-calc-field="tipo_doc">
-            <option value="FACTURA" ${!esNc ? "selected" : ""}>Fact (+)</option>
-            <option value="NC" ${esNc ? "selected" : ""}>N/C (−)</option>
+            <option value="FACTURA" ${!esNc ? "selected" : ""}>FAC</option>
+            <option value="NC" ${esNc ? "selected" : ""}>N/C</option>
           </select>
         </td>
         <td>${docCellHtml}</td>
@@ -9108,7 +9111,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     const netoUsdExact = facUsdExact - ncUsdExact;
 
     if ($("calc-docs-resumen")) {
-      $("calc-docs-resumen").textContent = `${facturasRows.length} factura(s)${ncRows.length > 0 ? ` · ${ncRows.length} nota(s) de crédito` : ""}`;
+      $("calc-docs-resumen").textContent = `${facturasRows.length} factura(s)${ncRows.length > 0 ? ` · ${ncRows.length} N/C` : ""} · Tasa BCV a fecha de factura`;
     }
     if ($("calc-tfoot-base")) $("calc-tfoot-base").textContent = `${baseNetBs < -0.004 ? "−" : ""}${fmtBs(Math.abs(baseNetBs))}`;
     if ($("calc-tfoot-bs")) $("calc-tfoot-bs").textContent = `${netoBs < -0.004 ? "−" : ""}Bs. ${fmtBs(Math.abs(netoBs))}`;
@@ -9232,9 +9235,11 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     const auditTit = $("calc-audit-titulo");
     const auditBadge = $("calc-audit-badge");
     const auditLista = $("calc-audit-lista");
+    const auditPilares = $("calc-audit-pilares");
     if (!auditBox || !auditLista) return;
 
     if (docsConDatos.length === 0) {
+      if (auditPilares) auditPilares.hidden = true;
       if (calcState.noComprobanteMotivo || (calcState.paginasCanvas && calcState.paginasCanvas.length > 0)) {
         const itemMailAct = mailState.items?.[mailState.activoIdx];
         const adjsMail = itemMailAct?.adjuntos || [];
@@ -9280,7 +9285,7 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     } else if (selloEst === "con_sello") {
       hallazgos.push({
         nivel: "ok",
-        html: `<strong>✓ Sello del Agente de Retención verificado</strong>${calcState.selloDetalle ? `: ${esc(calcState.selloDetalle)}` : "."}`
+        html: `<strong>Sello del Agente de Retención verificado</strong>${calcState.selloDetalle ? `: ${esc(calcState.selloDetalle)}` : "."}`
       });
     } else {
       hallazgos.push({
@@ -9560,6 +9565,44 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     const tieneErr = hallazgos.some((h) => h.nivel === "err");
     const tieneWarn = hallazgos.some((h) => h.nivel === "warn");
 
+    if (auditPilares) {
+      auditPilares.hidden = false;
+      const pilSello = selloEst === "con_sello"
+        ? { cls: "ok", txt: "✓ Con sello" }
+        : (selloEst === "sin_sello" ? { cls: "err", txt: "✕ Sin sello" } : { cls: "warn", txt: "⚠ Sin verificar" });
+
+      let pilComp = { cls: "warn", txt: "Falta N°" };
+      if (nroComp) {
+        const errComp = compSoloDig.length > 14
+          || (calcState.tipoImpuesto === "IVA" && compSoloDig.length !== 14)
+          || (calcState.tipoImpuesto === "IVA" && fechaCompYm && compSoloDig.slice(0, 6) !== fechaCompYm)
+          || (periodoFiscalNorm && fechaCompYm && periodoFiscalNorm.length === 6 && periodoFiscalNorm !== fechaCompYm);
+        pilComp = errComp
+          ? { cls: "err", txt: `✕ Revisar (${compSoloDig.length} díg.)` }
+          : { cls: "ok", txt: calcState.tipoImpuesto === "IVA" ? "✓ 14 díg. · Período" : `✓ ${compSoloDig.length} dígitos` };
+      }
+
+      const pilRif = (rifBenefDig && rifBenefDig !== rifBevalDig)
+        ? { cls: "err", txt: "✕ Otro RIF" }
+        : { cls: "ok", txt: "✓ BEVAL Verificado" };
+
+      let pilMath = { cls: "ok", txt: "✓ Tasa BCV lista" };
+      const faltaTasaFila = calcState.docs.some((d) => d.retenido_bs > 0 && !(d.tasa_bcv > 0));
+      const diffTotalPdf = totalPdfBs > 0 ? Math.abs(Math.abs(netoBs) - totalPdfBs) : 0;
+      if (faltaTasaFila || (filasConBase > 0 && filasMatematicaOk < filasConBase) || diffTotalPdf > 0.08) {
+        pilMath = { cls: "err", txt: "✕ Discrepancia Bs." };
+      } else if (filasConBase > 0 && filasMatematicaOk === filasConBase) {
+        pilMath = { cls: "ok", txt: "✓ Base × % cuadra" };
+      }
+
+      auditPilares.innerHTML = [
+        { lbl: "Sello Agente", ...pilSello },
+        { lbl: "N° Comprobante", ...pilComp },
+        { lbl: "Beneficiario", ...pilRif },
+        { lbl: "Matemática Bs.", ...pilMath },
+      ].map((p) => `<div class="calc-pilar-chip ${p.cls}"><small>${esc(p.lbl)}</small><strong title="${esc(p.txt)}">${esc(p.txt)}</strong></div>`).join("");
+    }
+
     if (selloEst === "sin_sello") {
       auditBox.className = "calc-audit-box err";
       if (auditTit) auditTit.textContent = "NO PROCEDE · Comprobante sin sello del agente";
@@ -9578,7 +9621,20 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
       if (auditBadge) auditBadge.textContent = "100% Verificado";
     }
 
-    auditLista.innerHTML = hallazgos.map((h) => `<li class="item-${h.nivel}">${h.html}</li>`).join("");
+    const alertas = hallazgos.filter((h) => h.nivel === "err" || h.nivel === "warn")
+      .sort((a, b) => (a.nivel === "err" ? 0 : 1) - (b.nivel === "err" ? 0 : 1));
+    const verificados = hallazgos.filter((h) => h.nivel === "ok");
+
+    let htmlLista = alertas.map((h) => `<li class="item-${h.nivel}">${h.html}</li>`).join("");
+    if (verificados.length > 0) {
+      htmlLista += `<li style="padding:0;border:0;background:transparent;">
+        <details class="calc-audit-ok-fold">
+          <summary>✓ ${verificados.length} control${verificados.length === 1 ? "" : "es"} fiscal${verificados.length === 1 ? "" : "es"} aprobado${verificados.length === 1 ? "" : "s"} sin discrepancias</summary>
+          <ul class="calc-audit-ok-sublist">${verificados.map((h) => `<li>${h.html}</li>`).join("")}</ul>
+        </details>
+      </li>`;
+    }
+    auditLista.innerHTML = htmlLista;
   }
 
   // ---------------- VISOR DE DOCUMENTO (ZOOM + PAGINACIÓN) ----------------
@@ -11697,10 +11753,53 @@ Reglas estrictas:
     aviso("Tasas BCV sincronizadas en vivo");
   });
 
+  function sincronizarBackdropDrawersCalc() {
+    const drMail = $("calc-correo-drawer");
+    const drIa = $("calc-ia-drawer");
+    const drArch = $("calc-archivar-drawer");
+    const bd = $("calc-drawer-backdrop");
+    const hayAbierto = Boolean((drMail && !drMail.hidden) || (drIa && !drIa.hidden) || (drArch && !drArch.hidden));
+    if (bd) bd.hidden = !hayAbierto;
+    $("btn-calc-correo")?.classList.toggle("chip-abierto", Boolean(drMail && !drMail.hidden));
+    $("btn-calc-config-ia")?.classList.toggle("chip-abierto", Boolean(drIa && !drIa.hidden));
+    $("btn-calc-archivador-toggle")?.classList.toggle("chip-abierto", Boolean(drArch && !drArch.hidden));
+  }
+
+  function cerrarDrawersCalculadora() {
+    ["calc-correo-drawer", "calc-ia-drawer", "calc-archivar-drawer"].forEach((id) => {
+      const el = $(id);
+      if (el) el.hidden = true;
+    });
+    sincronizarBackdropDrawersCalc();
+  }
+
+  function toggleDrawerCalculadora(idTarget) {
+    const target = $(idTarget);
+    if (!target) return false;
+    const abrir = target.hidden;
+    ["calc-correo-drawer", "calc-ia-drawer", "calc-archivar-drawer"].forEach((id) => {
+      const el = $(id);
+      if (el) el.hidden = id === idTarget ? !abrir : true;
+    });
+    sincronizarBackdropDrawersCalc();
+    return abrir;
+  }
+
+  $("calc-drawer-backdrop")?.addEventListener("click", cerrarDrawersCalculadora);
+  $("tab-calculadora")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-close-calc-drawer]")) {
+      cerrarDrawersCalculadora();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("calc-drawer-backdrop") && !$("calc-drawer-backdrop").hidden) {
+      if ($("modal-mail-respuesta") && !$("modal-mail-respuesta").hidden) return;
+      cerrarDrawersCalculadora();
+    }
+  });
+
   $("btn-calc-config-ia")?.addEventListener("click", () => {
-    const dr = $("calc-ia-drawer");
-    if (dr) {
-      dr.hidden = !dr.hidden;
+    if (toggleDrawerCalculadora("calc-ia-drawer")) {
       actualizarBadgeEstadoIA();
     }
   });
@@ -11805,6 +11904,20 @@ Reglas estrictas:
     calcState.zoom = Math.max(0.6, Math.round((calcState.zoom - 0.25) * 100) / 100);
     renderizarPaginaVisorCalc();
   });
+  $("calc-zoom-lbl")?.addEventListener("click", () => {
+    calcState.zoom = calcState.paginasCanvas?.[0]?._esHojaExcelAncha ? 1.5 : 1.0;
+    renderizarPaginaVisorCalc();
+    const sc = $("calc-preview-scroll");
+    if (sc) { sc.scrollTop = 0; sc.scrollLeft = 0; }
+  });
+  $("calc-preview-scroll")?.addEventListener("wheel", (e) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    if (!calcState.paginasCanvas || calcState.paginasCanvas.length === 0) return;
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.15 : -0.15;
+    calcState.zoom = Math.min(3.0, Math.max(0.6, Math.round((calcState.zoom + delta) * 100) / 100));
+    renderizarPaginaVisorCalc();
+  }, { passive: false });
   $("btn-calc-rotar")?.addEventListener("click", () => {
     calcState.rotacion = ((calcState.rotacion || 0) + 90) % 360;
     renderizarPaginaVisorCalc();
@@ -11858,8 +11971,7 @@ Reglas estrictas:
   });
   $("btn-calc-reanalizar-ia")?.addEventListener("click", () => {
     if (!obtenerGeminiKey()) {
-      const dr = $("calc-ia-drawer");
-      if (dr) dr.hidden = false;
+      toggleDrawerCalculadora("calc-ia-drawer");
       aviso("Configura primero tu API Key de Gemini para re-leer con IA");
       return;
     }
@@ -12847,6 +12959,7 @@ Reglas estrictas:
   async function abrirCorreoEnCalculadora(idx, adjIdx = 0, compIdxInicial = 0) {
     const item = mailState.items[idx];
     if (!item) return;
+    cerrarDrawersCalculadora(); // Ocultar bandeja automáticamente para dejar la estación limpia
     mailState.activoIdx = idx;
     mailState.activoAdjIdx = adjIdx;
     limpiarDatosLeidosCalc();
@@ -13336,10 +13449,7 @@ Reglas estrictas:
 
   // Eventos Bandeja de Correo y Modal de Notas Rápidas
   $("btn-calc-correo")?.addEventListener("click", () => {
-    const dr = $("calc-correo-drawer");
-    if (!dr) return;
-    dr.hidden = !dr.hidden;
-    if (!dr.hidden) {
+    if (toggleDrawerCalculadora("calc-correo-drawer")) {
       const cfg = obtenerMailConfig();
       if (!cfg.url || !cfg.token) {
         if ($("calc-mail-cfg-box")) $("calc-mail-cfg-box").hidden = false;
@@ -14207,10 +14317,8 @@ Reglas estrictas:
   }
 
   $("btn-calc-archivador-toggle")?.addEventListener("click", () => {
-    const dr = $("calc-archivar-drawer");
-    if (dr) {
-      dr.hidden = !dr.hidden;
-      if (!dr.hidden) actualizarUiArchivador();
+    if (toggleDrawerCalculadora("calc-archivar-drawer")) {
+      actualizarUiArchivador();
     }
   });
   $("calc-arch-filtros")?.addEventListener("click", (e) => {

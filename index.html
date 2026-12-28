@@ -633,10 +633,13 @@
          TAB 6: CÁLCULO Y AUDITORÍA DE COMPROBANTES PARA SOFTLAND
          ============================================== -->
     <section class="tab solo-admin" id="tab-calculadora" hidden>
-      <!-- Barra superior estilizada y limpia -->
+      <!-- Fondo difuminado para paneles flotantes (Bandeja / IA / Archivador) sin mover jamás el área de trabajo -->
+      <div id="calc-drawer-backdrop" class="calc-drawer-backdrop" hidden></div>
+
+      <!-- Barra superior de comando estilizada y estable -->
       <div class="calc-topbar">
         <div class="calc-topbar-izq">
-          <button type="button" class="calc-chip-btn calc-chip-mail" id="btn-calc-correo" title="Abrir bandeja de retenciones@beval.biz">
+          <button type="button" class="calc-chip-btn calc-chip-mail" id="btn-calc-correo" title="Abrir u ocultar bandeja deslizable de retenciones@beval.biz">
             <i class="calc-dot" id="calc-mail-dot"></i>
             <span id="calc-mail-txt">✉ Bandeja Correo</span>
           </button>
@@ -654,16 +657,19 @@
           </button>
         </div>
         <div class="calc-topbar-der">
-          <button type="button" class="btn primario" id="btn-calc-subir-otro">Subir Comprobante</button>
+          <button type="button" class="btn primario" id="btn-calc-subir-otro">+ Subir Comprobante</button>
           <button type="button" class="btn" id="btn-calc-limpiar" title="Limpiar visor y dejar tabla lista para cálculo manual">Limpiar</button>
         </div>
       </div>
 
-      <!-- Panel desplegable para configurar API Key privada de Gemini en localStorage -->
-      <div id="calc-ia-drawer" class="calc-ia-drawer" hidden>
-        <div class="calc-ia-drawer-info">
-          <strong>Lector IA con Visión (Google Gemini)</strong>
-          <p>Activa lectura multimodal de alta precisión para fotos de WhatsApp, escaneos torcidos, comprobantes de 10+ facturas y Notas de Crédito. Tu API Key se guarda <b>únicamente en este navegador</b> (nunca se sube a GitHub).</p>
+      <!-- Panel flotante: Configurar API Key privada de Gemini -->
+      <div id="calc-ia-drawer" class="calc-ia-drawer calc-floating-popover" hidden>
+        <div class="calc-popover-top">
+          <div class="calc-ia-drawer-info">
+            <strong>✦ Lector IA con Visión (Google Gemini)</strong>
+            <p>Lectura multimodal de alta precisión para fotos de WhatsApp, escaneos, hojas Excel, comprobantes de 10+ facturas y Notas de Crédito. Tu API Key se guarda <b>únicamente en este navegador</b>.</p>
+          </div>
+          <button type="button" class="btn-calc-drawer-close" data-close-calc-drawer="1" title="Cerrar panel [ESC]">&times;</button>
         </div>
         <div class="calc-ia-drawer-Controles">
           <input type="password" id="calc-ia-key" class="input-moderno" placeholder="Pega tu Gemini API Key (AQ... o AIza...)" autocomplete="off">
@@ -680,16 +686,17 @@
         <div id="calc-ia-msg" class="calc-ia-msg" hidden></div>
       </div>
 
-      <!-- Panel desplegable: Bandeja de Correo (retenciones@beval.biz) -->
-      <div id="calc-correo-drawer" class="calc-correo-drawer" hidden>
+      <!-- Panel lateral deslizable: Bandeja de Correo (oculta por defecto; se cierra sola al elegir un correo) -->
+      <div id="calc-correo-drawer" class="calc-correo-drawer calc-slideover-mail" hidden>
         <div class="calc-correo-head">
           <div>
             <strong>✉ Bandeja de Retenciones (<span id="calc-mail-cuenta-lbl">retenciones@beval.biz</span>)</strong>
-            <span class="calc-correo-sub">Lee correo por correo, audita el comprobante y responde solo con tu aprobación o rechazo.</span>
+            <span class="calc-correo-sub">Selecciona un correo para abrirlo a pantalla limpia. La bandeja se ocultará sola para que trabajes cómodo.</span>
           </div>
           <div class="calc-correo-head-acciones">
-            <button type="button" class="btn btn-sm" id="btn-calc-mail-toggle-cfg">⚙ Conexión Gmail</button>
-            <button type="button" class="btn btn-sm primario" id="btn-calc-mail-sync">↻ Actualizar bandeja</button>
+            <button type="button" class="btn btn-sm" id="btn-calc-mail-toggle-cfg">⚙ Conexión</button>
+            <button type="button" class="btn btn-sm primario" id="btn-calc-mail-sync">↻ Actualizar</button>
+            <button type="button" class="btn-calc-drawer-close" id="btn-calc-mail-cerrar" data-close-calc-drawer="1" title="Ocultar bandeja [ESC]">&times;</button>
           </div>
         </div>
 
@@ -722,12 +729,12 @@
         </div>
 
         <div id="calc-mail-lista" class="calc-mail-lista">
-          <div class="calc-mail-vacio">Conecta el puente de <b>retenciones@beval.biz</b> arriba o haz clic en <b>↻ Actualizar bandeja</b> para cargar los correos pendientes.</div>
+          <div class="calc-mail-vacio">Conecta el puente de <b>retenciones@beval.biz</b> arriba o haz clic en <b>↻ Actualizar</b> para cargar los correos pendientes.</div>
         </div>
       </div>
 
-      <!-- Panel desplegable: Archivador Local por 3 Carpetas (Procesados / Rechazados / Descartados) -->
-      <div id="calc-archivar-drawer" class="calc-correo-drawer" hidden>
+      <!-- Panel flotante: Archivador Local por 3 Carpetas -->
+      <div id="calc-archivar-drawer" class="calc-correo-drawer calc-floating-popover" hidden>
         <div class="calc-correo-head">
           <div>
             <strong>📁 Archivador Local de Comprobantes (3 Carpetas)</strong>
@@ -736,9 +743,10 @@
           <div class="calc-correo-head-acciones">
             <label class="calc-arch-auto-chk" title="Descargar y archivar automáticamente en Procesados, Rechazados o Descartados">
               <input type="checkbox" id="chk-calc-auto-archivar" checked>
-              <span>Auto-archivar al aprobar, rechazar o descartar</span>
+              <span>Auto-archivar al decidir</span>
             </label>
             <button type="button" class="btn btn-sm primario" id="btn-calc-elegir-carpeta">📂 Elegir carpeta local</button>
+            <button type="button" class="btn-calc-drawer-close" data-close-calc-drawer="1" title="Cerrar panel [ESC]">&times;</button>
           </div>
         </div>
         <div class="calc-mail-toolbar">
@@ -755,34 +763,41 @@
         </div>
       </div>
 
-      <!-- Barra del correo actualmente abierto en Cálculo Softland -->
+      <!-- Dock compacto y fijo del correo activo (2 filas estables sin saltos) -->
       <div id="calc-mail-activo-bar" class="calc-mail-activo-bar" hidden>
-        <div class="calc-mail-activo-info">
-          <span class="calc-mail-idx-pill" id="calc-mail-activo-idx">Correo 1 / 1</span>
-          <div class="calc-mail-activo-txt">
-            <strong id="calc-mail-activo-asunto">—</strong>
-            <span id="calc-mail-activo-meta">—</span>
+        <div class="calc-mail-activo-top">
+          <div class="calc-mail-activo-info">
+            <span class="calc-mail-idx-pill" id="calc-mail-activo-idx">Correo 1 / 1</span>
+            <div class="calc-mail-activo-txt">
+              <strong id="calc-mail-activo-asunto">—</strong>
+              <span id="calc-mail-activo-meta">—</span>
+            </div>
           </div>
-          <div id="calc-mail-adjuntos-pills" class="calc-mail-adjuntos-pills"></div>
+          <div class="calc-mail-activo-acciones">
+            <div class="calc-mail-nav-pair">
+              <button type="button" class="btn btn-sm" id="btn-mail-ant" title="Correo anterior">←</button>
+              <button type="button" class="btn btn-sm" id="btn-mail-sig" title="Siguiente correo">→</button>
+            </div>
+            <button type="button" class="btn btn-sm calc-btn-aprobar" id="btn-mail-aprobar">✓ Aprobar y responder</button>
+            <button type="button" class="btn btn-sm calc-btn-rechazar" id="btn-mail-rechazar">✕ Rechazar y responder</button>
+            <button type="button" class="btn btn-sm calc-btn-descartar" id="btn-mail-descartar" title="Descartar solo este adjunto (control interno de página, no envía correo)">⊘ Descartar</button>
+            <button type="button" class="btn btn-sm calc-btn-enviar-ya" id="btn-mail-enviar-parcial" hidden title="Enviar ahora al correo las respuestas guardadas hasta este momento">✉ Enviar respuesta</button>
+            <button type="button" class="btn btn-sm calc-btn-cerrar-mail" id="btn-mail-cerrar-activo" title="Cerrar correo actual">×</button>
+          </div>
         </div>
-        <div class="calc-mail-activo-acciones">
-          <button type="button" class="btn btn-sm" id="btn-mail-ant" title="Correo anterior">← Anterior</button>
-          <button type="button" class="btn btn-sm" id="btn-mail-sig" title="Siguiente correo">Siguiente →</button>
-          <button type="button" class="btn btn-sm calc-btn-aprobar" id="btn-mail-aprobar">✓ Aprobar y responder</button>
-          <button type="button" class="btn btn-sm calc-btn-rechazar" id="btn-mail-rechazar">✕ Rechazar y responder</button>
-          <button type="button" class="btn btn-sm calc-btn-descartar" id="btn-mail-descartar" title="Descartar solo este adjunto (lo guarda en Descartados con su motivo y pasa al siguiente sin borrar el correo)">⊘ Descartar</button>
-          <button type="button" class="btn btn-sm calc-btn-enviar-ya" id="btn-mail-enviar-parcial" hidden title="Enviar ahora al correo las respuestas guardadas hasta este momento">✉ Enviar respuesta</button>
-          <button type="button" class="btn btn-sm" id="btn-mail-cerrar-activo" title="Desvincular correo actual">×</button>
+        <div class="calc-mail-activo-files">
+          <span class="calc-mail-files-lbl">Archivos del correo:</span>
+          <div id="calc-mail-adjuntos-pills" class="calc-mail-adjuntos-pills"></div>
         </div>
       </div>
 
-      <!-- Espacio dividido: Visor Izquierda + Auditoría / Tabla / Softland Derecha -->
+      <!-- Estación fija de 2 paneles: Documento a la Izquierda + Pasos Guiados 1-2-3 a la Derecha -->
       <div class="calc-grid">
-        <!-- COLUMNA IZQUIERDA: VISOR DEL COMPROBANTE -->
+        <!-- COLUMNA IZQUIERDA: ESTUDIO DE VISUALIZACIÓN DEL COMPROBANTE -->
         <aside class="calc-visor-panel">
           <div class="calc-visor-bar">
             <div class="calc-visor-meta">
-              <strong id="calc-archivo-nombre">Sin documento cargado</strong>
+              <strong id="calc-archivo-nombre">Modo cálculo manual</strong>
               <span class="calc-motor-badge" id="calc-motor-usado" hidden>—</span>
             </div>
             <div class="calc-visor-controles">
@@ -793,10 +808,10 @@
               </div>
               <button type="button" class="btn-visor-ico" id="btn-calc-rotar" title="Girar 90° (para fotos de lado)">↻</button>
               <button type="button" class="btn-visor-ico" id="btn-calc-zoom-out" title="Alejar">−</button>
-              <span id="calc-zoom-lbl" class="calc-zoom-lbl">100%</span>
+              <button type="button" id="calc-zoom-lbl" class="calc-zoom-lbl" title="Clic para restablecer zoom al 100%">100%</button>
               <button type="button" class="btn-visor-ico" id="btn-calc-zoom-in" title="Acercar">+</button>
               <button type="button" class="btn-visor-ico" id="btn-calc-ampliar" title="Ampliar visor para comparar cómodamente">⤢</button>
-              <button type="button" class="btn btn-sm" id="btn-calc-reanalizar-ia" title="Volver a analizar documento con IA" hidden>✦ Re-leer IA</button>
+              <button type="button" class="btn btn-sm calc-btn-releer" id="btn-calc-reanalizar-ia" title="Volver a analizar documento con IA" hidden>✦ Re-leer IA</button>
             </div>
           </div>
 
@@ -806,9 +821,13 @@
             <div class="calc-drop-ico">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6M9.5 14.5L12 12l2.5 2.5"/></svg>
             </div>
-            <h4>Arrastra el comprobante aquí o haz clic para seleccionarlo</h4>
-            <p>Acepta PDF digital, PDF escaneado, imagen (JPG/PNG), Excel (XLS/XLSX) o Word (DOCX). También puedes pegar una captura directo con <kbd>Ctrl</kbd>+<kbd>V</kbd>.</p>
-            <small>¿Solo necesitas calcular rápido? Escribe directo las facturas y montos en la tabla de la derecha.</small>
+            <h4>Suelta aquí el comprobante o ábrelo desde ✉ Bandeja Correo</h4>
+            <p>Lee PDF, fotos JPG/PNG, hojas Excel (XLS/XLSX) y Word (DOCX), o pega directo una captura con <kbd>Ctrl</kbd>+<kbd>V</kbd>.</p>
+            <div class="calc-onboarding-steps">
+              <div class="calc-onb-item"><span>1</span><small>Carga el archivo o elige un correo en <b>✉ Bandeja</b></small></div>
+              <div class="calc-onb-item"><span>2</span><small>Confirma el <b>semáforo fiscal</b> (Sello, 14 dígitos y Tasa BCV)</small></div>
+              <div class="calc-onb-item"><span>3</span><small>Copia los datos exactos a <b>Softland</b> con 1 clic</small></div>
+            </div>
           </div>
 
           <div id="calc-procesando" class="calc-procesando" hidden>
@@ -821,13 +840,16 @@
             <canvas id="calc-preview-canvas"></canvas>
           </div>
 
-          <details id="calc-raw-details" class="calc-raw-details" hidden>
-            <summary>Ver texto extraído del documento (auditoría de lectura)</summary>
-            <pre id="calc-raw-text"></pre>
-          </details>
+          <div class="calc-visor-footer">
+            <span class="calc-visor-hint">Arrastra para mover &bull; <kbd>Ctrl</kbd> + Rueda para zoom &bull; Clic en <b>100%</b> para centrar</span>
+            <details id="calc-raw-details" class="calc-raw-details" hidden>
+              <summary>Texto leído</summary>
+              <pre id="calc-raw-text"></pre>
+            </details>
+          </div>
         </aside>
 
-        <!-- COLUMNA DERECHA: CLASIFICACIÓN, AUDITORÍA, TABLA MULTILÍNEA Y COPIADO SOFTLAND -->
+        <!-- COLUMNA DERECHA: FLUJO GUIADO PASO A PASO (ESTABLE Y SIN CORTES) -->
         <div class="calc-datos-panel">
           <!-- Selector de comprobantes cuando un PDF trae múltiples comprobantes o páginas -->
           <div id="calc-pdf-comp-bar" class="calc-pdf-comp-bar" hidden>
@@ -838,20 +860,41 @@
             <div id="calc-pdf-comp-pills" class="calc-pdf-comp-pills"></div>
           </div>
 
-          <!-- 1. Clasificación del Impuesto y Cabecera -->
+          <!-- Semáforo de Auditoría Fiscal Instantánea (Arriba para diagnóstico inmediato) -->
+          <div id="calc-auditoria-box" class="calc-audit-box neutro">
+            <div class="calc-audit-head">
+              <div class="calc-audit-tit-wrap">
+                <span class="calc-audit-kicker">Diagnóstico Fiscal Automático</span>
+                <strong id="calc-audit-titulo">Auditoría de Comprobante y Fechas</strong>
+              </div>
+              <span id="calc-audit-badge" class="calc-audit-pill">Esperando datos</span>
+            </div>
+            <div id="calc-audit-pilares" class="calc-audit-pilares" hidden></div>
+            <ul id="calc-audit-lista" class="calc-audit-lista">
+              <li>Sube un comprobante o elige un correo en <b>✉ Bandeja Correo</b> para validar sello, 14 dígitos SENIAT, tasas BCV a fecha de factura y cruce con cartera.</li>
+            </ul>
+          </div>
+
+          <!-- PASO 1: Clasificación del Impuesto y Cabecera -->
           <div class="calc-card">
             <div class="calc-card-head">
-              <span class="calc-step-tag">1 · Tipo de Retención y Datos del Comprobante</span>
+              <div class="calc-step-heading">
+                <span class="calc-step-num">1</span>
+                <div>
+                  <span class="calc-step-tag">Tipo de Retención y Cabecera Fiscal</span>
+                  <small class="calc-step-desc">Verifica N° de comprobante, fecha impresa (UDF) y sello del agente</small>
+                </div>
+              </div>
               <div class="calc-impuestos-switch" id="calc-tipo-impuesto" role="radiogroup" aria-label="Tipo de retención">
                 <button type="button" class="calc-imp-btn activa" data-imp="IVA">IVA</button>
-                <button type="button" class="calc-imp-btn" data-imp="MUNICIPAL">Impuesto Municipal</button>
+                <button type="button" class="calc-imp-btn" data-imp="MUNICIPAL">Municipal</button>
                 <button type="button" class="calc-imp-btn" data-imp="ISLR">ISLR</button>
               </div>
             </div>
 
             <div class="calc-cabecera-grid">
               <label>N° Comprobante
-                <input type="text" id="calc-nro-comp" class="input-moderno" placeholder="Ej: 00004440 o 20261000005645">
+                <input type="text" id="calc-nro-comp" class="input-moderno" placeholder="Ej: 20261000005645">
               </label>
               <label>Fecha Comprobante (UDF)
                 <input type="date" id="calc-fecha-comp" class="input-moderno">
@@ -862,7 +905,7 @@
             </div>
             <div class="calc-sello-bar" id="calc-sello-bar">
               <div class="calc-sello-izq">
-                <strong class="calc-sello-lbl">Sello del Agente de Retención:</strong>
+                <strong class="calc-sello-lbl">Sello del Agente:</strong>
                 <select id="calc-sello-estado" class="input-moderno calc-sello-select">
                   <option value="pendiente">⚠ Sin verificar (revisar sello)</option>
                   <option value="con_sello">✓ Con sello visible (Válido)</option>
@@ -872,7 +915,7 @@
               <small id="calc-sello-detalle" class="calc-sello-detalle">Obligatorio para procesar en Softland.</small>
             </div>
             <details id="calc-extra-details" class="calc-extra-details">
-              <summary>Datos secundarios (Agente, RIFs, Período y Total PDF)</summary>
+              <summary>Datos secundarios del documento (Agente, RIFs, Período y Total PDF)</summary>
               <div class="calc-cabecera-grid" style="margin-top: 10px;">
                 <label class="span-2">Agente de Retención (Cliente)
                   <input type="text" id="calc-agente-nombre" class="input-moderno" placeholder="Razón social del cliente">
@@ -893,27 +936,19 @@
             </details>
           </div>
 
-          <!-- 2. Semáforo de Auditoría Automática ("¿Todo está acorde?") -->
-          <div id="calc-auditoria-box" class="calc-audit-box neutro">
-            <div class="calc-audit-head">
-              <strong id="calc-audit-titulo">Auditoría de Comprobante y Fechas</strong>
-              <span id="calc-audit-badge" class="calc-audit-pill">Esperando datos</span>
-            </div>
-            <ul id="calc-audit-lista" class="calc-audit-lista">
-              <li>Sube un comprobante o agrega facturas abajo para validar cálculos, tasas BCV a fecha de factura y cruce con cartera.</li>
-            </ul>
-          </div>
-
-          <!-- 3. Tabla Multilínea (Facturas + Notas de Crédito, 1 a 10+ documentos) -->
+          <!-- PASO 2: Tabla Multilínea (Facturas + Notas de Crédito) -->
           <div class="calc-card">
             <div class="calc-card-head">
-              <div>
-                <span class="calc-step-tag">2 · Documentos Afectados (Cálculo siempre a Fecha de Emisión de la Factura)</span>
-                <small class="calc-sub-hint" id="calc-docs-resumen">0 documentos</small>
+              <div class="calc-step-heading">
+                <span class="calc-step-num">2</span>
+                <div>
+                  <span class="calc-step-tag">Documentos Afectados y Conversión BCV</span>
+                  <small class="calc-sub-hint" id="calc-docs-resumen">0 documentos &bull; Tasa BCV siempre a fecha de emisión de la factura</small>
+                </div>
               </div>
               <div class="calc-docs-btns">
                 <button type="button" class="btn btn-sm" id="btn-calc-add-factura">+ Factura</button>
-                <button type="button" class="btn btn-sm calc-btn-nc" id="btn-calc-add-nc">+ Nota de Crédito (N/C)</button>
+                <button type="button" class="btn btn-sm calc-btn-nc" id="btn-calc-add-nc">+ Nota de Crédito</button>
               </div>
             </div>
 
@@ -921,15 +956,15 @@
               <table class="calc-tabla" id="calc-tabla-docs">
                 <thead>
                   <tr>
-                    <th style="width: 10%;">Tipo</th>
-                    <th style="width: 14%;">N° Fact/NC</th>
-                    <th style="width: 16%;">Fecha Fact.</th>
-                    <th class="num" style="width: 11%;">Tasa BCV</th>
-                    <th class="num" style="width: 13%;">Base (Bs.)</th>
-                    <th class="num" style="width: 8%;" id="th-calc-pct">% Ret.</th>
-                    <th class="num" style="width: 15%;">Retenido Bs.</th>
-                    <th class="num" style="width: 10%;">Monto ($)</th>
-                    <th style="width: 3%;"></th>
+                    <th style="width: 9.5%;">Tipo</th>
+                    <th style="width: 14%;">N° Fact / NC</th>
+                    <th style="width: 18.5%;">Emisión Fact.</th>
+                    <th class="num" style="width: 11.5%;">Tasa BCV</th>
+                    <th class="num" style="width: 13.5%;">Base (Bs.)</th>
+                    <th class="num" style="width: 6.5%;" id="th-calc-pct" title="% de Retención">%</th>
+                    <th class="num" style="width: 14.5%;">Retenido Bs.</th>
+                    <th class="num" style="width: 9.5%;">Monto ($)</th>
+                    <th style="width: 2.5%;"></th>
                   </tr>
                 </thead>
                 <tbody id="calc-tbody-docs"></tbody>
@@ -937,8 +972,7 @@
                   <tr class="calc-tfoot-row">
                     <td colspan="4" class="calc-tfoot-lbl">Suma total del comprobante</td>
                     <td class="num calc-tfoot-base" id="calc-tfoot-base">0,00</td>
-                    <td></td>
-                    <td class="num calc-tfoot-bs" id="calc-tfoot-bs">Bs. 0,00</td>
+                    <td colspan="2" class="num calc-tfoot-bs" id="calc-tfoot-bs">Bs. 0,00</td>
                     <td class="num calc-tfoot-usd" id="calc-tfoot-usd">$0,00</td>
                     <td></td>
                   </tr>
@@ -956,23 +990,26 @@
                 <strong id="calc-tot-nc">$0,00 <small class="calc-tot-bs">Bs. 0,00</small></strong>
               </div>
               <div class="calc-tot-item calc-tot-neto">
-                <span>Total Neto Retenido (Bs. y $)</span>
+                <span>Total Neto Retenido</span>
                 <strong id="calc-tot-neto">$0,00 <small class="calc-tot-bs">Bs. 0,00</small></strong>
               </div>
             </div>
           </div>
 
-          <!-- 4. Panel "Listo para Copiar y Pegar en Softland" -->
+          <!-- PASO 3: Panel "Listo para Copiar y Pegar en Softland" -->
           <div class="calc-card calc-softland-card">
-            <div class="calc-softland-head" style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-              <div style="flex:1;min-width:240px;">
-                <span class="calc-step-tag">3 · Listo para Copiar y Pegar en Softland (1 clic)</span>
-                <div id="calc-softland-ruta" class="calc-softland-ruta credito">
-                  Pestaña <strong>Crédito</strong> &rarr; Tipo Doc: <strong>Otro Crédito</strong> &bull; Subtipo: <strong>Retención I.V.A.</strong>
+            <div class="calc-softland-head">
+              <div class="calc-step-heading" style="flex:1;min-width:240px;">
+                <span class="calc-step-num accent">3</span>
+                <div style="flex:1;min-width:0;">
+                  <span class="calc-step-tag">Listo para Copiar y Pegar en Softland (1 clic)</span>
+                  <div id="calc-softland-ruta" class="calc-softland-ruta credito">
+                    Pestaña <strong>Crédito</strong> &rarr; Tipo Doc: <strong>Otro Crédito</strong> &bull; Subtipo: <strong>Retención I.V.A.</strong>
+                  </div>
                 </div>
               </div>
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <select id="calc-arch-destino" class="input-moderno" style="width:auto;height:32px;padding:0 10px;font-size:12px;font-weight:700;" title="Carpeta de destino en tu Archivador local">
+              <div class="calc-softland-arch-btns">
+                <select id="calc-arch-destino" class="input-moderno" title="Carpeta de destino en tu Archivador local">
                   <option value="Procesados">📁 Procesados</option>
                   <option value="Rechazados">📁 Rechazados</option>
                   <option value="Descartados">📁 Descartados</option>
