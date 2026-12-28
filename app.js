@@ -12430,7 +12430,10 @@ Reglas estrictas:
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
     if (!data || data.ok === false) {
-      throw new Error(data?.error || "Respuesta inválida del puente de correo.");
+      const errApi = new Error(data?.error || "Respuesta inválida del puente de correo.");
+      errApi.requierePermisoDrive = Boolean(data?.requierePermisoDrive);
+      errApi.urlOriginal = data?.urlOriginal || "";
+      throw errApi;
     }
     return data;
   }
@@ -12605,7 +12608,11 @@ Reglas estrictas:
     const resSlots = item?._resultadosSlots || {};
     const slots = [];
     const esItemActivo = mailState.items?.[mailState.activoIdx] === item;
+    const hayComprobantePrincipal = adjs.some((a) => !a.esSoporteBeval);
     for (let aIdx = 0; aIdx < adjs.length; aIdx++) {
+      if (hayComprobantePrincipal && adjs[aIdx]?.esSoporteBeval && !resSlots[claveSlotCorreo(aIdx, 0)]) {
+        continue; // La hoja resumen interna de Beval queda disponible en pestañas sin obligar a descartarla aparte
+      }
       let comps = item?._pdfCompsPorAdj?.[aIdx];
       if (
         esItemActivo &&
@@ -12705,7 +12712,7 @@ Reglas estrictas:
         const todoDesc = todoRev && revAdj.every((s) => s.res.modo === "descartado");
         const rUnico = adjSlots.length === 1 ? adjSlots[0].res : null;
 
-        let ico = "📎";
+        let ico = a.esEnlaceCuerpo ? "🔗" : "📎";
         let clsEstado = "";
         if (todoRev) {
           ico = hayRej ? "✕" : (todoDesc ? "⊘" : "✓");
@@ -12811,20 +12818,28 @@ Reglas estrictas:
     return new File([bytes], filename || "comprobante.pdf", { type: mimeType || "application/pdf" });
   }
 
+  function construirPayloadAdjuntoMail(item, adj) {
+    return {
+      action: "adjunto",
+      messageId: adj?.messageId || item?.messageId,
+      index: adj?.index ?? 0,
+      inline: Boolean(adj?.inline),
+      url: adj?.url || "",
+      name: adj?.name || "",
+    };
+  }
+
   async function precargarAdjuntosEnSegundoPlano(item, saltarIdx = 0) {
     const adjs = item?.adjuntos || [];
     if (adjs.length <= 1) return;
     if (!item._cacheFiles) item._cacheFiles = {};
+    const hayPrincipal = adjs.some((a) => !a.esSoporteBeval);
     for (let i = 0; i < adjs.length; i++) {
       if (i === saltarIdx || item._cacheFiles[i]) continue;
+      if (hayPrincipal && adjs[i]?.esSoporteBeval) continue;
       try {
         const adj = adjs[i];
-        const res = await mailFetchApi({
-          action: "adjunto",
-          messageId: adj.messageId || item.messageId,
-          index: adj.index,
-          inline: Boolean(adj.inline),
-        });
+        const res = await mailFetchApi(construirPayloadAdjuntoMail(item, adj));
         item._cacheFiles[i] = base64AFile(res.base64, res.name || adj.name, res.contentType || adj.contentType);
         if (mailState.items[mailState.activoIdx] === item) {
           renderBarraCorreoActivo();
@@ -12889,12 +12904,7 @@ Reglas estrictas:
     if ($("calc-procesando-titulo")) $("calc-procesando-titulo").textContent = "Descargando comprobante del correo...";
     if ($("calc-procesando-txt")) $("calc-procesando-txt").textContent = `${adj.name} (${item.from})`;
     try {
-      const res = await mailFetchApi({
-        action: "adjunto",
-        messageId: adj.messageId || item.messageId,
-        index: adj.index,
-        inline: Boolean(adj.inline),
-      });
+      const res = await mailFetchApi(construirPayloadAdjuntoMail(item, adj));
       const file = base64AFile(res.base64, res.name || adj.name, res.contentType || adj.contentType);
       item._cacheFiles[adjIdx] = file;
       // Iniciar precarga de los demás adjuntos DESPUÉS de bajar el primero para no saturar Apps Script
@@ -12907,7 +12917,26 @@ Reglas estrictas:
       }
     } catch (err) {
       if ($("calc-procesando")) $("calc-procesando").hidden = true;
-      aviso("No se pudo descargar el adjunto: " + (err.message || err));
+      const msgErr = String(err?.message || err || "");
+      const urlEnlace = err?.urlOriginal || adj?.url || "";
+      if (err?.requierePermisoDrive || /permiso|autorizarDriveYColores|external_request/i.test(msgErr)) {
+        const auditBox = $("calc-auditoria-box");
+        const auditTit = $("calc-audit-titulo");
+        const auditBadge = $("calc-audit-badge");
+        const auditLista = $("calc-audit-lista");
+        if (auditBox && auditLista) {
+          auditBox.className = "calc-audit-box warn";
+          if (auditTit) auditTit.textContent = "Permiso único de Google Drive requerido (10 seg)";
+          if (auditBadge) auditBadge.textContent = "Autorizar Drive";
+          const linkDriveBtn = urlEnlace
+            ? ` <a class="btn-audit-fix" href="${esc(urlEnlace)}" target="_blank" rel="noopener" style="text-decoration:none;">↗ Ver PDF en Drive</a>`
+            : "";
+          auditLista.innerHTML = `<li class="item-warn"><strong>Este comprobante (<code>${esc(adj.name)}</code>) viene como enlace privado de Google Drive (@beval.biz).</strong> Para que el Portal los abra y lea solo:<br>1) Abre <a class="btn-audit-fix" href="https://script.google.com/u/1/home/projects/1m38w4aPFnj2kobdZ-VSZRLMBcEfjpAdsNGnoM28WeT6EbJeqLPiwta9-/edit" target="_blank" rel="noopener" style="text-decoration:none;">🔑 Abrir Puente Apps Script</a>, arriba pulsa <strong>▷ Ejecutar</strong> (con <code>autorizarDriveYColores</code> seleccionado) y dale a <strong>Permitir</strong>.<br>2) Luego pulsa aquí: <button type="button" class="btn-audit-fix" data-jump-mail-adj="${adjIdx}">↻ Reintentar lectura de ${esc(adj.name)}</button>${linkDriveBtn}</li>`;
+        }
+        aviso("Autoriza Google Drive (1 sola vez) en Apps Script para leer comprobantes enlazados.");
+      } else {
+        aviso("No se pudo descargar el adjunto: " + msgErr);
+      }
     }
   }
 
@@ -14126,7 +14155,7 @@ Reglas estrictas:
           files.push(item._cacheFiles[i]);
         } else {
           try {
-            const res = await mailFetchApi({ action: "adjunto", messageId: item.messageId, index: adjs[i].index });
+            const res = await mailFetchApi(construirPayloadAdjuntoMail(item, adjs[i]));
             files.push(base64AFile(res.base64, res.name || adjs[i].name, res.contentType || adjs[i].contentType));
           } catch {}
         }
