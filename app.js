@@ -12608,11 +12608,7 @@ Reglas estrictas:
     const resSlots = item?._resultadosSlots || {};
     const slots = [];
     const esItemActivo = mailState.items?.[mailState.activoIdx] === item;
-    const hayComprobantePrincipal = adjs.some((a) => !a.esSoporteBeval);
     for (let aIdx = 0; aIdx < adjs.length; aIdx++) {
-      if (hayComprobantePrincipal && adjs[aIdx]?.esSoporteBeval && !resSlots[claveSlotCorreo(aIdx, 0)]) {
-        continue; // La hoja resumen interna de Beval queda disponible en pestañas sin obligar a descartarla aparte
-      }
       let comps = item?._pdfCompsPorAdj?.[aIdx];
       if (
         esItemActivo &&
@@ -12833,10 +12829,8 @@ Reglas estrictas:
     const adjs = item?.adjuntos || [];
     if (adjs.length <= 1) return;
     if (!item._cacheFiles) item._cacheFiles = {};
-    const hayPrincipal = adjs.some((a) => !a.esSoporteBeval);
     for (let i = 0; i < adjs.length; i++) {
       if (i === saltarIdx || item._cacheFiles[i]) continue;
-      if (hayPrincipal && adjs[i]?.esSoporteBeval) continue;
       try {
         const adj = adjs[i];
         const res = await mailFetchApi(construirPayloadAdjuntoMail(item, adj));
