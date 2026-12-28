@@ -10557,6 +10557,549 @@ Reglas estrictas:
     return { imagenes, textoWord };
   }
 
+  function envolverTextoCanvasExcel(ctx, texto, maxW, maxLineas = 4) {
+    const limpio = String(texto ?? "").replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim();
+    if (!limpio) return [];
+    if (ctx.measureText(limpio).width <= maxW) return [limpio];
+    const palabras = limpio.split(" ");
+    const lineas = [];
+    let actual = "";
+    for (const p of palabras) {
+      const cand = actual ? `${actual} ${p}` : p;
+      if (!actual || ctx.measureText(cand).width <= maxW) {
+        actual = cand;
+      } else {
+        lineas.push(actual);
+        actual = p;
+        if (lineas.length >= maxLineas - 1) break;
+      }
+    }
+    if (actual && lineas.length < maxLineas) {
+      const idxResto = palabras.slice(
+        lineas.join(" ").split(" ").filter(Boolean).length
+      ).join(" ");
+      lineas.push(idxResto || actual);
+    }
+    return lineas.slice(0, maxLineas);
+  }
+
+  function renderizarHojaExcelRealACanvas(ws, imagenesEmbebidas, nombreArchivo, nombreHoja) {
+    const range = window.XLSX.utils.decode_range(ws["!ref"] || "A1:A1");
+    const rowsMeta = ws["!rows"] || [];
+    const colsMeta = ws["!cols"] || [];
+    const mergesRaw = Array.isArray(ws["!merges"]) ? ws["!merges"] : [];
+
+    const filaOculta = (r) => {
+      const rm = rowsMeta[r];
+      return Boolean(rm && (rm.hidden || (typeof rm.hpt === "number" && rm.hpt < 3) || (typeof rm.hpx === "number" && rm.hpx < 4)));
+    };
+    const colOculta = (c) => {
+      const cm = colsMeta[c];
+      return Boolean(cm && (cm.hidden || (typeof cm.wpx === "number" && cm.wpx < 4) || (typeof cm.wch === "number" && cm.wch < 0.5)));
+    };
+
+    // 1. Detectar última fila y última columna con datos reales
+    const limR = Math.min(range.e.r, range.s.r + 220);
+    const limC = Math.min(range.e.c, range.s.c + 24);
+    let maxR = range.s.r;
+    let maxC = range.s.c;
+    for (let r = range.s.r; r <= limR; r++) {
+      if (filaOculta(r)) continue;
+      for (let c = range.s.c; c <= limC; c++) {
+        if (colOculta(c)) continue;
+        const cell = ws[window.XLSX.utils.encode_cell({ r, c })];
+        if (cell && cell.v !== undefined && cell.v !== null && String(cell.v).trim() !== "") {
+          if (r > maxR) maxR = r;
+          if (c > maxC) maxC = c;
+        }
+      }
+    }
+    // Expandir maxC si alguna celda combinada con texto se extiende a la derecha
+    for (const m of mergesRaw) {
+      if (m.s.r <= maxR && !filaOculta(m.s.r)) {
+        const topCell = ws[window.XLSX.utils.encode_cell({ r: m.s.r, c: m.s.c })];
+        if (topCell && topCell.v !== undefined && topCell.v !== null && String(topCell.v).trim() !== "") {
+          maxC = Math.max(maxC, Math.min(limC, m.e.c));
+          maxR = Math.max(maxR, Math.min(limR, m.e.r));
+        }
+      }
+    }
+
+    const colsVis = [];
+    for (let c = range.s.c; c <= maxC; c++) {
+      if (!colOculta(c)) colsVis.push(c);
+    }
+    if (colsVis.length === 0) colsVis.push(0);
+
+    // 2. Construir lista de filas visibles (comprimiendo bloques largos de >1 filas vacías de plantilla)
+    const filasVis = [];
+    let rachaVacias = 0;
+    for (let r = range.s.r; r <= maxR; r++) {
+      if (filaOculta(r)) continue;
+      let tieneDato = false;
+      for (const c of colsVis) {
+        const cell = ws[window.XLSX.utils.encode_cell({ r, c })];
+        if (cell && cell.v !== undefined && cell.v !== null && String(cell.v).trim() !== "") {
+          tieneDato = true;
+          break;
+        }
+      }
+      if (!tieneDato) {
+        for (const m of mergesRaw) {
+          if (r > m.s.r && r <= m.e.r) {
+            const tc = ws[window.XLSX.utils.encode_cell({ r: m.s.r, c: m.s.c })];
+            if (tc && tc.v !== undefined && String(tc.v).trim() !== "") {
+              tieneDato = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!tieneDato) {
+        rachaVacias++;
+        if (rachaVacias > 1) continue;
+      } else {
+        rachaVacias = 0;
+      }
+      filasVis.push(r);
+    }
+    if (filasVis.length === 0) filasVis.push(0);
+
+    // 3. Detectar fila de encabezados de la tabla fiscal para dar formato contable exacto por columna
+    let tablaHeaderVisIdx = -1;
+    const colTipos = new Array(colsVis.length).fill("texto"); // "fecha" | "id" | "pct" | "monto" | "retenido" | "texto"
+    for (let vi = 0; vi < filasVis.length; vi++) {
+      const r = filasVis[vi];
+      const textos = colsVis.map((c) => {
+        const cell = ws[window.XLSX.utils.encode_cell({ r, c })];
+        return normalizarTexto(String(cell?.v ?? "")).toLowerCase();
+      });
+      const tieneFact = textos.some((x) => x.includes("factura") || x.includes("documento"));
+      const tieneBaseORet = textos.some((x) => x.includes("base") || x.includes("retenido") || x.includes("retencion"));
+      if (tieneFact && tieneBaseORet) {
+        tablaHeaderVisIdx = vi;
+        textos.forEach((t, ci) => {
+          if (!t) return;
+          if (/\bfecha\b/.test(t)) colTipos[ci] = "fecha";
+          else if (t.includes("alic") || t.includes("%")) colTipos[ci] = "pct";
+          else if (t.includes("reten")) colTipos[ci] = "retenido";
+          else if (t.includes("total") || t.includes("compra") || t.includes("base") || t.includes("imponible") || t.includes("impuesto") || t.includes("iva") || t.includes("monto") || t.includes("exento")) colTipos[ci] = "monto";
+          else if (t.includes("factura") || t.includes("control") || t.includes("debito") || t.includes("credito") || t.includes("afectad") || t.includes("trans") || t.includes("oper")) colTipos[ci] = "id";
+        });
+        break;
+      }
+    }
+
+    // 4. Mapear celdas combinadas (!merges) al índice visual (vi, ci)
+    const mergeAnchor = new Map();
+    const mergeCovered = new Set();
+    for (const m of mergesRaw) {
+      let sVi = -1, eVi = -1, sCi = -1, eCi = -1;
+      for (let vi = 0; vi < filasVis.length; vi++) {
+        if (filasVis[vi] >= m.s.r && filasVis[vi] <= m.e.r) {
+          if (sVi < 0) sVi = vi;
+          eVi = vi;
+        }
+      }
+      for (let ci = 0; ci < colsVis.length; ci++) {
+        if (colsVis[ci] >= m.s.c && colsVis[ci] <= m.e.c) {
+          if (sCi < 0) sCi = ci;
+          eCi = ci;
+        }
+      }
+      if (sVi >= 0 && sCi >= 0 && (eVi > sVi || eCi > sCi)) {
+        mergeAnchor.set(`${sVi}:${sCi}`, { endVi: eVi, endCi: eCi });
+        for (let vi = sVi; vi <= eVi; vi++) {
+          for (let ci = sCi; ci <= eCi; ci++) {
+            if (vi !== sVi || ci !== sCi) mergeCovered.add(`${vi}:${ci}`);
+          }
+        }
+      }
+    }
+
+    const measureCanvas = document.createElement("canvas");
+    const mCtx = measureCanvas.getContext("2d");
+
+    const fmtCeldaVisual = (cell, vi, ci) => {
+      if (!cell || cell.v === undefined || cell.v === null || String(cell.v).trim() === "") {
+        return { txt: "", align: "left", bold: false };
+      }
+      const esCabTabla = vi === tablaHeaderVisIdx;
+      const enZonaDatos = tablaHeaderVisIdx >= 0 && vi > tablaHeaderVisIdx;
+      const cTipo = colTipos[ci];
+      const wStr = cell.w !== undefined ? String(cell.w).trim() : "";
+
+      if (typeof cell.v === "number" && isFinite(cell.v)) {
+        if (/\d{1,2}[/-]\d{1,2}[/-]\d{2,4}/.test(wStr)) {
+          return { txt: wStr, align: "center", bold: false };
+        }
+        if (enZonaDatos && cTipo === "fecha" && cell.v > 35000 && cell.v < 60000 && window.XLSX?.SSF) {
+          const dt = window.XLSX.SSF.parse_date_code(cell.v);
+          if (dt) return { txt: `${String(dt.d).padStart(2, "0")}/${String(dt.m).padStart(2, "0")}/${dt.y}`, align: "center", bold: false };
+        }
+        if (enZonaDatos && cTipo === "pct") {
+          const p = (cell.v > 0 && cell.v <= 1) ? Math.round(cell.v * 10000) / 100 : Math.round(cell.v * 100) / 100;
+          return { txt: `${String(p).replace(".", ",")}%`, align: "center", bold: false };
+        }
+        if (enZonaDatos && cTipo === "id") {
+          return { txt: Number.isInteger(cell.v) ? String(cell.v) : String(cell.v).replace(/\.0+$/, ""), align: "center", bold: true };
+        }
+        if (enZonaDatos && (cTipo === "monto" || cTipo === "retenido")) {
+          return { txt: fmtBs(Math.round(cell.v * 100) / 100), align: "right", bold: cTipo === "retenido" };
+        }
+        if (Number.isInteger(cell.v) && Math.abs(cell.v) >= 1000 && !/[.,]\d{2}$/.test(wStr)) {
+          return { txt: String(cell.v), align: "right", bold: false };
+        }
+        return { txt: fmtBs(Math.round(cell.v * 100) / 100), align: "right", bold: false };
+      }
+
+      const s = String(cell.v).replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim();
+      if (esCabTabla) return { txt: s, align: "center", bold: true };
+      if (/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/.test(s)) return { txt: s, align: "center", bold: false };
+      if (enZonaDatos && cTipo === "id") return { txt: s, align: "center", bold: true };
+      return { txt: s, align: "left", bold: /^COMPROBANTE|^TOTALES?\b|^N[°º]\s*\d/i.test(s) };
+    };
+
+    // 5. Calcular anchos óptimos de columna (sin truncar jamás montos ni números de factura)
+    const colW = colsVis.map((c, ci) => {
+      const cm = colsMeta[c];
+      const baseW = cm?.wch ? Math.round(cm.wch * 7.8 + 16) : 102;
+      const cTipo = colTipos[ci];
+      const minTipo = (cTipo === "monto" || cTipo === "retenido") ? 112 : (cTipo === "pct" ? 68 : 84);
+      return Math.max(minTipo, Math.min(185, baseW));
+    });
+
+    for (let vi = 0; vi < filasVis.length; vi++) {
+      const r = filasVis[vi];
+      for (let ci = 0; ci < colsVis.length; ci++) {
+        const key = `${vi}:${ci}`;
+        if (mergeCovered.has(key) || mergeAnchor.has(key)) continue;
+        if (vi === tablaHeaderVisIdx) continue;
+        const cell = ws[window.XLSX.utils.encode_cell({ r, c: colsVis[ci] })];
+        const info = fmtCeldaVisual(cell, vi, ci);
+        if (!info.txt) continue;
+        if (info.align === "left" && (tablaHeaderVisIdx < 0 || vi < tablaHeaderVisIdx)) {
+          const nextCell = ci + 1 < colsVis.length ? ws[window.XLSX.utils.encode_cell({ r, c: colsVis[ci + 1] })] : null;
+          if (nextCell === undefined || String(nextCell?.v ?? "").trim() === "") continue;
+        }
+        mCtx.font = `${info.bold ? "bold " : ""}13.5px "Segoe UI", Arial, sans-serif`;
+        const need = Math.ceil(mCtx.measureText(info.txt).width) + 18;
+        if (need > colW[ci]) colW[ci] = Math.min(240, need);
+      }
+    }
+
+    // Detectar desborde horizontal tipo Excel (celdas de texto con vecinas derechas vacías)
+    for (let vi = 0; vi < filasVis.length; vi++) {
+      if (vi === tablaHeaderVisIdx) continue;
+      const r = filasVis[vi];
+      for (let ci = 0; ci < colsVis.length; ci++) {
+        const key = `${vi}:${ci}`;
+        if (mergeCovered.has(key) || mergeAnchor.has(key)) continue;
+        const cell = ws[window.XLSX.utils.encode_cell({ r, c: colsVis[ci] })];
+        const info = fmtCeldaVisual(cell, vi, ci);
+        if (!info.txt || info.align !== "left") continue;
+        mCtx.font = `${info.bold ? "bold " : ""}13.5px "Segoe UI", Arial, sans-serif`;
+        const wTxt = mCtx.measureText(info.txt).width + 16;
+        if (wTxt <= colW[ci]) continue;
+        let accW = colW[ci];
+        let endCi = ci;
+        while (endCi + 1 < colsVis.length && accW < wTxt) {
+          const kNext = `${vi}:${endCi + 1}`;
+          if (mergeCovered.has(kNext) || mergeAnchor.has(kNext)) break;
+          const nextCell = ws[window.XLSX.utils.encode_cell({ r, c: colsVis[endCi + 1] })];
+          if (nextCell && nextCell.v !== undefined && String(nextCell.v).trim() !== "") break;
+          endCi++;
+          accW += colW[endCi];
+        }
+        if (endCi > ci) {
+          mergeAnchor.set(key, { endVi: vi, endCi });
+          for (let k = ci + 1; k <= endCi; k++) mergeCovered.add(`${vi}:${k}`);
+        }
+      }
+    }
+
+    // 6. Calcular alturas dinámicas de cada fila según líneas envueltas
+    const celdasPrep = new Map();
+    const rowH = filasVis.map((r, vi) => (vi === tablaHeaderVisIdx ? 42 : 28));
+
+    for (let vi = 0; vi < filasVis.length; vi++) {
+      const r = filasVis[vi];
+      const textoFilaCompleta = colsVis.map((c) => String(ws[window.XLSX.utils.encode_cell({ r, c })]?.v ?? "")).join(" ");
+      const esFilaTotales = tablaHeaderVisIdx >= 0 && vi > tablaHeaderVisIdx && /\bTOTALES\b|\bTOTAL\s+A\s+PAGAR\b|\bTOTAL\s+GENERAL\b/i.test(textoFilaCompleta);
+
+      for (let ci = 0; ci < colsVis.length; ci++) {
+        const key = `${vi}:${ci}`;
+        if (mergeCovered.has(key)) continue;
+        const mSpan = mergeAnchor.get(key);
+        const endCi = mSpan ? mSpan.endCi : ci;
+        const endVi = mSpan ? mSpan.endVi : vi;
+        let spanW = 0;
+        for (let k = ci; k <= endCi; k++) spanW += colW[k];
+
+        const cell = ws[window.XLSX.utils.encode_cell({ r, c: colsVis[ci] })];
+        const info = fmtCeldaVisual(cell, vi, ci);
+        if (!info.txt) continue;
+
+        const bold = info.bold || esFilaTotales || vi === tablaHeaderVisIdx;
+        const fontSize = vi === 0 && /COMPROBANTE/i.test(info.txt) ? 15 : (vi === tablaHeaderVisIdx ? 12 : 13.5);
+        mCtx.font = `${bold ? "bold " : ""}${fontSize}px "Segoe UI", Arial, sans-serif`;
+        const maxLines = vi === tablaHeaderVisIdx ? 3 : 4;
+        const lines = envolverTextoCanvasExcel(mCtx, info.txt, Math.max(40, spanW - 14), maxLines);
+        celdasPrep.set(key, { lines, align: info.align, bold, fontSize, esFilaTotales, endVi, endCi });
+
+        if (endVi === vi) {
+          const lineH = vi === tablaHeaderVisIdx ? 15 : 17;
+          const needH = lines.length * lineH + 12;
+          if (needH > rowH[vi]) rowH[vi] = needH;
+        }
+      }
+    }
+
+    // 7. Espacio inferior en la misma cuadrícula Excel para el sello/firma incrustada
+    const imgsEsc = (imagenesEmbebidas || []).map((it) => {
+      const sc = Math.min(1.15, 460 / Math.max(it.img.width, 1), 250 / Math.max(it.img.height, 1));
+      return { name: it.name, img: it.img, dw: Math.round(it.img.width * sc), dh: Math.round(it.img.height * sc) };
+    });
+    const extraFilasSello = imgsEsc.length > 0 ? Math.max(7, Math.ceil((Math.max(...imgsEsc.map((x) => x.dh)) + 36) / 26)) : 2;
+    const extraH = extraFilasSello * 26;
+
+    const GUTTER_W = 42;
+    const COL_HDR_H = 26;
+    const TOP_BAR_H = 38;
+    const PAD_OUT = 12;
+    const gridW = GUTTER_W + colW.reduce((s, w) => s + w, 0);
+    const gridH = COL_HDR_H + rowH.reduce((s, h) => s + h, 0) + extraH;
+    const logicalW = gridW + PAD_OUT * 2;
+    const logicalH = TOP_BAR_H + gridH + PAD_OUT * 2;
+
+    const DPR = logicalW > 1600 ? 1.55 : 1.75;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(logicalW * DPR);
+    canvas.height = Math.round(logicalH * DPR);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(DPR, DPR);
+
+    ctx.fillStyle = "#eef2f6";
+    ctx.fillRect(0, 0, logicalW, logicalH);
+
+    // Barra superior estilo Microsoft Excel
+    ctx.fillStyle = "#107c41";
+    ctx.fillRect(PAD_OUT, PAD_OUT, gridW, TOP_BAR_H);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = 'bold 13.5px "Segoe UI", Arial, sans-serif';
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`📗 ${nombreArchivo || "Comprobante.xlsx"}`, PAD_OUT + 14, PAD_OUT + TOP_BAR_H / 2);
+
+    const tabTxt = `Hoja: ${nombreHoja || "Hoja1"}`;
+    ctx.font = 'bold 12px "Segoe UI", Arial, sans-serif';
+    const tabW = Math.ceil(ctx.measureText(tabTxt).width) + 24;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(PAD_OUT + gridW - tabW - 10, PAD_OUT + 6, tabW, TOP_BAR_H - 6);
+    ctx.fillStyle = "#107c41";
+    ctx.fillText(tabTxt, PAD_OUT + gridW - tabW + 2, PAD_OUT + 6 + (TOP_BAR_H - 6) / 2);
+
+    const ox = PAD_OUT;
+    const oy = PAD_OUT + TOP_BAR_H;
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(ox, oy, gridW, gridH);
+
+    const colX = [ox + GUTTER_W];
+    for (let i = 0; i < colW.length; i++) colX.push(colX[i] + colW[i]);
+    const rowY = [oy + COL_HDR_H];
+    for (let i = 0; i < rowH.length; i++) rowY.push(rowY[i] + rowH[i]);
+    const lastDataY = rowY[rowY.length - 1];
+    for (let er = 1; er <= extraFilasSello; er++) rowY.push(lastDataY + er * 26);
+
+    // Encabezados de letras A, B, C... y esquina
+    ctx.fillStyle = "#f1f5f9";
+    ctx.fillRect(ox, oy, gridW, COL_HDR_H);
+    ctx.fillRect(ox, oy, GUTTER_W, gridH);
+
+    ctx.fillStyle = "#cbd5e1";
+    ctx.beginPath();
+    ctx.moveTo(ox + GUTTER_W - 6, oy + COL_HDR_H - 16);
+    ctx.lineTo(ox + GUTTER_W - 6, oy + COL_HDR_H - 5);
+    ctx.lineTo(ox + GUTTER_W - 17, oy + COL_HDR_H - 5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.font = 'bold 12px "Segoe UI", Arial, sans-serif';
+    ctx.fillStyle = "#475569";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let ci = 0; ci < colsVis.length; ci++) {
+      const letra = window.XLSX.utils.encode_col(colsVis[ci]);
+      ctx.fillText(letra, colX[ci] + colW[ci] / 2, oy + COL_HDR_H / 2);
+    }
+
+    // Números de fila reales en el margen izquierdo
+    ctx.font = '11.5px "Segoe UI", Arial, sans-serif';
+    ctx.fillStyle = "#64748b";
+    const lastRealRowNum = filasVis[filasVis.length - 1] + 1;
+    for (let vi = 0; vi < filasVis.length; vi++) {
+      ctx.fillText(String(filasVis[vi] + 1), ox + GUTTER_W / 2, rowY[vi] + rowH[vi] / 2);
+    }
+    for (let er = 0; er < extraFilasSello; er++) {
+      const ryTop = rowY[filasVis.length + er];
+      ctx.fillText(String(lastRealRowNum + er + 1), ox + GUTTER_W / 2, ryTop + 13);
+    }
+
+    // Fondos especiales de filas y columna Retenido
+    for (let vi = 0; vi < filasVis.length; vi++) {
+      const r = filasVis[vi];
+      const txtF = colsVis.map((c) => String(ws[window.XLSX.utils.encode_cell({ r, c })]?.v ?? "")).join(" ");
+      const esTot = tablaHeaderVisIdx >= 0 && vi > tablaHeaderVisIdx && /\bTOTALES\b|\bTOTAL\s+A\s+PAGAR\b|\bTOTAL\s+GENERAL\b/i.test(txtF);
+      if (vi === tablaHeaderVisIdx) {
+        ctx.fillStyle = "#e2e8f0";
+        ctx.fillRect(colX[0], rowY[vi], gridW - GUTTER_W, rowH[vi]);
+      } else if (esTot) {
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillRect(colX[0], rowY[vi], gridW - GUTTER_W, rowH[vi]);
+      } else if (tablaHeaderVisIdx >= 0 && vi > tablaHeaderVisIdx) {
+        for (let ci = 0; ci < colsVis.length; ci++) {
+          if (colTipos[ci] === "retenido") {
+            const cCell = ws[window.XLSX.utils.encode_cell({ r, c: colsVis[ci] })];
+            if (cCell && String(cCell.v ?? "").trim() !== "") {
+              ctx.fillStyle = "#fefce8";
+              ctx.fillRect(colX[ci], rowY[vi], colW[ci], rowH[vi]);
+            }
+          }
+        }
+      }
+    }
+
+    // Cuadrícula de celdas Excel respetando celdas combinadas
+    ctx.strokeStyle = "#d5dee8";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy + COL_HDR_H + 0.5);
+    ctx.lineTo(ox + gridW, oy + COL_HDR_H + 0.5);
+    ctx.moveTo(ox + GUTTER_W + 0.5, oy);
+    ctx.lineTo(ox + GUTTER_W + 0.5, oy + gridH);
+    for (let ci = 0; ci <= colsVis.length; ci++) {
+      ctx.moveTo(colX[ci] + 0.5, oy);
+      ctx.lineTo(colX[ci] + 0.5, oy + COL_HDR_H);
+    }
+    for (let ri = 0; ri < rowY.length; ri++) {
+      ctx.moveTo(ox, rowY[ri] + 0.5);
+      ctx.lineTo(ox + GUTTER_W, rowY[ri] + 0.5);
+    }
+    ctx.stroke();
+
+    const ownerMerge = (vi, ci) => {
+      if (vi >= filasVis.length) return null;
+      for (const [k, sp] of mergeAnchor.entries()) {
+        const [sV, sC] = k.split(":").map(Number);
+        if (vi >= sV && vi <= sp.endVi && ci >= sC && ci <= sp.endCi) {
+          return `${sV}:${sC}`;
+        }
+      }
+      return null;
+    };
+
+    ctx.beginPath();
+    const totalGridRows = filasVis.length + extraFilasSello;
+    for (let vi = 0; vi < totalGridRows; vi++) {
+      for (let ci = 0; ci < colsVis.length; ci++) {
+        const ow = ownerMerge(vi, ci);
+        const owRight = ci + 1 < colsVis.length ? ownerMerge(vi, ci + 1) : "__OUT__";
+        const owDown = vi + 1 < totalGridRows ? ownerMerge(vi + 1, ci) : "__OUT__";
+        if (!ow || ow !== owRight) {
+          ctx.moveTo(colX[ci + 1] + 0.5, rowY[vi]);
+          ctx.lineTo(colX[ci + 1] + 0.5, rowY[vi + 1]);
+        }
+        if (!ow || ow !== owDown) {
+          ctx.moveTo(colX[ci], rowY[vi + 1] + 0.5);
+          ctx.lineTo(colX[ci + 1], rowY[vi + 1] + 0.5);
+        }
+      }
+    }
+    ctx.stroke();
+
+    if (tablaHeaderVisIdx >= 0) {
+      ctx.strokeStyle = "#64748b";
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(colX[0], rowY[tablaHeaderVisIdx], gridW - GUTTER_W, rowH[tablaHeaderVisIdx]);
+    }
+
+    // 8. Pintar el contenido de cada celda
+    for (const [key, data] of celdasPrep.entries()) {
+      const [vi, ci] = key.split(":").map(Number);
+      const x0 = colX[ci];
+      const x1 = colX[data.endCi + 1];
+      const y0 = rowY[vi];
+      const y1 = rowY[data.endVi + 1];
+      const boxW = x1 - x0;
+      const boxH = y1 - y0;
+
+      if (data.esFilaTotales) {
+        ctx.strokeStyle = "#475569";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(colX[0], y0 + 0.5);
+        ctx.lineTo(ox + gridW, y0 + 0.5);
+        ctx.stroke();
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0 + 2, y0 + 1, boxW - 4, boxH - 2);
+      ctx.clip();
+
+      ctx.font = `${data.bold ? "bold " : ""}${data.fontSize}px "Segoe UI", Arial, sans-serif`;
+      ctx.fillStyle = "#0f172a";
+      ctx.textBaseline = "middle";
+      const lineH = vi === tablaHeaderVisIdx ? 15 : 17;
+      const totalTxtH = data.lines.length * lineH;
+      let startY = y0 + (boxH - totalTxtH) / 2 + lineH / 2;
+
+      for (const ln of data.lines) {
+        if (data.align === "right") {
+          ctx.textAlign = "right";
+          ctx.fillText(ln, x1 - 7, startY);
+        } else if (data.align === "center") {
+          ctx.textAlign = "center";
+          ctx.fillText(ln, x0 + boxW / 2, startY);
+        } else {
+          ctx.textAlign = "left";
+          ctx.fillText(ln, x0 + 7, startY);
+        }
+        startY += lineH;
+      }
+      ctx.restore();
+    }
+
+    // 9. Dibujar sello húmedo / firma flotando sobre la hoja Excel
+    if (imgsEsc.length > 0) {
+      let xImg = colX[0] + 18;
+      const yImg = lastDataY + 14;
+      for (const im of imgsEsc) {
+        if (xImg + im.dw > ox + gridW - 12) break;
+        ctx.save();
+        ctx.shadowColor = "rgba(15, 23, 42, 0.14)";
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 2;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(xImg - 3, yImg - 3, im.dw + 6, im.dh + 6);
+        ctx.restore();
+        ctx.strokeStyle = "#cbd5e1";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(xImg - 3, yImg - 3, im.dw + 6, im.dh + 6);
+        ctx.drawImage(im.img, xImg, yImg, im.dw, im.dh);
+        xImg += im.dw + 28;
+      }
+    }
+
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(ox, PAD_OUT, gridW, TOP_BAR_H + gridH);
+
+    canvas._esHojaExcelAncha = colsVis.length >= 8;
+    return canvas;
+  }
+
   function formatearCeldaExcelTextoCalc(val) {
     if (val === null || val === undefined) return "";
     if (typeof val === "number" && isFinite(val)) {
@@ -10801,7 +11344,7 @@ Reglas estrictas:
         const buf = await file.arrayBuffer();
         const zipMedia = await extraerMediaYTextoDeOpenXmlZip(buf);
         tieneImagenSelloOffice = zipMedia.imagenes.length > 0;
-        const wb = window.XLSX.read(buf, { type: "array", cellNF: true, cellDates: false });
+        const wb = window.XLSX.read(buf, { type: "array", cellNF: true, cellStyles: true, cellDates: false });
         const todasFilasVisibles = [];
 
         (wb.SheetNames || []).forEach((sName, sIdx) => {
@@ -10846,10 +11389,11 @@ Reglas estrictas:
             }
             paginasLineas.push(lineasTexto);
             lineasPos.push(...lineasTexto);
-            const canvasHoja = renderizarDocumentoTextoEImagenesACanvas(
-              lineasTexto,
+            const canvasHoja = renderizarHojaExcelRealACanvas(
+              ws,
               sIdx === 0 ? zipMedia.imagenes : [],
-              `Excel: ${file.name || "Comprobante.xls"} · ${sName}`
+              file.name || "Comprobante.xlsx",
+              sName
             );
             paginasCanvas.push(canvasHoja);
           }
@@ -10900,7 +11444,7 @@ Reglas estrictas:
 
       calcState.paginasCanvas = paginasCanvas;
       calcState.paginaActual = 0;
-      calcState.zoom = 1.0;
+      calcState.zoom = paginasCanvas[0]?._esHojaExcelAncha ? 1.5 : 1.0;
 
       const tieneGemini = Boolean(obtenerGeminiKey());
       let datosFinales = null;
@@ -11578,6 +12122,9 @@ Reglas estrictas:
   const STORAGE_KEY_MAIL_TOKEN = "beval_calc_mail_token_v1";
   const STORAGE_KEY_MAIL_NOTAS = "beval_calc_mail_notas_rapidas_v1";
   const STORAGE_KEY_MAIL_DESCARTADOS = "beval_calc_mail_descartados_v1";
+  const STORAGE_KEY_MAIL_DESCARTADOS_PAG = "beval_calc_mail_descartados_pag_v1";
+  const SESSION_KEY_MAIL_SLOTS_PARCIAL = "beval_calc_mail_slots_parcial_v1";
+  const SESSION_KEY_MAIL_RESPONDIDOS = "beval_calc_mail_respondidos_v1";
 
   const NOTAS_RAPIDAS_DEFAULT = {
     aprobado: [
@@ -11606,6 +12153,7 @@ Reglas estrictas:
     busqueda: "",
     items: [],
     descartados: new Set(),
+    descartadosPagina: new Set(),
     activoIdx: -1,
     activoAdjIdx: 0,
     cargando: false,
@@ -11619,6 +12167,12 @@ Reglas estrictas:
     } catch {
       mailState.descartados = new Set();
     }
+    try {
+      const arrPag = JSON.parse(localStorage.getItem(STORAGE_KEY_MAIL_DESCARTADOS_PAG) || "[]");
+      mailState.descartadosPagina = new Set(Array.isArray(arrPag) ? arrPag : []);
+    } catch {
+      mailState.descartadosPagina = new Set();
+    }
   }
   cargarDescartadosMail();
 
@@ -11626,6 +12180,70 @@ Reglas estrictas:
     try {
       localStorage.setItem(STORAGE_KEY_MAIL_DESCARTADOS, JSON.stringify([...mailState.descartados]));
     } catch {}
+  }
+
+  function guardarDescartadosPaginaMail() {
+    try {
+      localStorage.setItem(STORAGE_KEY_MAIL_DESCARTADOS_PAG, JSON.stringify([...mailState.descartadosPagina]));
+    } catch {}
+  }
+
+  function guardarProgresoSlotsSesion(threadId, resultadosSlots) {
+    if (!threadId) return;
+    try {
+      const map = JSON.parse(sessionStorage.getItem(SESSION_KEY_MAIL_SLOTS_PARCIAL) || "{}");
+      if (!resultadosSlots || Object.keys(resultadosSlots).length === 0) {
+        delete map[threadId];
+      } else {
+        const serializable = {};
+        for (const [k, r] of Object.entries(resultadosSlots)) {
+          if (!r) continue;
+          serializable[k] = {
+            slotKey: r.slotKey,
+            adjIdx: r.adjIdx,
+            compIdx: r.compIdx,
+            nombreArchivo: r.nombreArchivo,
+            modo: r.modo,
+            mensaje: r.mensaje,
+            datos: r.datos,
+            snap: r.snap,
+            uiState: r.uiState,
+            _yaArchivado: Boolean(r._yaArchivado),
+          };
+        }
+        map[threadId] = serializable;
+      }
+      sessionStorage.setItem(SESSION_KEY_MAIL_SLOTS_PARCIAL, JSON.stringify(map));
+    } catch {}
+  }
+
+  function registrarRespondidoSesion(threadId, estadoFinal) {
+    if (!threadId) return;
+    try {
+      const map = JSON.parse(sessionStorage.getItem(SESSION_KEY_MAIL_RESPONDIDOS) || "{}");
+      map[threadId] = { estado: estadoFinal, ts: Date.now() };
+      sessionStorage.setItem(SESSION_KEY_MAIL_RESPONDIDOS, JSON.stringify(map));
+    } catch {}
+  }
+
+  function obtenerRespondidoSesion(threadId) {
+    if (!threadId) return null;
+    try {
+      const map = JSON.parse(sessionStorage.getItem(SESSION_KEY_MAIL_RESPONDIDOS) || "{}");
+      return map[threadId] || null;
+    } catch {
+      return null;
+    }
+  }
+
+  function cargarProgresoSlotsSesion(threadId) {
+    if (!threadId) return null;
+    try {
+      const map = JSON.parse(sessionStorage.getItem(SESSION_KEY_MAIL_SLOTS_PARCIAL) || "{}");
+      return map[threadId] || null;
+    } catch {
+      return null;
+    }
   }
 
   function descartarCorreoSinResponder(idx) {
@@ -11701,6 +12319,49 @@ Reglas estrictas:
     } catch {}
   }
 
+  const ETIQUETAS_GMAIL_FINALIZADAS = new Set([
+    "RETENCIÓN/Procesado",
+    "RETENCIÓN/Aprobada",
+    "RETENCIÓN/Rechazado",
+    "RETENCIÓN/Rechazada",
+    "RETENCIÓN/Mixto",
+  ]);
+
+  function esCorreoYaProcesadoCalc(item) {
+    if (!item) return false;
+    if (item.reenvioConAdjunto) return false; // Trae nuevo adjunto enviado después de nuestra última respuesta
+    if (mailState.descartadosPagina.has(item.threadId)) return true;
+    if (["aprobado", "rechazado", "mixto", "descartado"].includes(item.estado)) return true;
+    const lbls = Array.isArray(item.labels) ? item.labels : [];
+    if (lbls.some((l) => ETIQUETAS_GMAIL_FINALIZADAS.has(l))) return true;
+    if ((item._conteoRes?.aprobados || 0) > 0 || (item._conteoRes?.rechazados || 0) > 0) return true;
+    return false;
+  }
+
+  function avanzarSiguienteCorreoOCerrar(idxActual) {
+    const esCandidatoPend = (x) => (
+      x
+      && !mailState.descartados.has(x.threadId)
+      && !esCorreoYaProcesadoCalc(x)
+      && (x.adjuntos || []).length > 0
+      && (mailState.filtro !== "recibidos" ? x.isUnread : true)
+    );
+    let sig = mailState.items.findIndex((x, i) => i > idxActual && esCandidatoPend(x));
+    if (sig < 0) {
+      sig = mailState.items.findIndex((x, i) => i < idxActual && esCandidatoPend(x));
+    }
+    if (sig >= 0 && sig !== idxActual) {
+      abrirCorreoEnCalculadora(sig, 0, 0);
+    } else {
+      mailState.activoIdx = -1;
+      mailState.activoAdjIdx = 0;
+      limpiarModuloCalculadora();
+      renderBarraCorreoActivo();
+      renderListaCorreosCalc();
+      actualizarBadgeCorreoCalc();
+    }
+  }
+
   function actualizarBadgeCorreoCalc() {
     const cfg = obtenerMailConfig();
     const dot = $("calc-mail-dot");
@@ -11713,7 +12374,12 @@ Reglas estrictas:
       } else if (mailState.cargando) {
         txt.textContent = "✉ Cargando...";
       } else {
-        const visibles = mailState.items.filter((x) => !mailState.descartados.has(x.threadId) && (x.adjuntos || []).length > 0).length;
+        const visibles = mailState.items.filter((x) => {
+          if (mailState.descartados.has(x.threadId)) return false;
+          if (!x.adjuntos || x.adjuntos.length === 0) return false;
+          if (mailState.filtro === "recibidos" && esCorreoYaProcesadoCalc(x)) return false;
+          return true;
+        }).length;
         txt.textContent = mailState.items.length > 0
           ? `✉ Bandeja (${visibles})`
           : `✉ Bandeja Correo`;
@@ -11826,6 +12492,7 @@ Reglas estrictas:
         } else {
           if (estaDesc) return false;
           if (!item.adjuntos || item.adjuntos.length === 0) return false;
+          if (mailState.filtro === "recibidos" && esCorreoYaProcesadoCalc(item)) return false;
         }
         if (!q) return true;
         const blob = normalizarTexto(`${item.from} ${item.subject} ${item.snippet} ${(item.adjuntos || []).map((a) => a.name).join(" ")}`).toLowerCase();
@@ -11864,22 +12531,32 @@ Reglas estrictas:
       const lbls = item.labels || [];
       const cAp = item._conteoRes?.aprobados || 0;
       const cRe = item._conteoRes?.rechazados || 0;
-      const esMixto = item.estado === "mixto" || (cAp > 0 && cRe > 0) || ((lbls.includes("RETENCIÓN/Aprobada") || lbls.includes("RETENCIÓN/Procesado")) && (lbls.includes("RETENCIÓN/Rechazado") || lbls.includes("RETENCIÓN/Rechazada") || lbls.includes("RETENCIÓN/Mixto")));
+      const tieneLblAprob = lbls.includes("RETENCIÓN/Aprobada") || lbls.includes("RETENCIÓN/Procesado");
+      const tieneLblRech = lbls.includes("RETENCIÓN/Rechazado") || lbls.includes("RETENCIÓN/Rechazada");
+      const esMixto = !item.reenvioConAdjunto && (item.estado === "mixto" || (cAp > 0 && cRe > 0) || (tieneLblAprob && (tieneLblRech || lbls.includes("RETENCIÓN/Mixto"))));
+      const esAprob = !item.reenvioConAdjunto && (item.estado === "aprobado" || (cAp > 0 && cRe === 0) || (tieneLblAprob && !tieneLblRech));
+      const esRech = !item.reenvioConAdjunto && (item.estado === "rechazado" || (cRe > 0 && cAp === 0) || tieneLblRech);
       let badgesEstadoHtml = "";
-      if (esMixto) {
+      if (item.reenvioConAdjunto) {
+        badgesEstadoHtml = `<span class="calc-mail-badge pendiente">↻ Nuevo adjunto</span>`;
+      } else if (esMixto) {
         badgesEstadoHtml = `<span class="calc-mail-badge procesado">✓ ${cAp ? `${cAp} ` : ""}Procesado</span><span class="calc-mail-badge rechazado">✕ ${cRe ? `${cRe} ` : ""}Rechazado</span>`;
-      } else if ((!item.isUnread && item.estado === "aprobado") || (cAp > 0 && cRe === 0)) {
+      } else if (esAprob) {
         badgesEstadoHtml = `<span class="calc-mail-badge procesado">✓ ${cAp > 1 ? `${cAp} Procesados` : "Procesado"}</span>`;
-      } else if ((!item.isUnread && item.estado === "rechazado") || (cRe > 0 && cAp === 0)) {
+      } else if (esRech) {
         badgesEstadoHtml = `<span class="calc-mail-badge rechazado">✕ ${cRe > 1 ? `${cRe} Rechazados` : "Rechazado"}</span>`;
-      } else if (item.estado === "descartado") {
+      } else if (item.estado === "descartado" || mailState.descartadosPagina.has(item.threadId)) {
         badgesEstadoHtml = `<span class="calc-mail-badge descartado">⊘ Descartado (Sin enviar)</span>`;
       } else {
-        badgesEstadoHtml = `<span class="calc-mail-badge pendiente">${item.isUnread ? "⏳ Pendiente" : "Leído"}</span>`;
+        badgesEstadoHtml = `<span class="calc-mail-badge pendiente">${item.isUnread ? "⏳ Pendiente" : "Sin procesar"}</span>`;
       }
+      const esDescPag = !verDescartados && (item.estado === "descartado" || mailState.descartadosPagina.has(item.threadId));
+      const btnReabrirDesc = esDescPag
+        ? `<button type="button" class="btn btn-sm" data-mail-reabrir-desc="${esc(item.threadId)}" title="Quitar marca de descartado y volver a mostrar en Recibidos">↺ Reabrir</button>`
+        : "";
       const btnAccion = verDescartados
         ? `<button type="button" class="btn btn-sm" data-mail-restaurar="${esc(item.threadId)}" title="Volver a mostrar en Recibidos">Restaurar</button>`
-        : `<button type="button" class="btn btn-sm" data-mail-descartar-idx="${origIdx}" title="Eliminar/ocultar este correo de Recibidos sin responder">🗑 Eliminar</button>`;
+        : `${btnReabrirDesc}<button type="button" class="btn btn-sm" data-mail-descartar-idx="${origIdx}" title="Eliminar/ocultar este correo de Recibidos sin responder">🗑 Eliminar</button>`;
       return `<div class="calc-mail-item ${activo ? "activo" : ""}" data-mail-idx="${origIdx}">
         <div class="calc-mail-item-main">
           <div class="calc-mail-item-top">
@@ -12049,16 +12726,39 @@ Reglas estrictas:
     renderListaCorreosCalc();
     try {
       const apiPayload = mailState.filtro === "recibidos"
-        ? { action: "listar", filtro: "todos", q: "is:unread" }
+        ? { action: "listar", filtro: "todos", q: "is:unread", soloPendientes: true }
         : { action: "listar", filtro: "todos" };
       const res = await mailFetchApi(apiPayload);
       if (res.correo) mailState.cuenta = res.correo;
       mailState.bridgeVersion = String(res.version || "1.1.0");
-      mailState.items = Array.isArray(res.items) ? res.items : [];
+      const rawItems = Array.isArray(res.items) ? res.items : [];
+      rawItems.forEach((it) => {
+        const respSes = obtenerRespondidoSesion(it.threadId);
+        if (it.reenvioConAdjunto) {
+          if (mailState.descartadosPagina.has(it.threadId)) {
+            mailState.descartadosPagina.delete(it.threadId);
+            guardarDescartadosPaginaMail();
+          }
+        } else if (respSes && !["aprobado", "rechazado", "mixto"].includes(it.estado)) {
+          it.estado = respSes.estado || "aprobado";
+        } else if (mailState.descartadosPagina.has(it.threadId) && !["aprobado", "rechazado", "mixto"].includes(it.estado)) {
+          it.estado = "descartado";
+        }
+        const savedSlots = cargarProgresoSlotsSesion(it.threadId);
+        if (savedSlots && Object.keys(savedSlots).length > 0 && !esCorreoYaProcesadoCalc(it)) {
+          it._resultadosSlots = savedSlots;
+        }
+      });
+      mailState.items = rawItems;
       mailState.activoIdx = -1;
       mailState.activoAdjIdx = 0;
       renderBarraCorreoActivo();
-      const vis = mailState.items.filter((x) => !mailState.descartados.has(x.threadId) && (x.adjuntos || []).length > 0).length;
+      const vis = mailState.items.filter((x) => {
+        if (mailState.descartados.has(x.threadId)) return false;
+        if (!x.adjuntos || x.adjuntos.length === 0) return false;
+        if (mailState.filtro === "recibidos" && esCorreoYaProcesadoCalc(x)) return false;
+        return true;
+      }).length;
       aviso(`Recibidos actualizados: ${vis} correo(s) con adjuntos`);
     } catch (err) {
       aviso("Error cargando bandeja: " + (err.message || err));
@@ -12130,7 +12830,7 @@ Reglas estrictas:
       calcState.noComprobanteMotivo = parsedCached.noComprobanteMotivo || "";
       calcState.ultimoTextoPosicional = parsedCached.textoExtraido || "";
       calcState.ultimasLineasPosicionales = parsedCached.lineasPos || [];
-      calcState.zoom = 1.0;
+      calcState.zoom = calcState.paginasCanvas[0]?._esHojaExcelAncha ? 1.5 : 1.0;
       calcState.rotacion = 0;
       if ($("calc-archivo-nombre")) $("calc-archivo-nombre").textContent = item._cacheFiles[adjIdx].name || adj.name;
       if ($("calc-dropzone")) $("calc-dropzone").hidden = true;
@@ -12250,9 +12950,9 @@ Reglas estrictas:
     return `<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#16a34a;color:#ffffff;font-size:11.5px;font-weight:700;letter-spacing:.3px;vertical-align:middle;">✓ APROBADO</span>`;
   }
 
-  function construirHtmlRespuestaCorreo(modo, mensajeTexto) {
+  function construirHtmlRespuestaCorreo(modo, mensajeTexto, datosOverride = null) {
     const esRechazo = modo === "rechazado";
-    const d = obtenerDatosResumenComprobanteMail();
+    const d = datosOverride || obtenerDatosResumenComprobanteMail();
     const msgHtml = esc(mensajeTexto || "").replace(/\r?\n/g, "<br>");
     const badgeHtml = etiquetaColorEmailHtml(esRechazo);
 
@@ -12303,7 +13003,7 @@ Reglas estrictas:
   function construirHtmlRespuestaConsolidadaCorreo(resultados) {
     if (!resultados || resultados.length <= 1) {
       const r0 = resultados?.[0];
-      return construirHtmlRespuestaCorreo(r0?.modo || "aprobado", r0?.mensaje || "");
+      return construirHtmlRespuestaCorreo(r0?.modo || "aprobado", r0?.mensaje || "", r0?.datos || null);
     }
     const aprobados = resultados.filter((r) => r.modo !== "rechazado");
     const rechazados = resultados.filter((r) => r.modo === "rechazado");
@@ -12459,7 +13159,9 @@ Reglas estrictas:
       if (esDescarte) {
         $("mail-resp-subtitulo").textContent = quedanMasSlots
           ? `Solo control de la página: se guardará este comprobante en Descartados con tu motivo (sin enviar correo) y pasaremos al comprobante ${proxSlotPos}/${totalSlots}.`
-          : "Solo control de la página: se guardará este archivo en Descartados con tu motivo. No se enviará nada por correo ni se borrará el correo.";
+          : (otrosValidos.length > 0
+            ? `Este comprobante se guardará solo en Descartados (no se mencionará en el correo) y se enviará de una vez la respuesta con los ${otrosValidos.length} comprobante(s) aprobado(s)/rechazado(s) para finalizar el correo.`
+            : "Solo control de la página: se guardará en Descartados, el correo saldrá de tu bandeja de pendientes y NO se enviará nada por Gmail.");
       } else if (quedanMasSlots) {
         $("mail-resp-subtitulo").textContent = `Queda(n) ${pendientesOtros.length} comprobante(s) por revisar en este correo. Al guardar, pasaremos al ${proxSlotPos}/${totalSlots} y enviaremos UNA sola respuesta con el seguimiento completo al terminar.`;
       } else if (totalSlots > 1) {
@@ -12523,7 +13225,9 @@ Reglas estrictas:
       if (esDescarte) {
         btnConf.textContent = quedanMasSlots
           ? `⊘ Guardar Descarte (${curSlotPos + 1}/${totalSlots}) y seguir`
-          : "⊘ Guardar Descarte en Página";
+          : (otrosValidos.length > 0
+            ? `⊘ Descartar este y Enviar (${otrosValidos.length} válido${otrosValidos.length === 1 ? "" : "s"})`
+            : "⊘ Guardar Descarte y Sacar de Pendientes");
       } else if (quedanMasSlots) {
         btnConf.textContent = `${esRechazo ? "✕" : "✓"} Guardar Comp. ${curSlotPos + 1}/${totalSlots} y seguir al ${proxSlotPos}/${totalSlots}`;
       } else if (totalCompsEnviar > 1) {
@@ -12700,6 +13404,19 @@ Reglas estrictas:
       descartarCorreoSinResponder(Number(btnDesc.dataset.mailDescartarIdx));
       return;
     }
+    const btnReabrirDesc = e.target.closest("[data-mail-reabrir-desc]");
+    if (btnReabrirDesc) {
+      e.stopPropagation();
+      const thId = btnReabrirDesc.dataset.mailReabrirDesc;
+      mailState.descartadosPagina.delete(thId);
+      guardarDescartadosPaginaMail();
+      const it = mailState.items.find((x) => x.threadId === thId);
+      if (it && it.estado === "descartado") it.estado = "pendiente";
+      actualizarBadgeCorreoCalc();
+      renderListaCorreosCalc();
+      aviso("Correo devuelto a pendientes en Recibidos");
+      return;
+    }
     const btnRest = e.target.closest("[data-mail-restaurar]");
     if (btnRest) {
       e.stopPropagation();
@@ -12844,7 +13561,12 @@ Reglas estrictas:
       rechazados: cantRech,
       descartados: todosRes.length - resultadosRespuesta.length,
     };
+    item.reenvioConAdjunto = false;
     item.isUnread = false;
+    registrarRespondidoSesion(item.threadId, estadoFinal);
+    mailState.descartadosPagina.delete(item.threadId);
+    guardarDescartadosPaginaMail();
+    guardarProgresoSlotsSesion(item.threadId, null);
     cerrarModalRespuestaCorreo();
     actualizarBadgeCorreoCalc();
     renderBarraCorreoActivo();
@@ -12860,12 +13582,13 @@ Reglas estrictas:
           : `✕ Correo respondido con rechazo (${resultadosRespuesta.length} comp.)${notaDesc} (${item.subject})`)
     );
     if ($("chk-calc-auto-archivar")?.checked) {
-      archivarResultadosCorreo(todosRes, item).catch((e) => console.warn("Auto-archivar:", e));
+      const noArchivadosAun = todosRes.filter((r) => r && !r._yaArchivado);
+      if (noArchivadosAun.length > 0) {
+        noArchivadosAun.forEach((r) => { r._yaArchivado = true; });
+        archivarResultadosCorreo(noArchivadosAun, item).catch((e) => console.warn("Auto-archivar:", e));
+      }
     }
-    const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && !mailState.descartados.has(x.threadId) && x.isUnread && x.estado !== "descartado" && (x.adjuntos || []).length > 0);
-    if (sigPend >= 0) {
-      abrirCorreoEnCalculadora(sigPend, 0);
-    }
+    avanzarSiguienteCorreoOCerrar(mailState.activoIdx);
     return estadoFinal;
   }
 
@@ -12906,6 +13629,7 @@ Reglas estrictas:
       fileObj: item._cacheFiles?.[curAdjIdx] || calcState.ultimoArchivo || null,
     };
     item._resultadosSlots[curSlotKey] = resActual;
+    guardarProgresoSlotsSesion(item.threadId, item._resultadosSlots);
 
     const avanzarASlot = (proxSlot, msgAviso) => {
       aviso(msgAviso);
@@ -12916,36 +13640,44 @@ Reglas estrictas:
       }
     };
 
-    // El descarte es 100% control local de la página: NUNCA envía correo ni toca Gmail
+    // El descarte es control local de la página (nunca se menciona en el correo):
+    // - Si quedan más comprobantes por revisar en el correo, pasa al siguiente.
+    // - Si era el ÚLTIMO comprobante y ya había otros aprobados/rechazados, envía automáticamente la respuesta de esos válidos y finaliza el correo.
+    // - Si TODOS fueron descartados, lo guarda como descartado en localStorage y lo saca de Recibidos sin enviar correo.
     if (esModoDescarte) {
-      cerrarModalRespuestaCorreo();
-      if ($("chk-calc-auto-archivar")?.checked) {
+      if ($("chk-calc-auto-archivar")?.checked && !resActual._yaArchivado) {
+        resActual._yaArchivado = true;
+        guardarProgresoSlotsSesion(item.threadId, item._resultadosSlots);
         archivarResultadosCorreo([resActual], item).catch((e) => console.warn("Auto-archivar descarte:", e));
       }
-      const validosPendEnvio = obtenerSlotsCorreo(item).map((s) => s.res).filter((r) => r && r.modo !== "descartado");
+      const todosSlotsActuales = obtenerSlotsCorreo(item).map((s) => s.res).filter(Boolean);
+      const validosPendEnvio = todosSlotsActuales.filter((r) => r && r.modo !== "descartado");
       if (quedanMasSlots) {
+        cerrarModalRespuestaCorreo();
         renderPdfComprobantesBar();
         renderBarraCorreoActivo();
         const prox = pendientesOtros[0];
         const proxPos = slots.findIndex((s) => s.slotKey === prox.slotKey) + 1;
         avanzarASlot(prox, `⊘ Descarte guardado en página (${curSlotPos + 1}/${totalSlots}) · Cargando ${proxPos}/${totalSlots}...`);
       } else if (validosPendEnvio.length > 0) {
-        actualizarBadgeCorreoCalc();
-        renderPdfComprobantesBar();
-        renderBarraCorreoActivo();
-        renderListaCorreosCalc();
-        aviso(`⊘ Descarte guardado solo en página · Tienes ${validosPendEnvio.length} respuesta(s) lista(s) en "✉ Enviar ahora (${validosPendEnvio.length})".`);
-      } else {
-        item.estado = "descartado";
-        actualizarBadgeCorreoCalc();
-        renderPdfComprobantesBar();
-        renderBarraCorreoActivo();
-        renderListaCorreosCalc();
-        aviso(`⊘ Descarte guardado solo en página (${item.subject})`);
-        const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && !mailState.descartados.has(x.threadId) && x.isUnread && x.estado !== "descartado" && (x.adjuntos || []).length > 0);
-        if (sigPend >= 0) {
-          abrirCorreoEnCalculadora(sigPend, 0, 0);
+        const btn = $("btn-mail-resp-confirmar");
+        if (btn) { btn.disabled = true; btn.textContent = "Finalizando y enviando..."; }
+        try {
+          await enviarRespuestaConsolidadaCorreo(item, todosSlotsActuales, validosPendEnvio, true);
+        } catch (err) {
+          aviso("Error al finalizar y enviar respuesta al correo: " + (err.message || err));
+          if (btn) { btn.disabled = false; btn.textContent = `⊘ Descartar este y Enviar (${validosPendEnvio.length})`; }
+          renderBarraCorreoActivo();
         }
+      } else {
+        cerrarModalRespuestaCorreo();
+        item.estado = "descartado";
+        item.reenvioConAdjunto = false;
+        mailState.descartadosPagina.add(item.threadId);
+        guardarDescartadosPaginaMail();
+        guardarProgresoSlotsSesion(item.threadId, null);
+        aviso(`⊘ Correo descartado en página (sin enviar correo): ${item.subject}`);
+        avanzarSiguienteCorreoOCerrar(mailState.activoIdx);
       }
       return;
     }
@@ -12967,19 +13699,20 @@ Reglas estrictas:
 
     if (resultadosRespuesta.length === 0) {
       item.estado = "descartado";
+      item.reenvioConAdjunto = false;
+      mailState.descartadosPagina.add(item.threadId);
+      guardarDescartadosPaginaMail();
+      guardarProgresoSlotsSesion(item.threadId, null);
       cerrarModalRespuestaCorreo();
-      actualizarBadgeCorreoCalc();
-      renderPdfComprobantesBar();
-      renderBarraCorreoActivo();
-      renderListaCorreosCalc();
       if ($("chk-calc-auto-archivar")?.checked) {
-        archivarResultadosCorreo(todosRes, item).catch((e) => console.warn("Auto-archivar descarte:", e));
+        const noArchivadosAun = todosRes.filter((r) => r && !r._yaArchivado);
+        if (noArchivadosAun.length > 0) {
+          noArchivadosAun.forEach((r) => { r._yaArchivado = true; });
+          archivarResultadosCorreo(noArchivadosAun, item).catch((e) => console.warn("Auto-archivar descarte:", e));
+        }
       }
-      aviso(`⊘ ${todosRes.length} comprobante(s) archivado(s) en Descartados sin eliminar el correo (${item.subject})`);
-      const sigPend = mailState.items.findIndex((x, i) => i > mailState.activoIdx && !mailState.descartados.has(x.threadId) && x.isUnread && x.estado !== "descartado" && (x.adjuntos || []).length > 0);
-      if (sigPend >= 0) {
-        abrirCorreoEnCalculadora(sigPend, 0, 0);
-      }
+      aviso(`⊘ ${todosRes.length} comprobante(s) archivado(s) en Descartados sin enviar correo (${item.subject})`);
+      avanzarSiguienteCorreoOCerrar(mailState.activoIdx);
       return;
     }
 
