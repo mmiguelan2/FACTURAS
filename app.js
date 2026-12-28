@@ -9978,15 +9978,17 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
   function extraerCodigoClienteDesdeAsuntoCorreo(subject) {
     const s = String(subject || "");
     if (!s) return "";
-    const mGuion = s.match(/\b(\d{2}-\d{2}-\d{3,4})\b/);
-    if (mGuion) return mGuion[1];
-    const mCli = s.match(/cliente\s*[:#-]?\s*(\d{7})\b/i)
-      || s.match(/fact\s*#?\s*\d+[\s.,;-]*cliente\s*[:#-]?\s*(\d{7})\b/i)
-      || s.match(/retenci[oó]n\s+iva\s*[-:]?\s*(\d{7})\b/i);
+    const mCliGuion = s.match(/cliente\s*[:#-]?\s*(\d{2}-\d{2}-\d{3})(?!\d)/i);
+    if (mCliGuion) return mCliGuion[1];
+    const mCli = s.match(/cliente\s*[:#-]?\s*(\d{7})(?!\d)/i)
+      || s.match(/fact\s*#?\s*\d+[\s.,;-]*cliente\s*[:#-]?\s*(\d{7})(?!\d)/i)
+      || s.match(/retenci[oó]n\s+iva\s*[-:]?\s*(\d{7})(?!\d)/i);
     if (mCli) {
       const d = mCli[1];
       return `${d.slice(0, 2)}-${d.slice(2, 4)}-${d.slice(4)}`;
     }
+    const mGuion = s.match(/(?<!\d)(\d{2}-\d{2}-\d{3})(?!\d)/);
+    if (mGuion) return mGuion[1];
     return "";
   }
 
@@ -12157,6 +12159,7 @@ Reglas estrictas:
     activoIdx: -1,
     activoAdjIdx: 0,
     cargando: false,
+    _reqSeq: 0,
     modalModo: "aprobado", // "aprobado" | "rechazado" | "descartado"
   };
 
@@ -12320,20 +12323,37 @@ Reglas estrictas:
   }
 
   const ETIQUETAS_GMAIL_FINALIZADAS = new Set([
-    "RETENCIÓN/Procesado",
     "RETENCIÓN/Aprobada",
     "RETENCIÓN/Rechazado",
     "RETENCIÓN/Rechazada",
     "RETENCIÓN/Mixto",
   ]);
 
+  function tieneAprobacionAuditadaCalc(item) {
+    if (!item || item.reenvioConAdjunto) return false;
+    const lbls = Array.isArray(item.labels) ? item.labels : [];
+    const cAp = item._conteoRes?.aprobados || 0;
+    if (cAp > 0) return true;
+    const respSes = obtenerRespondidoSesion(item.threadId);
+    if (respSes && (respSes.estado === "aprobado" || respSes.estado === "mixto")) return true;
+    if (lbls.includes("RETENCIÓN/Aprobada")) return true;
+    if (Boolean(item.tieneRespuestaPropia) && !lbls.includes("RETENCIÓN/Rechazado") && !lbls.includes("RETENCIÓN/Rechazada")) return true;
+    // Un script externo de Beval etiqueta correos entrantes RET... con RETENCIÓN/Procesado
+    // dejándolos NO LEÍDOS; solo cuenta como procesado si ya fue leído o aprobado en el Portal.
+    if (!item.isUnread && (lbls.includes("RETENCIÓN/Procesado") || item.estado === "aprobado")) return true;
+    return false;
+  }
+
   function esCorreoYaProcesadoCalc(item) {
     if (!item) return false;
     if (item.reenvioConAdjunto) return false; // Trae nuevo adjunto enviado después de nuestra última respuesta
     if (mailState.descartadosPagina.has(item.threadId)) return true;
-    if (["aprobado", "rechazado", "mixto", "descartado"].includes(item.estado)) return true;
+    if (obtenerRespondidoSesion(item.threadId)) return true;
+    if (Boolean(item.tieneRespuestaPropia)) return true;
     const lbls = Array.isArray(item.labels) ? item.labels : [];
     if (lbls.some((l) => ETIQUETAS_GMAIL_FINALIZADAS.has(l))) return true;
+    if (["rechazado", "mixto", "descartado"].includes(item.estado)) return true;
+    if (tieneAprobacionAuditadaCalc(item)) return true;
     if ((item._conteoRes?.aprobados || 0) > 0 || (item._conteoRes?.rechazados || 0) > 0) return true;
     return false;
   }
@@ -12344,7 +12364,7 @@ Reglas estrictas:
       && !mailState.descartados.has(x.threadId)
       && !esCorreoYaProcesadoCalc(x)
       && (x.adjuntos || []).length > 0
-      && (mailState.filtro !== "recibidos" ? x.isUnread : true)
+      && (mailState.filtro === "recibidos" ? Boolean(x.isUnread) : true)
     );
     let sig = mailState.items.findIndex((x, i) => i > idxActual && esCandidatoPend(x));
     if (sig < 0) {
@@ -12377,7 +12397,7 @@ Reglas estrictas:
         const visibles = mailState.items.filter((x) => {
           if (mailState.descartados.has(x.threadId)) return false;
           if (!x.adjuntos || x.adjuntos.length === 0) return false;
-          if (mailState.filtro === "recibidos" && esCorreoYaProcesadoCalc(x)) return false;
+          if (mailState.filtro === "recibidos" && (!x.isUnread || esCorreoYaProcesadoCalc(x))) return false;
           return true;
         }).length;
         txt.textContent = mailState.items.length > 0
@@ -12492,7 +12512,7 @@ Reglas estrictas:
         } else {
           if (estaDesc) return false;
           if (!item.adjuntos || item.adjuntos.length === 0) return false;
-          if (mailState.filtro === "recibidos" && esCorreoYaProcesadoCalc(item)) return false;
+          if (mailState.filtro === "recibidos" && (!item.isUnread || esCorreoYaProcesadoCalc(item))) return false;
         }
         if (!q) return true;
         const blob = normalizarTexto(`${item.from} ${item.subject} ${item.snippet} ${(item.adjuntos || []).map((a) => a.name).join(" ")}`).toLowerCase();
@@ -12531,10 +12551,10 @@ Reglas estrictas:
       const lbls = item.labels || [];
       const cAp = item._conteoRes?.aprobados || 0;
       const cRe = item._conteoRes?.rechazados || 0;
-      const tieneLblAprob = lbls.includes("RETENCIÓN/Aprobada") || lbls.includes("RETENCIÓN/Procesado");
+      const tieneLblAprob = tieneAprobacionAuditadaCalc(item);
       const tieneLblRech = lbls.includes("RETENCIÓN/Rechazado") || lbls.includes("RETENCIÓN/Rechazada");
       const esMixto = !item.reenvioConAdjunto && (item.estado === "mixto" || (cAp > 0 && cRe > 0) || (tieneLblAprob && (tieneLblRech || lbls.includes("RETENCIÓN/Mixto"))));
-      const esAprob = !item.reenvioConAdjunto && (item.estado === "aprobado" || (cAp > 0 && cRe === 0) || (tieneLblAprob && !tieneLblRech));
+      const esAprob = !item.reenvioConAdjunto && ((cAp > 0 && cRe === 0) || (tieneLblAprob && !tieneLblRech));
       const esRech = !item.reenvioConAdjunto && (item.estado === "rechazado" || (cRe > 0 && cAp === 0) || tieneLblRech);
       let badgesEstadoHtml = "";
       if (item.reenvioConAdjunto) {
@@ -12721,14 +12741,23 @@ Reglas estrictas:
       return;
     }
 
+    const reqId = ++mailState._reqSeq;
+    const cambioFiltro = Boolean(filtroNuevo);
+    if (cambioFiltro) {
+      mailState.activoIdx = -1;
+      mailState.activoAdjIdx = 0;
+      renderBarraCorreoActivo();
+    }
     mailState.cargando = true;
     actualizarBadgeCorreoCalc();
     renderListaCorreosCalc();
     try {
-      const apiPayload = mailState.filtro === "recibidos"
+      const filtroSolicitado = mailState.filtro;
+      const apiPayload = filtroSolicitado === "recibidos"
         ? { action: "listar", filtro: "todos", q: "is:unread", soloPendientes: true }
         : { action: "listar", filtro: "todos" };
       const res = await mailFetchApi(apiPayload);
+      if (reqId !== mailState._reqSeq) return; // Ignorar respuesta de una pestaña anterior más lenta
       if (res.correo) mailState.cuenta = res.correo;
       mailState.bridgeVersion = String(res.version || "1.1.0");
       const rawItems = Array.isArray(res.items) ? res.items : [];
@@ -12756,19 +12785,22 @@ Reglas estrictas:
       const vis = mailState.items.filter((x) => {
         if (mailState.descartados.has(x.threadId)) return false;
         if (!x.adjuntos || x.adjuntos.length === 0) return false;
-        if (mailState.filtro === "recibidos" && esCorreoYaProcesadoCalc(x)) return false;
+        if (mailState.filtro === "recibidos" && (!x.isUnread || esCorreoYaProcesadoCalc(x))) return false;
         return true;
       }).length;
       aviso(`Recibidos actualizados: ${vis} correo(s) con adjuntos`);
     } catch (err) {
+      if (reqId !== mailState._reqSeq) return;
       aviso("Error cargando bandeja: " + (err.message || err));
       if ($("calc-mail-lista")) {
         $("calc-mail-lista").innerHTML = `<div class="calc-mail-vacio" style="color:#dc2626;">Error de conexión: ${esc(err.message || err)}</div>`;
       }
     } finally {
-      mailState.cargando = false;
-      actualizarBadgeCorreoCalc();
-      renderListaCorreosCalc();
+      if (reqId === mailState._reqSeq) {
+        mailState.cargando = false;
+        actualizarBadgeCorreoCalc();
+        renderListaCorreosCalc();
+      }
     }
   }
 
