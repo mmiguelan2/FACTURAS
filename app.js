@@ -8152,11 +8152,13 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
 
   const STORAGE_KEY_ARCHIVADOR_HIST = "beval_calc_archivador_hist_v1";
   const STORAGE_KEY_ARCHIVADOR_INDICE = "beval_calc_archivador_facturas_v1";
+  const STORAGE_KEY_ARCHIVADOR_HASHES = "beval_calc_archivador_hashes_v1";
   const archState = {
     dirHandle: null,
     nombreCarpeta: "",
     filtro: "todos",
     historial: [],
+    hashesPorCat: {}, // { Procesados: { [sha256]: fileName } }
     indiceFacturas: new Map(), // normNumDoc -> { numero, fecha_emision, codigo_cliente, razon_social, comprobante }
     csvRespaldoMap: new Map(), // normNumDoc -> datos desde test_sheet.csv histórico
     csvRespaldoCargado: false,
@@ -8338,23 +8340,94 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     }
   }
 
+  function normalizarClaveDocArch(txt) {
+    return String(txt || "")
+      .replace(/\.[a-z0-9]{2,5}$/i, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toUpperCase();
+  }
+
+  function claveUnicaHistorialArch(h) {
+    const cat = String(h?.categoria || "Procesados").trim();
+    const compRaw = String(h?.comprobante || "").trim().toUpperCase();
+    const compLimpio = compRaw.replace(/[^A-Z0-9]/g, "");
+    const esCompReal = compLimpio.length >= 4 && !["SINCOMP", "DESCARTADO", "SINNOMBRE"].includes(compLimpio);
+    const nomNorm = normalizarClaveDocArch(h?.nombreArchivo || h?.concepto || "");
+    if (esCompReal) {
+      return `${cat}|COMP:${compLimpio}`;
+    }
+    return `${cat}|FILE:${nomNorm || "SIN_REF"}`;
+  }
+
+  function deduplicarHistorialArchivador(lista) {
+    const out = [];
+    const vistos = new Set();
+    let removidos = 0;
+    for (const h of (Array.isArray(lista) ? lista : [])) {
+      if (!h) continue;
+      const k = claveUnicaHistorialArch(h);
+      if (vistos.has(k)) {
+        removidos++;
+        continue;
+      }
+      vistos.add(k);
+      out.push(h);
+    }
+    return { lista: out, removidos };
+  }
+
+  function buscarEnHistorialArchivador(nroComp, categoria = "") {
+    const compLimpio = String(nroComp || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (compLimpio.length < 4 || ["SINCOMP", "DESCARTADO", "SINNOMBRE"].includes(compLimpio)) return null;
+    return (archState.historial || []).find((h) => {
+      if (categoria && (h.categoria || "Procesados") !== categoria) return false;
+      const hComp = String(h?.comprobante || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+      return hComp && hComp === compLimpio;
+    }) || null;
+  }
+
   function cargarArchivadorLocal() {
+    let removidosInit = 0;
     try {
       const h = JSON.parse(localStorage.getItem(STORAGE_KEY_ARCHIVADOR_HIST) || "[]");
-      archState.historial = Array.isArray(h) ? h : [];
+      const ded = deduplicarHistorialArchivador(h);
+      archState.historial = ded.lista;
+      removidosInit = ded.removidos;
     } catch { archState.historial = []; }
     try {
       const idxObj = JSON.parse(localStorage.getItem(STORAGE_KEY_ARCHIVADOR_INDICE) || "{}");
       archState.indiceFacturas = new Map(Object.entries(idxObj || {}));
     } catch { archState.indiceFacturas = new Map(); }
+    try {
+      const hs = JSON.parse(localStorage.getItem(STORAGE_KEY_ARCHIVADOR_HASHES) || "{}");
+      archState.hashesPorCat = (hs && typeof hs === "object") ? hs : {};
+    } catch { archState.hashesPorCat = {}; }
+    if (removidosInit > 0) {
+      try {
+        localStorage.setItem(STORAGE_KEY_ARCHIVADOR_HIST, JSON.stringify(archState.historial.slice(0, 500)));
+      } catch {}
+    }
   }
   cargarArchivadorLocal();
 
   function guardarArchivadorLocal() {
     try {
-      localStorage.setItem(STORAGE_KEY_ARCHIVADOR_HIST, JSON.stringify(archState.historial.slice(0, 200)));
+      archState.historial = deduplicarHistorialArchivador(archState.historial).lista;
+      localStorage.setItem(STORAGE_KEY_ARCHIVADOR_HIST, JSON.stringify(archState.historial.slice(0, 500)));
       localStorage.setItem(STORAGE_KEY_ARCHIVADOR_INDICE, JSON.stringify(Object.fromEntries(archState.indiceFacturas)));
+      localStorage.setItem(STORAGE_KEY_ARCHIVADOR_HASHES, JSON.stringify(archState.hashesPorCat || {}));
     } catch {}
+  }
+
+  async function calcularHashArchivoArch(arrayBuffer) {
+    try {
+      if (crypto?.subtle?.digest) {
+        const digest = await crypto.subtle.digest("SHA-256", arrayBuffer);
+        return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+      }
+    } catch {}
+    return "";
   }
 
   function registrarFacturaEnIndiceLocal(numero, fechaEmision, codigoCli = "", razonSocial = "", comprobante = "") {
@@ -9342,6 +9415,18 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
         nivel: "err",
         html: `<strong>Período Fiscal no coincide con la fecha:</strong> Período Fiscal indica <strong>${periodoFiscalNorm.slice(4, 6)}/${periodoFiscalNorm.slice(0, 4)}</strong> pero la Fecha del Comprobante es <strong>${fecha(fechaComp)}</strong>.`
       });
+    }
+
+    // 0C. Alerta anti-duplicados: avisar si este comprobante ya fue archivado anteriormente
+    if (nroComp) {
+      const prevArch = buscarEnHistorialArchivador(nroComp, "Procesados") || buscarEnHistorialArchivador(nroComp, "Rechazados");
+      if (prevArch) {
+        const esProcPrev = (prevArch.categoria || "Procesados") === "Procesados";
+        hallazgos.push({
+          nivel: esProcPrev ? "warn" : "err",
+          html: `<strong>⚠ Comprobante ya archivado en ${esc(prevArch.categoria || "Procesados")}:</strong> el N° <code>${esc(nroComp)}</code> ya fue guardado${prevArch.fechaArchivo ? ` el <strong>${esc(prevArch.fechaArchivo)}</strong>` : ""}${prevArch.montoUsd ? ` ($${esc(prevArch.montoUsd)})` : ""}. Verifica no imprimirlo ni procesarlo duplicado.`
+        });
+      }
     }
 
     // 1. Validar RIF Beneficiario (BEVAL J-31159221-0)
@@ -14111,9 +14196,10 @@ Reglas estrictas:
   function construirNombreBaseArchivoComprobante(snap, fallbackName = "SIN_FACT") {
     const comp = sanitizarNombreArchivoWin(snap?.nroComp || "SIN_COMP", 24);
     const tks = etiquetasDocsParaNombreArchivo(snap?.docs || []);
+    const fbSinExt = String(fallbackName || "SIN_FACT").replace(/\.(pdf|png|jpe?g|jfif|webp|bmp|gif|tiff?|xlsx?|xlsm|ods|csv|docx?)$/i, "");
     const docsStr = tks.length > 0
       ? sanitizarNombreArchivoWin(tks.slice(0, 6).join(" - ") + (tks.length > 6 ? ` (+${tks.length - 6})` : ""), 90)
-      : sanitizarNombreArchivoWin(fallbackName, 60);
+      : sanitizarNombreArchivoWin(fbSinExt, 60);
     return sanitizarNombreArchivoWin(`${comp} - ${docsStr}`, 130);
   }
 
@@ -14160,9 +14246,45 @@ Reglas estrictas:
     const baseName = construirNombreBaseArchivoComprobante(snap, snap.nombreFallback || "SIN_FACT");
     const resumenTexto = construirTextoResumenArchivo(snap, categoria);
 
+    // Blindaje anti-duplicados: verificar si este comprobante ya está registrado en la misma carpeta
+    const candidatoHist = {
+      categoria,
+      comprobante: snap.nroComp,
+      concepto: snap.concepto,
+      nombreArchivo: baseName,
+    };
+    const claveCand = claveUnicaHistorialArch(candidatoHist);
+    const yaEnHistorial = (archState.historial || []).some((h) => claveUnicaHistorialArch(h) === claveCand);
+
     let handle = archState.dirHandle;
     if (!handle && !opts.silenciosoSiSinCarpeta && window.showDirectoryPicker) {
       handle = await elegirCarpetaArchivador();
+    }
+
+    if (yaEnHistorial && !opts.forzarReemplazo) {
+      // Si la carpeta local existe, comprobar si el archivo físico también ya existe en disco
+      let existeEnDisco = false;
+      if (handle && archState.dirHandle) {
+        try {
+          const okPermCheck = await verificarPermisoDirArchivador(handle);
+          if (okPermCheck) {
+            const subCheck = await handle.getDirectoryHandle(categoria, { create: false });
+            const fObj0 = archivosLista?.[0];
+            const mExt0 = String(fObj0?.name || "comprobante.pdf").match(/(\.[a-z0-9]{2,5})$/i);
+            const ext0 = mExt0 ? mExt0[1].toLowerCase() : ".pdf";
+            const fCheck = archivosLista.length > 1 ? `${baseName}_1${ext0}` : `${baseName}${ext0}`;
+            await subCheck.getFileHandle(fCheck, { create: false });
+            existeEnDisco = true;
+          }
+        } catch {}
+      }
+      if (!handle || existeEnDisco || opts.silenciosoSiSinCarpeta) {
+        if (!opts.sinAviso) {
+          const etqRef = snap.nroComp && snap.nroComp !== "SIN_COMP" && snap.nroComp !== "DESCARTADO" ? snap.nroComp : baseName;
+          aviso(`ℹ Ya estaba archivado en ${categoria} (no se duplicó): ${etqRef}`);
+        }
+        return false;
+      }
     }
 
     let guardadoEnDisco = false;
@@ -14173,7 +14295,9 @@ Reglas estrictas:
         await asegurarTresCarpetasArchivador(handle);
         const subCat = await handle.getDirectoryHandle(categoria, { create: true });
 
-        // Guardar archivo(s) directamente en la carpeta (Procesados / Rechazados / Descartados) con Comprobante + Facturas/NC
+        // Guardar archivo(s) directamente en la carpeta (Procesados / Rechazados / Descartados) sin duplicar por nombre NI por contenido (SHA-256)
+        if (!archState.hashesPorCat[categoria]) archState.hashesPorCat[categoria] = {};
+        const mapaHashesCat = archState.hashesPorCat[categoria];
         for (let i = 0; i < archivosLista.length; i++) {
           const fObj = archivosLista[i];
           if (!fObj) continue;
@@ -14182,14 +14306,34 @@ Reglas estrictas:
           const ext = mExt ? mExt[1].toLowerCase() : ".pdf";
           const suf = archivosLista.length > 1 ? `_${i + 1}` : "";
           const fName = `${baseName}${suf}${ext}`;
+          const buf = await fObj.arrayBuffer();
+          const fHash = await calcularHashArchivoArch(buf);
+
+          // Si un PDF idéntico (ej. PDF multi-comprobante de 7 u 8 páginas) ya se guardó en esta carpeta, NO duplicarlo para no imprimirlo varias veces
+          if (fHash && mapaHashesCat[fHash] && !opts.forzarReemplazo) {
+            nombresEscritos.push(mapaHashesCat[fHash]);
+            continue;
+          }
+
+          let yaExisteArchivo = false;
+          try {
+            await subCat.getFileHandle(fName, { create: false });
+            yaExisteArchivo = true;
+          } catch {}
+          if (yaExisteArchivo && !opts.forzarReemplazo) {
+            if (fHash) mapaHashesCat[fHash] = fName;
+            nombresEscritos.push(fName);
+            continue;
+          }
           const fh = await subCat.getFileHandle(fName, { create: true });
           const wr = await fh.createWritable();
-          await wr.write(await fObj.arrayBuffer());
+          await wr.write(buf);
           await wr.close();
+          if (fHash) mapaHashesCat[fHash] = fName;
           nombresEscritos.push(fName);
         }
 
-        // Guardar ficha Softland ordenada dentro de _Resumenes para no ensuciar la lista de comprobantes
+        // Guardar ficha Softland ordenada dentro de _Resumenes (reemplaza la misma ficha, nunca duplica)
         const subRes = await subCat.getDirectoryHandle("_Resumenes", { create: true });
         const fhTxt = await subRes.getFileHandle(`${baseName}.txt`, { create: true });
         const wrTxt = await fhTxt.createWritable();
@@ -14200,7 +14344,7 @@ Reglas estrictas:
     }
 
     const nombreMostrar = nombresEscritos[0] || `${baseName}`;
-    archState.historial.unshift({
+    const nuevoEntry = {
       categoria,
       comprobante: snap.nroComp,
       concepto: snap.concepto,
@@ -14211,13 +14355,16 @@ Reglas estrictas:
       motivo: snap.motivo || "",
       carpetaRel: guardadoEnDisco ? `${archState.nombreCarpeta}/${categoria}` : `Historial (${categoria})`,
       fechaArchivo: new Date().toLocaleString("es-VE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }),
-    });
+    };
+    // Si existía una entrada con la misma clave, reemplazarla en lugar de duplicarla
+    archState.historial = (archState.historial || []).filter((h) => claveUnicaHistorialArch(h) !== claveUnicaHistorialArch(nuevoEntry));
+    archState.historial.unshift(nuevoEntry);
     guardarArchivadorLocal();
     actualizarUiArchivador();
 
     if (guardadoEnDisco && !opts.sinAviso) {
       aviso(`✓ Guardado en ${archState.nombreCarpeta}/${categoria}: ${nombreMostrar}`);
-    } else if (!guardadoEnDisco && !opts.silenciosoSiSinCarpeta) {
+    } else if (!guardadoEnDisco && !opts.silenciosoSiSinCarpeta && !yaEnHistorial) {
       const blob = new Blob([resumenTexto], { type: "text/plain;charset=utf-8" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -14232,9 +14379,11 @@ Reglas estrictas:
   async function archivarResultadosCorreo(todosRes, item) {
     if (!Array.isArray(todosRes) || todosRes.length === 0) return;
     let countOk = 0;
-    const pendientes = todosRes.filter((r) => r && !r._archivado);
+    const pendientes = todosRes.filter((r) => r && !r._yaArchivado && !r._archivado);
     for (let i = 0; i < pendientes.length; i++) {
       const r = pendientes[i];
+      r._yaArchivado = true;
+      r._archivado = true;
       const cat = r.modo === "rechazado" ? "Rechazados" : (r.modo === "descartado" ? "Descartados" : "Procesados");
       const snap = r.snap || snapshotDatosParaArchivar(r.modo, r.mensaje || "");
       if (r.mensaje && !snap.motivo) snap.motivo = r.mensaje;
@@ -14244,7 +14393,6 @@ Reglas estrictas:
         silenciosoSiSinCarpeta: true,
         sinAviso: pendientes.length > 1,
       });
-      r._archivado = true;
       if (ok) countOk++;
     }
     if (pendientes.length > 1 && countOk > 0) {
