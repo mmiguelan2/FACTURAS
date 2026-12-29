@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css?v=beval2">
-<link rel="stylesheet" href="beval.css?v=5">
+<link rel="stylesheet" href="beval.css?v=6">
 </head>
 <body>
 
@@ -636,7 +636,7 @@
       <!-- Fondo difuminado para paneles flotantes (Bandeja / IA / Archivador) sin mover jamás el área de trabajo -->
       <div id="calc-drawer-backdrop" class="calc-drawer-backdrop" hidden></div>
 
-      <!-- Barra superior de comando estilizada y estable -->
+      <!-- Barra superior de comando minimalista -->
       <div class="calc-topbar">
         <div class="calc-topbar-izq">
           <button type="button" class="calc-chip-btn calc-chip-mail" id="btn-calc-correo" title="Abrir u ocultar bandeja deslizable de retenciones@beval.biz">
@@ -657,8 +657,8 @@
           </button>
         </div>
         <div class="calc-topbar-der">
-          <button type="button" class="btn primario" id="btn-calc-subir-otro">+ Subir Comprobante</button>
-          <button type="button" class="btn" id="btn-calc-limpiar" title="Limpiar visor y dejar tabla lista para cálculo manual">Limpiar</button>
+          <button type="button" class="btn primario calc-btn-upload" id="btn-calc-subir-otro">+ Subir Comprobante</button>
+          <button type="button" class="btn calc-btn-clear" id="btn-calc-limpiar" title="Limpiar visor y dejar tabla lista para cálculo manual">Limpiar</button>
         </div>
       </div>
 
@@ -818,15 +818,18 @@
           <input type="file" id="calc-file-input" accept=".pdf,image/*,.xls,.xlsx,.xlsm,.ods,.csv,.doc,.docx" hidden>
 
           <div id="calc-dropzone" class="calc-dropzone" tabindex="0">
+            <div class="calc-drop-glow" aria-hidden="true"></div>
             <div class="calc-drop-ico">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6M9.5 14.5L12 12l2.5 2.5"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6M9.5 14.5L12 12l2.5 2.5"/></svg>
             </div>
-            <h4>Suelta aquí el comprobante o ábrelo desde ✉ Bandeja Correo</h4>
-            <p>Lee PDF, fotos JPG/PNG, hojas Excel (XLS/XLSX) y Word (DOCX), o pega directo una captura con <kbd>Ctrl</kbd>+<kbd>V</kbd>.</p>
-            <div class="calc-onboarding-steps">
-              <div class="calc-onb-item"><span>1</span><small>Carga el archivo o elige un correo en <b>✉ Bandeja</b></small></div>
-              <div class="calc-onb-item"><span>2</span><small>Confirma el <b>semáforo fiscal</b> (Sello, 14 dígitos y Tasa BCV)</small></div>
-              <div class="calc-onb-item"><span>3</span><small>Copia los datos exactos a <b>Softland</b> con 1 clic</small></div>
+            <h4>Arrastra tu comprobante aquí</h4>
+            <p>o selecciona un archivo desde tu PC o desde <b>Bandeja Correo</b></p>
+            <div class="calc-drop-formats">
+              <span>PDF</span>
+              <span>JPG / PNG</span>
+              <span>Excel</span>
+              <span>Word</span>
+              <span><kbd>Ctrl</kbd>+<kbd>V</kbd></span>
             </div>
           </div>
 
@@ -841,7 +844,7 @@
           </div>
 
           <div class="calc-visor-footer">
-            <span class="calc-visor-hint">Arrastra para mover &bull; <kbd>Ctrl</kbd> + Rueda para zoom &bull; Clic en <b>100%</b> para centrar</span>
+            <span class="calc-visor-hint">Arrastra para mover &bull; <kbd>Ctrl</kbd>+Rueda para zoom</span>
             <details id="calc-raw-details" class="calc-raw-details" hidden>
               <summary>Texto leído</summary>
               <pre id="calc-raw-text"></pre>
@@ -860,29 +863,28 @@
             <div id="calc-pdf-comp-pills" class="calc-pdf-comp-pills"></div>
           </div>
 
-          <!-- Semáforo de Auditoría Fiscal Instantánea (Arriba para diagnóstico inmediato) -->
+          <!-- Semáforo de Auditoría Fiscal (compacto en reposo, visual con 4 pilares al auditar) -->
           <div id="calc-auditoria-box" class="calc-audit-box neutro">
             <div class="calc-audit-head">
               <div class="calc-audit-tit-wrap">
-                <span class="calc-audit-kicker">Diagnóstico Fiscal Automático</span>
+                <span class="calc-audit-kicker">Diagnóstico Fiscal</span>
                 <strong id="calc-audit-titulo">Auditoría de Comprobante y Fechas</strong>
               </div>
               <span id="calc-audit-badge" class="calc-audit-pill">Esperando datos</span>
             </div>
             <div id="calc-audit-pilares" class="calc-audit-pilares" hidden></div>
             <ul id="calc-audit-lista" class="calc-audit-lista">
-              <li>Sube un comprobante o elige un correo en <b>✉ Bandeja Correo</b> para validar sello, 14 dígitos SENIAT, tasas BCV a fecha de factura y cruce con cartera.</li>
+              <li>Sube un comprobante o abre un correo para auditar sello, 14 dígitos y tasa BCV.</li>
             </ul>
           </div>
 
           <!-- PASO 1: Clasificación del Impuesto y Cabecera -->
-          <div class="calc-card">
+          <div class="calc-card calc-card-step">
             <div class="calc-card-head">
               <div class="calc-step-heading">
                 <span class="calc-step-num">1</span>
                 <div>
-                  <span class="calc-step-tag">Tipo de Retención y Cabecera Fiscal</span>
-                  <small class="calc-step-desc">Verifica N° de comprobante, fecha impresa (UDF) y sello del agente</small>
+                  <span class="calc-step-tag">Tipo y Cabecera Fiscal</span>
                 </div>
               </div>
               <div class="calc-impuestos-switch" id="calc-tipo-impuesto" role="radiogroup" aria-label="Tipo de retención">
@@ -894,56 +896,58 @@
 
             <div class="calc-cabecera-grid">
               <label>N° Comprobante
-                <input type="text" id="calc-nro-comp" class="input-moderno" placeholder="Ej: 20261000005645">
+                <input type="text" id="calc-nro-comp" class="input-moderno" placeholder="20261000005645">
               </label>
               <label>Fecha Comprobante (UDF)
                 <input type="date" id="calc-fecha-comp" class="input-moderno">
               </label>
-              <label>Código Softland Cliente
-                <input type="text" id="calc-codigo-cliente" class="input-moderno" placeholder="Ej: 01-61-257 (auto)">
+              <label>Código Cliente Softland
+                <input type="text" id="calc-codigo-cliente" class="input-moderno" placeholder="01-61-257">
               </label>
             </div>
-            <div class="calc-sello-bar" id="calc-sello-bar">
-              <div class="calc-sello-izq">
-                <strong class="calc-sello-lbl">Sello del Agente:</strong>
-                <select id="calc-sello-estado" class="input-moderno calc-sello-select">
-                  <option value="pendiente">⚠ Sin verificar (revisar sello)</option>
-                  <option value="con_sello">✓ Con sello visible (Válido)</option>
-                  <option value="sin_sello">✕ Sin sello (NO PROCEDE)</option>
-                </select>
+            <div class="calc-sello-row-wrap">
+              <div class="calc-sello-bar" id="calc-sello-bar">
+                <div class="calc-sello-izq">
+                  <strong class="calc-sello-lbl">Sello del Agente</strong>
+                  <select id="calc-sello-estado" class="input-moderno calc-sello-select">
+                    <option value="pendiente">⚠ Sin verificar</option>
+                    <option value="con_sello">✓ Con sello visible</option>
+                    <option value="sin_sello">✕ Sin sello (No procede)</option>
+                  </select>
+                </div>
+                <small id="calc-sello-detalle" class="calc-sello-detalle">Requerido para Softland</small>
               </div>
-              <small id="calc-sello-detalle" class="calc-sello-detalle">Obligatorio para procesar en Softland.</small>
+              <details id="calc-extra-details" class="calc-extra-details">
+                <summary>Más detalles (Agente, RIFs, Período)</summary>
+                <div class="calc-cabecera-grid" style="margin-top: 10px;">
+                  <label class="span-2">Agente de Retención (Cliente)
+                    <input type="text" id="calc-agente-nombre" class="input-moderno" placeholder="Razón social del cliente">
+                  </label>
+                  <label>RIF Cliente
+                    <input type="text" id="calc-agente-rif" class="input-moderno" placeholder="J-00000000-0">
+                  </label>
+                  <label>Período Fiscal (AAAAMM)
+                    <input type="text" id="calc-periodo-fiscal" class="input-moderno" placeholder="Ej: 202610">
+                  </label>
+                  <label>RIF Beneficiario (Beval)
+                    <input type="text" id="calc-benef-rif" class="input-moderno" value="J-31159221-0">
+                  </label>
+                  <label>Total Retenido en PDF (Bs.)
+                    <input type="text" id="calc-total-pdf-bs" class="input-moderno" placeholder="Para validar suma">
+                  </label>
+                </div>
+              </details>
             </div>
-            <details id="calc-extra-details" class="calc-extra-details">
-              <summary>Datos secundarios del documento (Agente, RIFs, Período y Total PDF)</summary>
-              <div class="calc-cabecera-grid" style="margin-top: 10px;">
-                <label class="span-2">Agente de Retención (Cliente)
-                  <input type="text" id="calc-agente-nombre" class="input-moderno" placeholder="Razón social del cliente">
-                </label>
-                <label>RIF Cliente
-                  <input type="text" id="calc-agente-rif" class="input-moderno" placeholder="J-00000000-0">
-                </label>
-                <label>Período Fiscal (AAAAMM)
-                  <input type="text" id="calc-periodo-fiscal" class="input-moderno" placeholder="Ej: 202610">
-                </label>
-                <label>RIF Beneficiario (Beval)
-                  <input type="text" id="calc-benef-rif" class="input-moderno" value="J-31159221-0">
-                </label>
-                <label>Total Retenido en PDF (Bs.)
-                  <input type="text" id="calc-total-pdf-bs" class="input-moderno" placeholder="Para validar suma del PDF">
-                </label>
-              </div>
-            </details>
           </div>
 
           <!-- PASO 2: Tabla Multilínea (Facturas + Notas de Crédito) -->
-          <div class="calc-card">
+          <div class="calc-card calc-card-step">
             <div class="calc-card-head">
               <div class="calc-step-heading">
                 <span class="calc-step-num">2</span>
                 <div>
-                  <span class="calc-step-tag">Documentos Afectados y Conversión BCV</span>
-                  <small class="calc-sub-hint" id="calc-docs-resumen">0 documentos &bull; Tasa BCV siempre a fecha de emisión de la factura</small>
+                  <span class="calc-step-tag">Documentos Afectados</span>
+                  <small class="calc-sub-hint" id="calc-docs-resumen">0 documentos &bull; Tasa BCV a fecha de factura</small>
                 </div>
               </div>
               <div class="calc-docs-btns">
@@ -956,21 +960,21 @@
               <table class="calc-tabla" id="calc-tabla-docs">
                 <thead>
                   <tr>
-                    <th style="width: 9.5%;">Tipo</th>
-                    <th style="width: 14%;">N° Fact / NC</th>
-                    <th style="width: 18.5%;">Emisión Fact.</th>
-                    <th class="num" style="width: 11.5%;">Tasa BCV</th>
-                    <th class="num" style="width: 13.5%;">Base (Bs.)</th>
+                    <th style="width: 10.5%;">Tipo</th>
+                    <th style="width: 13.5%;">N° Fact / NC</th>
+                    <th style="width: 16.5%;">Fecha Fact.</th>
+                    <th class="num" style="width: 11%;">Tasa BCV</th>
+                    <th class="num" style="width: 13%;">Base (Bs.)</th>
                     <th class="num" style="width: 6.5%;" id="th-calc-pct" title="% de Retención">%</th>
                     <th class="num" style="width: 14.5%;">Retenido Bs.</th>
-                    <th class="num" style="width: 9.5%;">Monto ($)</th>
-                    <th style="width: 2.5%;"></th>
+                    <th class="num" style="width: 10.5%;">Monto ($)</th>
+                    <th style="width: 4%;"></th>
                   </tr>
                 </thead>
                 <tbody id="calc-tbody-docs"></tbody>
-                <tfoot id="calc-tfoot-docs">
+                <tfoot id="calc-tfoot-docs" hidden>
                   <tr class="calc-tfoot-row">
-                    <td colspan="4" class="calc-tfoot-lbl">Suma total del comprobante</td>
+                    <td colspan="4" class="calc-tfoot-lbl">Suma total</td>
                     <td class="num calc-tfoot-base" id="calc-tfoot-base">0,00</td>
                     <td colspan="2" class="num calc-tfoot-bs" id="calc-tfoot-bs">Bs. 0,00</td>
                     <td class="num calc-tfoot-usd" id="calc-tfoot-usd">$0,00</td>
@@ -983,15 +987,15 @@
             <div class="calc-totales-strip">
               <div class="calc-tot-item">
                 <span>Facturas (+)</span>
-                <strong id="calc-tot-fac">$0,00 <small class="calc-tot-bs">Bs. 0,00</small></strong>
+                <strong id="calc-tot-fac"><small class="calc-tot-bs">Bs. 0,00</small><em class="calc-tot-usd" style="font-style:normal;">$0,00</em></strong>
               </div>
               <div class="calc-tot-item calc-tot-nc" id="calc-tot-nc-box">
                 <span>Notas de Crédito (−)</span>
-                <strong id="calc-tot-nc">$0,00 <small class="calc-tot-bs">Bs. 0,00</small></strong>
+                <strong id="calc-tot-nc"><small class="calc-tot-bs">Bs. 0,00</small><em class="calc-tot-usd" style="font-style:normal;">$0,00</em></strong>
               </div>
               <div class="calc-tot-item calc-tot-neto">
                 <span>Total Neto Retenido</span>
-                <strong id="calc-tot-neto">$0,00 <small class="calc-tot-bs">Bs. 0,00</small></strong>
+                <strong id="calc-tot-neto"><small class="calc-tot-bs">Bs. 0,00</small><em class="calc-tot-usd" style="font-style:normal;">$0,00</em></strong>
               </div>
             </div>
           </div>

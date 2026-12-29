@@ -2413,15 +2413,25 @@ body.es-vendedor .solo-admin {
 
 .calc-topbar {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 12px; flex-wrap: wrap;
-  padding: 10px 14px;
+  gap: 10px; flex-wrap: wrap;
+  padding: 8px 12px;
   margin-bottom: 12px;
   border-radius: 16px;
-  background: linear-gradient(180deg, var(--sup) 0%, var(--sup-2) 100%);
-  border: 1px solid var(--linea-fuerte);
-  box-shadow: 0 6px 20px rgba(15, 23, 42, .055), inset 0 1px 0 rgba(255, 255, 255, .75);
+  background: var(--sup);
+  border: 1px solid rgba(15, 23, 42, .08);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, .04);
 }
-.calc-topbar-izq, .calc-topbar-der { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.calc-topbar-izq, .calc-topbar-der { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.calc-btn-upload {
+  height: 36px !important; padding: 0 15px !important;
+  border-radius: 99px !important; font-weight: 800 !important;
+  box-shadow: 0 4px 12px rgba(204, 219, 42, .35) !important;
+}
+.calc-btn-clear {
+  height: 36px !important; padding: 0 14px !important;
+  border-radius: 99px !important; font-weight: 700 !important;
+  background: var(--sup-2) !important;
+}
 .calc-pill-status {
   display: inline-flex; align-items: center; gap: 7px;
   padding: 5px 11px; border-radius: 99px;
@@ -2541,49 +2551,59 @@ body.es-vendedor .solo-admin {
 .calc-btn-releer { font-weight: 800 !important; }
 
 .calc-dropzone {
-  flex: 1 1 auto; min-height: 0; padding: 26px 22px;
-  border-radius: 14px; border: 2px dashed var(--linea-fuerte);
-  background: radial-gradient(circle at 50% 0%, rgba(204, 219, 42, .09), transparent 65%), var(--sup-2);
+  position: relative;
+  overflow: hidden;
+  flex: 1 1 auto; min-height: 0; padding: 32px 24px;
+  border-radius: 16px; border: 1.5px dashed rgba(15, 23, 42, .16);
+  background: var(--sup-2);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   text-align: center; gap: 10px; cursor: pointer;
-  transition: border-color .2s, background .2s;
+  transition: border-color .2s ease, background .2s ease, box-shadow .2s ease;
+}
+.calc-drop-glow {
+  position: absolute;
+  width: 280px; height: 280px;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -62%);
+  background: radial-gradient(circle, rgba(204, 219, 42, .22) 0%, rgba(204, 219, 42, .04) 48%, transparent 72%);
+  pointer-events: none;
 }
 .calc-dropzone[hidden] { display: none !important; }
 .calc-dropzone:hover, .calc-dropzone.arrastrando {
   border-color: var(--lima-honda);
   background: var(--lima-50);
+  box-shadow: inset 0 0 0 1px rgba(204, 219, 42, .25);
 }
 .calc-drop-ico {
-  width: 56px; height: 56px; border-radius: 16px;
-  background: var(--tinta); color: var(--lima);
-  box-shadow: 0 10px 22px rgba(20, 24, 10, .18);
-  display: grid; place-items: center; margin-bottom: 2px;
+  position: relative;
+  width: 62px; height: 62px; border-radius: 18px;
+  background: linear-gradient(145deg, #1f2414 0%, #10130a 100%);
+  color: var(--lima);
+  box-shadow: 0 14px 28px rgba(16, 19, 10, .24), inset 0 1px 0 rgba(255, 255, 255, .14);
+  display: grid; place-items: center; margin-bottom: 4px;
+  transition: transform .18s ease;
 }
-.calc-drop-ico svg { width: 27px; height: 27px; }
-.calc-dropzone h4 { margin: 0; font-size: 15px; font-weight: 800; color: var(--tx); }
-.calc-dropzone p { margin: 0; font-size: 12.5px; color: var(--tx-2); max-width: 380px; line-height: 1.45; }
-
-.calc-onboarding-steps {
+.calc-dropzone:hover .calc-drop-ico { transform: translateY(-2px) scale(1.03); }
+.calc-drop-ico svg { width: 28px; height: 28px; }
+.calc-dropzone h4 { position: relative; margin: 0; font-size: 16.5px; font-weight: 800; letter-spacing: -.015em; color: var(--tx); }
+.calc-dropzone p { position: relative; margin: 0; font-size: 12.5px; color: var(--tx-3); max-width: 320px; line-height: 1.45; }
+.calc-drop-formats {
+  position: relative;
   margin-top: 8px;
-  width: 100%;
-  max-width: 420px;
-  display: grid;
-  gap: 7px;
-  text-align: left;
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px;
 }
-.calc-onb-item {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px 12px; border-radius: 11px;
-  background: var(--sup); border: 1px solid var(--linea);
-  box-shadow: 0 2px 6px rgba(15, 23, 42, .03);
+.calc-drop-formats > span {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 4px 10px; border-radius: 99px;
+  background: var(--sup);
+  border: 1px solid rgba(15, 23, 42, .08);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, .04);
+  font-size: 11px; font-weight: 700; color: var(--tx-2);
 }
-.calc-onb-item > span {
-  width: 22px; height: 22px; border-radius: 7px;
-  background: var(--tinta); color: var(--lima);
-  font-size: 11.5px; font-weight: 900;
-  display: grid; place-items: center; flex-shrink: 0;
+.calc-drop-formats kbd {
+  font-family: inherit; font-size: 10.5px; font-weight: 800;
+  color: var(--tx);
 }
-.calc-onb-item > small { font-size: 12px; color: var(--tx-2); line-height: 1.35; }
 
 .calc-procesando {
   flex: 1 1 auto; min-height: 0; padding: 24px;
@@ -2663,40 +2683,40 @@ body.es-vendedor .solo-admin {
   font-size: 11px; line-height: 1.4; white-space: pre-wrap; color: var(--tx);
 }
 
-/* Columna Derecha: Tarjetas con profundidad y jerarquía clara 1-2-3 */
-.calc-datos-panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+/* Columna Derecha: Tarjetas limpias, aireadas y con jerarquía visual 1-2-3 */
+.calc-datos-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .calc-card {
-  padding: 16px 18px;
+  padding: 15px 17px;
   border-radius: 18px;
   background: var(--sup);
-  border: 1px solid var(--linea-fuerte);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, .055), inset 0 1px 0 rgba(255, 255, 255, .8);
+  border: 1px solid rgba(15, 23, 42, .09);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, .04), 0 1px 2px rgba(15, 23, 42, .03);
 }
 .calc-card-head {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 10px; flex-wrap: wrap; margin-bottom: 12px;
-  padding-bottom: 10px; border-bottom: 1px solid var(--linea);
+  gap: 10px; flex-wrap: wrap; margin-bottom: 11px;
+  padding-bottom: 9px; border-bottom: 1px solid rgba(15, 23, 42, .06);
 }
 .calc-step-heading {
-  display: flex; align-items: center; gap: 11px; min-width: 0;
+  display: flex; align-items: center; gap: 10px; min-width: 0;
 }
 .calc-step-num {
-  width: 28px; height: 28px; border-radius: 9px;
+  width: 26px; height: 26px; border-radius: 8px;
   background: var(--tinta); color: var(--lima);
-  font-size: 13px; font-weight: 900;
+  font-size: 12.5px; font-weight: 900;
   display: grid; place-items: center; flex-shrink: 0;
-  box-shadow: 0 4px 10px rgba(20, 24, 10, .16);
+  box-shadow: 0 3px 8px rgba(20, 24, 10, .14);
 }
 .calc-step-num.accent {
   background: var(--lima); color: var(--tinta);
   border: 1px solid var(--lima-honda);
 }
 .calc-step-tag {
-  font-size: 12.5px; font-weight: 800; letter-spacing: .01em;
+  font-size: 13px; font-weight: 800; letter-spacing: -.01em;
   color: var(--tx); display: block; line-height: 1.2;
 }
 .calc-step-desc, .calc-sub-hint {
-  font-size: 11.5px; font-weight: 600; color: var(--tx-3); display: block; margin-top: 2px;
+  font-size: 11px; font-weight: 600; color: var(--tx-3); display: block; margin-top: 2px;
 }
 
 .calc-impuestos-switch {
@@ -2732,25 +2752,35 @@ body.es-vendedor .solo-admin {
   box-shadow: inset 0 1px 2px rgba(15, 23, 42, .04);
 }
 
-/* Semáforo de Auditoría Ejecutiva con 4 Pilares Visuales */
+/* Semáforo de Auditoría Ejecutiva (ultra-compacto en reposo, visual con 4 pilares al auditar) */
 .calc-audit-box {
-  padding: 14px 16px; border-radius: 18px;
-  border: 1.5px solid var(--linea-fuerte);
-  border-left-width: 5px;
+  padding: 12px 15px; border-radius: 16px;
+  border: 1px solid rgba(15, 23, 42, .09);
+  border-left: 4px solid var(--tx-3);
   background: var(--sup);
-  box-shadow: 0 8px 22px rgba(15, 23, 42, .055);
-  display: grid; gap: 10px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, .04);
+  display: grid; gap: 9px;
+  transition: border-color .2s, background .2s;
 }
-.calc-audit-box.neutro { border-left-color: var(--tx-3); }
-.calc-audit-box.ok { border-color: rgba(22, 163, 74, .38); border-left-color: #16a34a; background: linear-gradient(180deg, rgba(22, 163, 74, .06), var(--sup) 85%); }
-.calc-audit-box.warn, .calc-audit-box.alerta { border-color: rgba(217, 119, 6, .45); border-left-color: #d97706; background: linear-gradient(180deg, rgba(245, 158, 11, .08), var(--sup) 85%); }
-.calc-audit-box.err { border-color: rgba(220, 38, 38, .48); border-left-color: #dc2626; background: linear-gradient(180deg, rgba(220, 38, 38, .08), var(--sup) 85%); }
+.calc-audit-box.neutro {
+  padding: 10px 15px;
+  gap: 0;
+  border-left-color: rgba(15, 23, 42, .18);
+  background: var(--sup);
+}
+.calc-audit-box.neutro .calc-audit-lista {
+  display: none;
+}
+.calc-audit-box.ok { border-color: rgba(22, 163, 74, .34); border-left-color: #16a34a; background: linear-gradient(180deg, rgba(22, 163, 74, .06), var(--sup) 90%); }
+.calc-audit-box.warn, .calc-audit-box.alerta { border-color: rgba(217, 119, 6, .42); border-left-color: #d97706; background: linear-gradient(180deg, rgba(245, 158, 11, .08), var(--sup) 90%); }
+.calc-audit-box.err { border-color: rgba(220, 38, 38, .44); border-left-color: #dc2626; background: linear-gradient(180deg, rgba(220, 38, 38, .08), var(--sup) 90%); }
 .calc-audit-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.calc-audit-tit-wrap { display: grid; gap: 1px; }
+.calc-audit-tit-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .calc-audit-kicker {
-  font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .07em; color: var(--tx-3);
+  font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .07em;
+  color: var(--tx-3); padding: 2px 7px; border-radius: 99px; background: var(--sup-2); border: 1px solid rgba(15, 23, 42, .06);
 }
-.calc-audit-head strong { font-size: 14px; font-weight: 800; color: var(--tx); }
+.calc-audit-head strong { font-size: 13px; font-weight: 800; color: var(--tx); }
 .calc-audit-pill {
   font-size: 11px; font-weight: 800; padding: 4px 11px; border-radius: 99px;
   background: var(--sup-2); color: var(--tx); border: 1px solid var(--linea-fuerte); white-space: nowrap;
@@ -2867,16 +2897,18 @@ body.es-vendedor .solo-admin {
 /* Tabla Multilínea de Facturas + N/C (Sin cortes de texto ni montos) */
 .calc-docs-btns { display: flex; gap: 6px; }
 .calc-btn-nc { border-color: rgba(217, 119, 6, .45) !important; color: var(--aviso-c) !important; }
-.calc-tabla-wrap { margin-bottom: 12px; overflow-x: auto; border-radius: 12px; border: 1px solid var(--linea); }
-#vista-app .calc-tabla { width: 100% !important; min-width: 530px !important; table-layout: fixed !important; border-collapse: collapse; }
+.calc-tabla-wrap { margin-bottom: 10px; overflow-x: auto; border-radius: 12px; border: 1px solid rgba(15, 23, 42, .08); }
+#vista-app .calc-tabla { width: 100% !important; min-width: 520px !important; table-layout: fixed !important; border-collapse: collapse; }
 #vista-app .calc-tabla th {
-  font-size: 10px !important; font-weight: 800 !important; text-transform: uppercase; letter-spacing: .02em;
+  font-size: 9.5px !important; font-weight: 800 !important; text-transform: uppercase; letter-spacing: .03em;
   color: var(--tx-3); background: var(--sup-2);
-  padding: 8px 3px !important; border-bottom: 1px solid var(--linea); text-align: left; white-space: nowrap;
+  padding: 7px 3px !important; border-bottom: 1px solid rgba(15, 23, 42, .07); text-align: left; white-space: nowrap;
 }
 #vista-app .calc-tabla th.num, #vista-app .calc-tabla td.num { text-align: right; }
-#vista-app .calc-tabla td { padding: 7px 3px !important; border-bottom: 1px solid var(--linea); vertical-align: top; }
+#vista-app .calc-tabla td { padding: 7px 3px !important; border-bottom: 1px solid rgba(15, 23, 42, .06); vertical-align: top; }
+#vista-app .calc-tabla tbody tr:last-child td { border-bottom: 0; }
 #vista-app .calc-tabla tr.fila-nc { background: rgba(245, 158, 11, .07) !important; }
+#vista-app .calc-tabla tfoot[hidden] { display: none !important; }
 #vista-app .calc-inp-cell {
   width: 100% !important; min-width: 0 !important; height: 32px !important; padding: 0 5px !important;
   border-radius: 8px !important; border: 1px solid var(--linea-fuerte) !important;
@@ -2956,39 +2988,42 @@ body.es-vendedor .solo-admin {
 }
 
 .calc-totales-strip {
-  display: grid; grid-template-columns: 1fr 1fr 1.25fr;
-  gap: 10px; padding: 11px 13px; border-radius: 14px;
-  background: var(--sup-2); border: 1px solid var(--linea);
+  display: grid; grid-template-columns: 1fr 1fr 1.35fr;
+  gap: 8px; padding: 0; border-radius: 14px;
+  background: transparent; border: 0;
 }
 .calc-tot-item {
-  display: flex; flex-direction: column; justify-content: center; gap: 3px;
-  padding: 6px 10px; border-radius: 10px;
+  display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  padding: 10px 13px; border-radius: 13px;
+  background: var(--sup-2); border: 1px solid rgba(15, 23, 42, .07);
 }
-.calc-tot-item > span { font-size: 10.5px; font-weight: 800; color: var(--tx-3); text-transform: uppercase; letter-spacing: .04em; }
+.calc-tot-item > span { font-size: 9.5px; font-weight: 800; color: var(--tx-3); text-transform: uppercase; letter-spacing: .06em; }
 .calc-tot-item strong {
-  display: flex; flex-direction: column; gap: 2px;
-  font-size: 14.5px; font-weight: 800; color: var(--tx); font-variant-numeric: tabular-nums;
+  display: flex; flex-direction: column; gap: 1px;
+  font-size: 14px; font-weight: 800; color: var(--tx); font-variant-numeric: tabular-nums;
 }
 .calc-tot-item strong small.calc-tot-bs {
-  display: block; font-size: 15.5px; font-weight: 900; color: var(--tx); line-height: 1.15; white-space: nowrap;
+  display: block; font-size: 15px; font-weight: 900; color: var(--tx); line-height: 1.15; white-space: nowrap;
 }
 .calc-tot-item strong .calc-tot-usd {
-  font-size: 12.5px; font-weight: 700; color: var(--tx-2);
+  font-size: 12px; font-weight: 700; color: var(--tx-3);
 }
 .calc-tot-item.calc-tot-nc strong { color: var(--aviso-c); }
 .calc-tot-item.calc-tot-nc strong small.calc-tot-bs,
 .calc-tot-item.calc-tot-nc strong .calc-tot-usd { color: var(--aviso-c); }
 .calc-tot-item.calc-tot-neto {
-  background: var(--sup); padding: 9px 13px; border-radius: 11px;
-  border: 1.5px solid rgba(22, 163, 74, .34);
-  box-shadow: 0 4px 12px rgba(22, 163, 74, .07);
+  background: linear-gradient(135deg, #161a0e 0%, #242b16 100%);
+  padding: 10px 15px; border-radius: 13px;
+  border: 1px solid rgba(204, 219, 42, .45);
+  box-shadow: 0 8px 20px rgba(16, 19, 10, .18);
 }
-.calc-tot-item.calc-tot-neto strong { color: var(--ok); }
+.calc-tot-item.calc-tot-neto > span { color: rgba(204, 219, 42, .82); }
+.calc-tot-item.calc-tot-neto strong { color: #ffffff; }
 .calc-tot-item.calc-tot-neto strong small.calc-tot-bs {
-  font-size: 18.5px; font-weight: 900; color: var(--tx); letter-spacing: -.01em;
+  font-size: 18px; font-weight: 900; color: #ffffff; letter-spacing: -.015em;
 }
 .calc-tot-item.calc-tot-neto strong .calc-tot-usd {
-  font-size: 13.5px; font-weight: 800; color: var(--ok);
+  font-size: 13px; font-weight: 800; color: var(--lima);
 }
 
 /* Panel Softland (Paso 3 con profundidad ejecutiva) */
@@ -3678,20 +3713,42 @@ body.es-vendedor .solo-admin {
 /* =====================================================================
    12. BARRA DE SELLO, ARCHIVADOR LOCAL Y RESPONSIVIDAD
    ===================================================================== */
+.calc-sello-row-wrap {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap;
+  margin-top: 10px;
+}
+.calc-sello-row-wrap .calc-extra-details {
+  margin-top: 0; padding-top: 0; border-top: 0;
+}
+.calc-sello-row-wrap .calc-extra-details[open] {
+  flex-basis: 100%;
+  margin-top: 6px; padding-top: 10px;
+  border-top: 1px dashed rgba(15, 23, 42, .12);
+}
+.calc-sello-row-wrap .calc-extra-details > summary {
+  padding: 6px 11px; border-radius: 99px;
+  background: var(--sup-2); border: 1px solid rgba(15, 23, 42, .08);
+  font-size: 11.5px; font-weight: 700; color: var(--tx-2);
+  transition: border-color .15s, background .15s;
+}
+.calc-sello-row-wrap .calc-extra-details > summary:hover {
+  border-color: var(--lima-honda); background: var(--lima-50); color: var(--tx);
+}
 .calc-sello-bar {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-top: 10px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--linea);
+  margin-top: 0;
+  padding: 5px 10px;
+  border-radius: 99px;
+  border: 1px solid rgba(15, 23, 42, .08);
   background: var(--sup-2);
   flex-wrap: wrap;
 }
 .calc-sello-bar.estado-ok {
-  border-color: rgba(22, 163, 74, .45);
+  border-color: rgba(22, 163, 74, .42);
   background: var(--ok-suave);
 }
 .calc-sello-bar.estado-err {
@@ -3701,25 +3758,36 @@ body.es-vendedor .solo-admin {
 .calc-sello-izq {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
 }
 .calc-sello-lbl {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--tx-2);
+  font-weight: 700;
 }
 .calc-sello-select {
   width: auto !important;
-  min-width: 215px;
-  height: 34px !important;
-  padding: 4px 10px !important;
-  font-size: 12.5px !important;
-  font-weight: 700 !important;
+  min-width: 158px;
+  height: 28px !important;
+  padding: 2px 24px 2px 9px !important;
+  border-radius: 99px !important;
+  font-size: 11.5px !important;
+  font-weight: 800 !important;
+  background-color: var(--sup) !important;
 }
 .calc-sello-detalle {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--tx-3);
   font-weight: 600;
+  display: none;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.calc-sello-bar.estado-err .calc-sello-detalle {
+  display: inline;
 }
 .calc-sello-bar.estado-ok .calc-sello-detalle { color: var(--ok); }
 .calc-sello-bar.estado-err .calc-sello-detalle { color: var(--peligro); }

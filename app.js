@@ -9113,6 +9113,9 @@ _Al ingresar podrás consultar tus clientes asignados y gestionar las facturas p
     if ($("calc-docs-resumen")) {
       $("calc-docs-resumen").textContent = `${facturasRows.length} factura(s)${ncRows.length > 0 ? ` · ${ncRows.length} N/C` : ""} · Tasa BCV a fecha de factura`;
     }
+    if ($("calc-tfoot-docs")) {
+      $("calc-tfoot-docs").hidden = docsConDatos.length < 2;
+    }
     if ($("calc-tfoot-base")) $("calc-tfoot-base").textContent = `${baseNetBs < -0.004 ? "−" : ""}${fmtBs(Math.abs(baseNetBs))}`;
     if ($("calc-tfoot-bs")) $("calc-tfoot-bs").textContent = `${netoBs < -0.004 ? "−" : ""}Bs. ${fmtBs(Math.abs(netoBs))}`;
     if ($("calc-tfoot-usd")) $("calc-tfoot-usd").textContent = `${netoUsdExact < -0.004 ? "−" : ""}$${usd(Math.abs(netoUsdExact))}`;
