@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#ccdb2a">
+<meta name="theme-color" content="#0b1613">
 <title>Facturas sin Retención · Beval</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg?v=2">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png?v=2">
@@ -15,6 +15,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css?v=beval2">
 <link rel="stylesheet" href="beval.css?v=6">
+<link rel="stylesheet" href="aesthetic.css?v=1">
 </head>
 <body>
 
@@ -316,14 +317,30 @@
 
   <main>
     <section class="kpis">
-      <div class="kpi"><span>Sin Retención</span><strong id="k-facturas">0</strong></div>
-      <div class="kpi kpi-destacado-procesar"><span>Por Procesar (ERP)</span><strong id="k-por-procesar">0</strong></div>
-      <div class="kpi kpi-exito kpi-clic" id="kpi-card-comprobantes" title="Ver comprobantes montados">
-        <span>Comprobantes Montados</span><strong id="k-comprobantes-montados">0</strong>
+      <div class="kpi">
+        <span><i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M14 2v6h6"/><path d="M9.5 13.5l5 5M14.5 13.5l-5 5"/></svg></i>Sin Retención</span>
+        <strong id="k-facturas">0</strong>
       </div>
-      <div class="kpi"><span>Monto estimado USD</span><strong id="k-estimado">0</strong></div>
-      <div class="kpi alerta"><span>Vencidas</span><strong id="k-vencidas">0</strong></div>
-      <div class="kpi"><span>Clientes</span><strong id="k-clientes">0</strong></div>
+      <div class="kpi kpi-destacado-procesar">
+        <span><i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i>Por Procesar (ERP)</span>
+        <strong id="k-por-procesar">0</strong>
+      </div>
+      <div class="kpi kpi-exito kpi-clic" id="kpi-card-comprobantes" title="Ver comprobantes montados">
+        <span><i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M14 2v6h6"/><path d="M8.5 15l2.5 2.5 4.5-5"/></svg></i>Comprobantes Montados</span>
+        <strong id="k-comprobantes-montados">0</strong>
+      </div>
+      <div class="kpi">
+        <span><i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 9.5a2.5 2.5 0 0 0-2.5-2h-1a2 2 0 0 0 0 4h1a2 2 0 0 1 0 4h-1.5A2.5 2.5 0 0 1 8.5 14"/><path d="M12 5.5v2M12 16.5v2"/></svg></i>Monto estimado USD</span>
+        <strong id="k-estimado">0</strong>
+      </div>
+      <div class="kpi alerta">
+        <span><i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg></i>Vencidas</span>
+        <strong id="k-vencidas">0</strong>
+      </div>
+      <div class="kpi">
+        <span><i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/></svg></i>Clientes</span>
+        <strong id="k-clientes">0</strong>
+      </div>
     </section>
 
     <section class="filtros">
@@ -350,7 +367,7 @@
           <option value="personalizado">Rango personalizado...</option>
         </select>
         <button type="button" id="btn-f-periodo-cal" class="cal-periodo-trigger" aria-haspopup="dialog" aria-expanded="false">
-          <span class="cal-trig-ico">📅</span>
+          <span class="cal-trig-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15"><rect x="3" y="4" width="18" height="18" rx="2.5"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>
           <span id="cal-periodo-lbl">Todas las fechas</span>
           <span class="cal-trig-arr">▾</span>
         </button>
@@ -378,8 +395,8 @@
         </div>
         <div id="combo-buscar-list" class="combo-list combo-list-desglose" hidden></div>
       </div>
-      <label id="lbl-f-desde">Monto desde<input id="f-desde" type="number" step="0.01"></label>
-      <label id="lbl-f-hasta">Monto hasta<input id="f-hasta" type="number" step="0.01"></label>
+      <label id="lbl-f-desde">Monto desde<input id="f-desde" type="number" step="0.01" placeholder="$0,00"></label>
+      <label id="lbl-f-hasta">Monto hasta<input id="f-hasta" type="number" step="0.01" placeholder="$0,00"></label>
       <button class="btn" id="btn-limpiar">Limpiar</button>
       <div id="wrap-f-fechas" class="filtros-fechas-custom" hidden>
         <label>Filtrar fecha por
@@ -1867,6 +1884,6 @@
 <script src="historico_softland.js?v=1"></script>
 <script src="config.js?v=beval2"></script>
 <script src="app.js?v=beval2"></script>
-<script src="ui.js?v=5"></script>
+<script src="ui.js?v=6"></script>
 </body>
 </html>

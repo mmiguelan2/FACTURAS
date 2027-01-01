@@ -1,0 +1,921 @@
+/* =====================================================================
+   BEVAL · Facturas sin Retención — Rediseño Visual Premium (v3)
+   Paleta arquitectónica: Obsidian Emerald + Beval Electric Lime +
+   acentos semánticos de alto contraste (Esmeralda, Ámbar, Coral, Cobalto, Teal).
+   Se carga después de beval.css sin alterar la lógica de app.js.
+   ===================================================================== */
+
+/* ---------- 1. Tokens del nuevo sistema cromático ---------- */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  /* Marca Beval evolucionada */
+  --lima: #ccdb2a;
+  --lima-viva: #d9eb3b;
+  --lima-honda: #8a9b0c;
+  --lima-texto: #4f5e00;
+  --lima-50: #f6fae3;
+  --lima-100: #ebf4be;
+  --lima-200: #d9e882;
+
+  /* Obsidian Emerald (superficies oscuras de marca) */
+  --obsidian: #0b1613;
+  --obsidian-2: #12241f;
+  --obsidian-3: #1a332c;
+  --tinta: #0d1714;
+  --tinta-2: #182924;
+
+  /* Lienzo y superficies luminosas */
+  --fondo: #f2f6f4;
+  --sup: #ffffff;
+  --sup-2: #f7faf8;
+  --sup-hundida: #eaf1ee;
+  --linea: #dde7e2;
+  --linea-fuerte: #c5d4cd;
+
+  /* Tipografía de alto contraste */
+  --tx: #0d1714;
+  --tx-2: #44554f;
+  --tx-3: #6f827b;
+
+  /* Semántica visual vibrante */
+  --ok: #059669;
+  --ok-suave: #d1fae5;
+  --ok-tint: #ecfdf5;
+  --peligro: #e11d48;
+  --peligro-suave: #ffe4e6;
+  --peligro-tint: #fff1f2;
+  --aviso-c: #d97706;
+  --aviso-suave: #fef3c7;
+  --aviso-tint: #fffbeb;
+  --azul: #2563eb;
+  --azul-suave: #dbeafe;
+  --azul-tint: #eff6ff;
+  --teal: #0d9488;
+  --teal-suave: #ccfbf1;
+  --teal-tint: #f0fdfa;
+
+  /* Barra lateral */
+  --sb-fondo: #0a1512;
+  --sb-tx: #f1f7f4;
+  --sb-tx-2: #93aba3;
+  --sb-hover: rgba(255, 255, 255, 0.07);
+
+  /* Sombras multicapa con profundidad real */
+  --anillo: 0 0 0 3.5px rgba(204, 219, 42, 0.36);
+  --sombra-1: 0 1px 2px rgba(11, 22, 19, 0.04), 0 2px 6px -2px rgba(11, 22, 19, 0.05);
+  --sombra-2: 0 2px 4px rgba(11, 22, 19, 0.04), 0 12px 28px -10px rgba(11, 22, 19, 0.12);
+  --sombra-3: 0 24px 60px -18px rgba(11, 22, 19, 0.28), 0 4px 12px -2px rgba(11, 22, 19, 0.06);
+}
+
+:root[data-theme="dark"] {
+  --lima: #d2e434;
+  --lima-viva: #e0f04d;
+  --lima-honda: #b0c21b;
+  --lima-texto: #d9eb3b;
+  --lima-50: rgba(210, 228, 52, 0.08);
+  --lima-100: rgba(210, 228, 52, 0.15);
+  --lima-200: rgba(210, 228, 52, 0.26);
+
+  --obsidian: #070e0c;
+  --obsidian-2: #0f1c18;
+  --obsidian-3: #162923;
+  --tinta: #091210;
+  --tinta-2: #152621;
+
+  --fondo: #070d0b;
+  --sup: #0f1a17;
+  --sup-2: #152420;
+  --sup-hundida: #0a1210;
+  --linea: #1e312b;
+  --linea-fuerte: #2d463e;
+
+  --tx: #f1f7f4;
+  --tx-2: #b4c7c0;
+  --tx-3: #7c948c;
+
+  --ok: #34d399;
+  --ok-suave: rgba(52, 211, 153, 0.15);
+  --ok-tint: rgba(16, 185, 129, 0.09);
+  --peligro: #fb7185;
+  --peligro-suave: rgba(251, 113, 133, 0.16);
+  --peligro-tint: rgba(225, 29, 72, 0.09);
+  --aviso-c: #fbbf24;
+  --aviso-suave: rgba(251, 191, 36, 0.16);
+  --aviso-tint: rgba(217, 119, 6, 0.09);
+  --azul: #60a5fa;
+  --azul-suave: rgba(96, 165, 250, 0.16);
+  --azul-tint: rgba(37, 99, 235, 0.1);
+  --teal: #2dd4bf;
+  --teal-suave: rgba(45, 212, 191, 0.15);
+  --teal-tint: rgba(13, 148, 136, 0.09);
+
+  --sb-fondo: #08110e;
+  --sb-tx: #f1f7f4;
+  --sb-tx-2: #8fa69e;
+  --sb-hover: rgba(255, 255, 255, 0.06);
+
+  --anillo: 0 0 0 3.5px rgba(210, 228, 52, 0.28);
+  --sombra-1: 0 1px 3px rgba(0, 0, 0, 0.45);
+  --sombra-2: 0 4px 12px rgba(0, 0, 0, 0.4), 0 14px 32px -12px rgba(0, 0, 0, 0.65);
+  --sombra-3: 0 30px 80px -18px rgba(0, 0, 0, 0.85);
+}
+
+/* Fondo atmosférico sutil en el lienzo principal */
+body {
+  background:
+    radial-gradient(900px 500px at 95% -5%, rgba(204, 219, 42, 0.075), transparent 65%),
+    radial-gradient(800px 520px at 15% 100%, rgba(5, 150, 105, 0.055), transparent 65%),
+    var(--fondo);
+  background-attachment: fixed;
+}
+:root[data-theme="dark"] body {
+  background:
+    radial-gradient(900px 520px at 92% -5%, rgba(204, 219, 42, 0.055), transparent 60%),
+    radial-gradient(750px 520px at 10% 105%, rgba(16, 185, 129, 0.06), transparent 65%),
+    var(--fondo);
+  background-attachment: fixed;
+}
+
+/* =====================================================================
+   2. LOGIN — Editorial Obsidian Emerald + Tarjeta Esculpida
+   ===================================================================== */
+.lg {
+  background:
+    radial-gradient(700px 500px at 88% 12%, rgba(204, 219, 42, 0.1), transparent 65%),
+    radial-gradient(600px 480px at 70% 92%, rgba(16, 185, 129, 0.08), transparent 65%),
+    var(--fondo);
+}
+
+.lg-marca {
+  --logo-tinta: #ffffff;
+  --logo-centro: var(--lima);
+  --logo-tapa: var(--lima);
+  background:
+    radial-gradient(620px 460px at 85% 15%, rgba(204, 219, 42, 0.17), transparent 62%),
+    radial-gradient(540px 420px at 10% 90%, rgba(16, 185, 129, 0.18), transparent 62%),
+    linear-gradient(155deg, #091310 0%, #0f211c 52%, #142c24 100%);
+  color: #f3f8f5;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+}
+.lg-marca::after {
+  background: radial-gradient(480px circle at var(--mx, 70%) var(--my, 30%), rgba(204, 219, 42, 0.15), transparent 62%);
+}
+.lg-logo {
+  filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.35));
+}
+
+.lg-kicker {
+  background: rgba(204, 219, 42, 0.12);
+  border: 1px solid rgba(204, 219, 42, 0.28);
+  color: var(--lima-viva);
+  padding: 6px 13px;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+}
+.lg-kicker i {
+  display: none;
+}
+
+.lg-titular {
+  color: #ffffff;
+  letter-spacing: -0.04em;
+  line-height: 1.02;
+}
+.lg-titular em {
+  color: var(--lima-viva);
+  text-shadow: 0 8px 30px rgba(204, 219, 42, 0.24);
+}
+.lg-bajada {
+  color: rgba(235, 245, 240, 0.72);
+  font-weight: 450;
+}
+
+.lg-rasgos {
+  gap: 12px;
+}
+.lg-rasgos li {
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.5);
+  padding: 13px 16px;
+}
+.lg-rasgos li:hover {
+  background: rgba(255, 255, 255, 0.085);
+  border-color: rgba(204, 219, 42, 0.32);
+  transform: translateX(6px);
+}
+.lg-rasgos b {
+  color: #ffffff;
+}
+.lg-rasgos li > span:last-child {
+  color: rgba(215, 232, 224, 0.7);
+}
+.lg-rasgo-ico {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: rgba(204, 219, 42, 0.16);
+  color: var(--lima-viva);
+  border: 1px solid rgba(204, 219, 42, 0.28);
+}
+.lg-rasgos li:nth-child(2) .lg-rasgo-ico {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.28);
+}
+.lg-rasgos li:nth-child(3) .lg-rasgo-ico {
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
+.lg-marca-pie {
+  color: rgba(215, 232, 224, 0.52);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  font-size: 12px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Tarjeta flotante del formulario de login */
+.lg-panel {
+  padding: clamp(24px, 4vw, 48px);
+}
+.lg-tarjeta {
+  width: 100%;
+  max-width: 448px;
+  background: var(--sup);
+  border: 1px solid var(--linea);
+  border-radius: 26px;
+  padding: clamp(26px, 3.6vw, 40px);
+  box-shadow:
+    0 2px 6px rgba(11, 22, 19, 0.03),
+    0 24px 60px -22px rgba(11, 22, 19, 0.14);
+}
+.lg-saludo {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 99px;
+  background: var(--ok-tint);
+  color: var(--ok);
+  border: 1px solid var(--ok-suave);
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 12px;
+}
+.lg-encabezado h1 {
+  color: var(--tx);
+  letter-spacing: -0.035em;
+}
+.lg-encabezado p {
+  color: var(--tx-2);
+}
+
+.lg-rol {
+  background: var(--sup-hundida);
+  border: 1px solid var(--linea);
+  border-radius: 14px;
+  padding: 4px;
+}
+.lg-rol-indicador {
+  background: linear-gradient(135deg, var(--obsidian) 0%, var(--obsidian-3) 100%);
+  box-shadow: 0 6px 16px -6px rgba(11, 22, 19, 0.45);
+  border-radius: 10px;
+}
+.lg-rol button {
+  color: var(--tx-2);
+  font-weight: 700;
+}
+.lg-rol button[aria-checked="true"] {
+  color: var(--lima-viva);
+}
+:root[data-theme="dark"] .lg-rol-indicador {
+  background: var(--lima);
+}
+:root[data-theme="dark"] .lg-rol button[aria-checked="true"] {
+  color: var(--obsidian);
+}
+
+.lg-campo input {
+  background: var(--sup-2);
+  border: 1.5px solid var(--linea);
+  border-radius: 13px;
+}
+.lg-campo input:hover {
+  border-color: var(--linea-fuerte);
+}
+.lg-campo input:focus {
+  background: var(--sup);
+  border-color: var(--ok);
+  box-shadow: 0 0 0 4px rgba(5, 150, 105, 0.14);
+}
+.lg-entrar {
+  background: linear-gradient(135deg, #0b1814 0%, #163028 100%);
+  color: #ffffff;
+  border-radius: 14px;
+  box-shadow: 0 14px 30px -12px rgba(11, 24, 20, 0.55);
+}
+.lg-entrar:hover {
+  background: linear-gradient(135deg, #10241e 0%, #1c3d33 100%);
+  box-shadow: 0 18px 36px -12px rgba(11, 24, 20, 0.65);
+  transform: translateY(-1px);
+}
+.lg-entrar-flecha {
+  background: var(--lima);
+  color: var(--obsidian);
+  box-shadow: 0 4px 12px rgba(204, 219, 42, 0.35);
+}
+
+/* =====================================================================
+   3. SHELL, BARRA LATERAL Y BARRA SUPERIOR
+   ===================================================================== */
+#vista-app.shell {
+  background: transparent;
+}
+
+.sb {
+  background:
+    radial-gradient(300px 280px at 0% 0%, rgba(16, 185, 129, 0.13), transparent 70%),
+    linear-gradient(180deg, #091310 0%, #0d1d18 60%, #10241e 100%);
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: 6px 0 30px -18px rgba(5, 12, 10, 0.5);
+}
+.sb::before {
+  background: radial-gradient(circle, rgba(204, 219, 42, 0.18), transparent 65%);
+}
+.sb-seccion {
+  color: #77948a;
+  opacity: 1;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+}
+
+.sb-nav button,
+.sb-link,
+.sb-cta {
+  border-radius: 12px;
+  font-weight: 600;
+}
+.sb-nav button:hover,
+.sb-link:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+}
+.sb-nav button.activa {
+  background: linear-gradient(135deg, var(--lima) 0%, #d8ea3c 100%);
+  color: #0b1613;
+  font-weight: 750;
+  box-shadow:
+    0 10px 24px -10px rgba(204, 219, 42, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.sb-nav button.activa .tab-badge {
+  background: #0b1613 !important;
+  color: var(--lima-viva) !important;
+}
+
+/* Badges semánticos en la barra lateral */
+.sb-nav .tab-badge {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #e6f0ec !important;
+  font-size: 11px;
+  font-weight: 750;
+}
+.sb-nav button:not(.activa) .badge-por-procesar {
+  background: rgba(251, 191, 36, 0.18) !important;
+  color: #fcd34d !important;
+}
+.sb-nav button:not(.activa) .badge-exito {
+  background: rgba(52, 211, 153, 0.18) !important;
+  color: #6ee7b7 !important;
+}
+.sb-nav button:not(.activa) .badge-papelera {
+  background: rgba(251, 113, 133, 0.18) !important;
+  color: #fda4af !important;
+}
+.sb-nav button:not(.activa) .badge-ia-nav {
+  background: rgba(56, 189, 248, 0.2) !important;
+  color: #7dd3fc !important;
+}
+
+.sb-cta {
+  background: rgba(204, 219, 42, 0.1);
+  border: 1.5px solid rgba(204, 219, 42, 0.38);
+  color: var(--lima-viva);
+}
+.sb-cta:hover {
+  background: rgba(204, 219, 42, 0.2);
+  border-color: var(--lima);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.sb-pie {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(8px);
+}
+.sb-avatar {
+  background: linear-gradient(135deg, var(--lima) 0%, #9ce03c 100%);
+  color: #0b1613;
+  box-shadow: 0 4px 12px -4px rgba(204, 219, 42, 0.55);
+}
+
+/* Barra superior translúcida */
+.topbar {
+  background: color-mix(in srgb, var(--fondo) 80%, transparent);
+  backdrop-filter: saturate(1.5) blur(16px);
+  -webkit-backdrop-filter: saturate(1.5) blur(16px);
+}
+.tb-saludo {
+  color: var(--ok);
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.01em;
+}
+.tb-titulos h1 {
+  font-size: clamp(21px, 2vw, 26px);
+  letter-spacing: -0.035em;
+  color: var(--tx);
+}
+.tb-sync {
+  background: var(--sup);
+  border: 1px solid var(--linea);
+  box-shadow: var(--sombra-1);
+  padding: 7px 13px;
+}
+#vista-app .tb-icono.btn-refrescar,
+#vista-app .tema-toggle.tb-tema {
+  box-shadow: var(--sombra-1);
+}
+#vista-app .tb-icono.btn-refrescar:hover {
+  border-color: var(--ok);
+  background: var(--ok-tint);
+  color: var(--ok);
+}
+.tb-tema-pista {
+  background: linear-gradient(135deg, var(--obsidian) 0%, var(--obsidian-3) 100%);
+  color: var(--lima-viva);
+}
+:root[data-theme="dark"] .tb-tema-pista {
+  background: var(--lima);
+  color: var(--obsidian);
+}
+
+/* =====================================================================
+   4. VENDOR HERO — Panel Ejecutivo Obsidian Emerald
+   ===================================================================== */
+#vista-app .vendor-hero {
+  background:
+    radial-gradient(560px 360px at 90% 10%, rgba(204, 219, 42, 0.16), transparent 65%),
+    radial-gradient(480px 320px at 12% 95%, rgba(16, 185, 129, 0.2), transparent 65%),
+    linear-gradient(135deg, #0a1613 0%, #10241e 55%, #153129 100%) !important;
+  color: #f3f8f5;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 20px 46px -22px rgba(7, 18, 15, 0.55),
+    0 2px 8px rgba(7, 18, 15, 0.15);
+  border-radius: 24px;
+}
+#vista-app .vendor-hero::before {
+  border: 48px solid rgba(204, 219, 42, 0.07);
+}
+#vista-app .vendor-hero-pill {
+  background: rgba(204, 219, 42, 0.14) !important;
+  color: var(--lima-viva) !important;
+  border: 1px solid rgba(204, 219, 42, 0.28) !important;
+}
+#vista-app .punto-verde-pulsante {
+  background: var(--lima-viva) !important;
+}
+#vista-app .vendor-hero-nombre {
+  color: #ffffff !important;
+}
+#vista-app .vendor-hero-sub {
+  color: rgba(220, 236, 229, 0.72) !important;
+}
+#vista-app .vendor-hero .badge-semaforo.estable {
+  background: rgba(16, 185, 129, 0.22) !important;
+  color: #6ee7b7 !important;
+  border: 1px solid rgba(52, 211, 153, 0.35) !important;
+}
+#vista-app .vendor-hero .badge-semaforo.precaucion {
+  background: rgba(245, 158, 11, 0.22) !important;
+  color: #fcd34d !important;
+  border: 1px solid rgba(251, 191, 36, 0.35) !important;
+}
+#vista-app .vendor-hero .badge-semaforo.riesgo {
+  background: rgba(244, 63, 94, 0.22) !important;
+  color: #fda4af !important;
+  border: 1px solid rgba(251, 113, 133, 0.35) !important;
+}
+.btn-hero-pct-toggle {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #e6f2ed;
+}
+.btn-hero-pct-toggle:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(204, 219, 42, 0.45);
+  color: var(--lima-viva);
+}
+
+#vista-app .vendor-hero-metrics,
+#vista-app .vendor-hero-avance-box {
+  background: var(--sup) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 0 12px 32px -14px rgba(0, 0, 0, 0.42);
+}
+#vista-app .vh-metric {
+  position: relative;
+  border-radius: 13px;
+}
+#vista-app .vh-metric:hover {
+  background: var(--sup-2) !important;
+}
+#vista-app .vh-metric-val {
+  font-size: 20px;
+}
+#vista-app .av .vh-gauge-fill {
+  background: linear-gradient(90deg, var(--ok) 0%, var(--lima) 100%) !important;
+}
+#vista-app .av .vh-gauge-fill[data-vista="aldia"] {
+  background: linear-gradient(90deg, #059669 0%, #34d399 100%) !important;
+}
+#vista-app .av .vh-gauge-fill[data-vista="vencida"] {
+  background: linear-gradient(90deg, #e11d48 0%, #fb7185 100%) !important;
+}
+#vista-app .av .seg-cobrado,
+#vista-app .av .dot-cobrado {
+  background: var(--azul) !important;
+}
+#vista-app .av .seg-aldia,
+#vista-app .av .dot-aldia {
+  background: var(--ok) !important;
+}
+#vista-app .av .seg-vencido,
+#vista-app .av .dot-vencido {
+  background: var(--peligro) !important;
+}
+
+/* =====================================================================
+   5. TARJETAS KPI — Identidad visual cromática e iconografía
+   ===================================================================== */
+#vista-app .kpis {
+  gap: 12px;
+}
+#vista-app .kpi {
+  min-height: 118px;
+  padding: 14px 15px 16px;
+  border-radius: 18px;
+  border: 1px solid var(--linea);
+  box-shadow: var(--sombra-1);
+  gap: 14px;
+  transition: transform .3s var(--curva), box-shadow .3s var(--curva), border-color .25s;
+}
+#vista-app .kpi:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--sombra-2);
+}
+#vista-app .kpi span {
+  justify-content: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.25;
+  font-weight: 700;
+  color: var(--tx-2);
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+/* Quitamos el puntito genérico de 8px y usamos iconos reales */
+#vista-app .kpi span::after {
+  display: none;
+}
+#vista-app .kpi-ico {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: transform .3s var(--resorte);
+}
+#vista-app .kpi:hover .kpi-ico {
+  transform: scale(1.08) rotate(-3deg);
+}
+#vista-app .kpi-ico svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.1;
+}
+#vista-app .kpi strong {
+  font-size: clamp(22px, 16cqi, 34px);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+}
+
+/* KPI 1: Sin Retención — Tarjeta Protagonista Obsidian Emerald + Electric Lime */
+#vista-app .kpi:first-child {
+  background:
+    radial-gradient(220px 160px at 100% 0%, rgba(204, 219, 42, 0.22), transparent 70%),
+    linear-gradient(145deg, #0b1814 0%, #142c24 100%) !important;
+  border-color: rgba(204, 219, 42, 0.26) !important;
+  box-shadow: 0 14px 30px -16px rgba(11, 24, 20, 0.55);
+}
+#vista-app .kpi:first-child span {
+  color: rgba(235, 245, 240, 0.9) !important;
+}
+#vista-app .kpi:first-child .kpi-ico {
+  background: rgba(204, 219, 42, 0.18);
+  color: var(--lima-viva);
+}
+#vista-app .kpi:first-child strong {
+  color: var(--lima-viva) !important;
+}
+#vista-app .kpi:first-child:hover {
+  border-color: rgba(204, 219, 42, 0.55) !important;
+  box-shadow: 0 18px 36px -14px rgba(11, 24, 20, 0.65);
+}
+
+/* En modo oscuro, el KPI protagonista brilla en Electric Lime con tinta Obsidian de alto contraste */
+:root[data-theme="dark"] #vista-app .kpi:first-child {
+  background: linear-gradient(145deg, #ccdb2a 0%, #dcf042 100%) !important;
+  border-color: #d9eb3b !important;
+  box-shadow: 0 16px 34px -14px rgba(204, 219, 42, 0.42) !important;
+}
+:root[data-theme="dark"] #vista-app .kpi:first-child span {
+  color: #0b1613 !important;
+}
+:root[data-theme="dark"] #vista-app .kpi:first-child .kpi-ico {
+  background: rgba(11, 22, 19, 0.14) !important;
+  color: #0b1613 !important;
+}
+:root[data-theme="dark"] #vista-app .kpi:first-child strong {
+  color: #0b1613 !important;
+}
+
+.cal-trig-ico {
+  display: inline-flex;
+  align-items: center;
+  color: var(--tx-3);
+}
+
+/* KPI 2: Por Procesar (ERP) — Ámbar cálido */
+#vista-app .kpi.kpi-destacado-procesar {
+  background: linear-gradient(160deg, var(--sup) 25%, var(--aviso-tint) 100%);
+  border-color: color-mix(in srgb, var(--aviso-c) 24%, var(--linea));
+}
+#vista-app .kpi.kpi-destacado-procesar .kpi-ico {
+  background: var(--aviso-suave);
+  color: var(--aviso-c);
+}
+#vista-app .kpi.kpi-destacado-procesar strong {
+  color: var(--aviso-c) !important;
+}
+#vista-app .kpi.kpi-destacado-procesar:hover {
+  border-color: color-mix(in srgb, var(--aviso-c) 48%, var(--linea));
+}
+
+/* KPI 3: Comprobantes Montados — Esmeralda vibrante */
+#vista-app .kpi.kpi-exito {
+  background: linear-gradient(160deg, var(--sup) 25%, var(--ok-tint) 100%);
+  border-color: color-mix(in srgb, var(--ok) 24%, var(--linea));
+}
+#vista-app .kpi.kpi-exito .kpi-ico {
+  background: var(--ok-suave);
+  color: var(--ok);
+}
+#vista-app .kpi.kpi-exito strong {
+  color: var(--ok) !important;
+}
+#vista-app .kpi.kpi-exito:hover {
+  border-color: color-mix(in srgb, var(--ok) 50%, var(--linea));
+}
+
+/* KPI 4: Monto estimado USD — Azul Cobalto financiero */
+#vista-app .kpi:nth-child(4) {
+  background: linear-gradient(160deg, var(--sup) 25%, var(--azul-tint) 100%);
+  border-color: color-mix(in srgb, var(--azul) 22%, var(--linea));
+}
+#vista-app .kpi:nth-child(4) .kpi-ico {
+  background: var(--azul-suave);
+  color: var(--azul);
+}
+#vista-app .kpi:nth-child(4) strong {
+  color: var(--azul) !important;
+}
+#vista-app .kpi:nth-child(4):hover {
+  border-color: color-mix(in srgb, var(--azul) 45%, var(--linea));
+}
+
+/* KPI 5: Vencidas — Coral Crimson de alta visibilidad */
+#vista-app .kpi.alerta {
+  background: linear-gradient(160deg, var(--sup) 25%, var(--peligro-tint) 100%);
+  border-color: color-mix(in srgb, var(--peligro) 26%, var(--linea));
+}
+#vista-app .kpi.alerta .kpi-ico {
+  background: var(--peligro-suave);
+  color: var(--peligro);
+}
+#vista-app .kpi.alerta strong {
+  color: var(--peligro) !important;
+}
+#vista-app .kpi.alerta:hover {
+  border-color: color-mix(in srgb, var(--peligro) 52%, var(--linea));
+}
+
+/* KPI 6: Clientes — Teal Arquitectónico */
+#vista-app .kpi:nth-child(6) {
+  background: linear-gradient(160deg, var(--sup) 25%, var(--teal-tint) 100%);
+  border-color: color-mix(in srgb, var(--teal) 22%, var(--linea));
+}
+#vista-app .kpi:nth-child(6) .kpi-ico {
+  background: var(--teal-suave);
+  color: var(--teal);
+}
+#vista-app .kpi:nth-child(6) strong {
+  color: var(--teal) !important;
+}
+#vista-app .kpi:nth-child(6):hover {
+  border-color: color-mix(in srgb, var(--teal) 45%, var(--linea));
+}
+
+/* =====================================================================
+   6. FILTROS, BOTONES Y BARRA DE ACCIONES
+   ===================================================================== */
+#vista-app .filtros {
+  background: var(--sup);
+  border: 1px solid var(--linea);
+  border-radius: 20px;
+  padding: 18px 20px 20px;
+  box-shadow: var(--sombra-1);
+}
+#vista-app .filtros > label,
+#vista-app .filtros .filtro-campo > label {
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--tx-3);
+}
+#vista-app .filtros input,
+#vista-app .filtros select,
+#vista-app .cal-periodo-trigger {
+  height: 42px;
+  border-radius: 12px !important;
+  border: 1.5px solid var(--linea) !important;
+  background: var(--sup-2) !important;
+  font-weight: 550;
+}
+#vista-app .filtros input:focus,
+#vista-app .filtros select:focus,
+#vista-app .cal-periodo-trigger[aria-expanded="true"] {
+  border-color: var(--ok) !important;
+  background: var(--sup) !important;
+  box-shadow: 0 0 0 3.5px rgba(5, 150, 105, 0.14) !important;
+}
+#vista-app #btn-limpiar {
+  background: var(--sup-hundida);
+  border-color: transparent;
+  color: var(--tx-2);
+  font-weight: 700;
+}
+#vista-app #btn-limpiar:hover {
+  background: var(--peligro-tint);
+  border-color: var(--peligro-suave);
+  color: var(--peligro);
+}
+
+/* Botones refinados */
+#vista-app .btn.primario,
+.modal-backdrop .btn.primario,
+#vista-app .btn.btn-comprobante-accion,
+#vista-app .btn-exito-beval,
+.modal-backdrop .btn-exito-beval {
+  background: linear-gradient(135deg, var(--lima) 0%, #d8ea3c 100%) !important;
+  border-color: #b9c91c !important;
+  color: #0b1613 !important;
+  font-weight: 750;
+  box-shadow: 0 8px 20px -10px rgba(138, 155, 12, 0.75);
+}
+#vista-app .btn.primario:hover,
+.modal-backdrop .btn.primario:hover,
+#vista-app .btn.btn-comprobante-accion:hover,
+#vista-app .btn-exito-beval:hover,
+.modal-backdrop .btn-exito-beval:hover {
+  background: linear-gradient(135deg, #d7e734 0%, #e1f14e 100%) !important;
+  box-shadow: 0 12px 26px -10px rgba(138, 155, 12, 0.85);
+}
+#vista-app .btn.btn-masivo-accion,
+.modal-backdrop .btn-masivo-enviar {
+  background: linear-gradient(135deg, #0b1814 0%, #17332b 100%) !important;
+  border-color: #1c3d33 !important;
+  color: #ffffff !important;
+  box-shadow: 0 8px 20px -10px rgba(11, 24, 20, 0.55);
+}
+#vista-app .btn.btn-masivo-accion:hover,
+.modal-backdrop .btn-masivo-enviar:hover {
+  background: linear-gradient(135deg, #10241e 0%, #1f4439 100%) !important;
+}
+
+/* =====================================================================
+   7. TABLAS, BADGES Y MODALES
+   ===================================================================== */
+#vista-app .tabla-wrap {
+  border-radius: 20px !important;
+  border: 1px solid var(--linea) !important;
+  box-shadow: var(--sombra-1) !important;
+}
+#vista-app th {
+  background: var(--sup-2) !important;
+  color: var(--tx-3) !important;
+  font-size: 10.5px !important;
+  letter-spacing: 0.08em;
+  padding: 14px 12px !important;
+  border-bottom: 1.5px solid var(--linea) !important;
+}
+#vista-app td {
+  padding: 13px 12px !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--linea) 70%, transparent) !important;
+}
+#vista-app tbody tr:hover td {
+  background: color-mix(in srgb, var(--ok-tint) 65%, var(--sup)) !important;
+}
+#vista-app tbody tr:hover td:first-child {
+  box-shadow: inset 3.5px 0 0 var(--ok);
+}
+#vista-app tbody tr:has(input[type="checkbox"]:checked) td {
+  background: var(--lima-50) !important;
+}
+
+/* Badges y píldoras más visuales */
+#vista-app .badge-dias.vencido,
+#vista-app .badge-semaforo.riesgo {
+  background: var(--peligro-suave) !important;
+  color: var(--peligro) !important;
+  padding: 4px 10px;
+}
+#vista-app .badge-dias.al-dia,
+#vista-app .badge-semaforo.estable,
+#vista-app .badge-ws.enviado {
+  background: var(--ok-suave) !important;
+  color: var(--ok) !important;
+  padding: 4px 10px;
+}
+#vista-app .badge-semaforo.precaucion,
+#vista-app .badge-ws.espera {
+  background: var(--aviso-suave) !important;
+  color: var(--aviso-c) !important;
+  padding: 4px 10px;
+}
+
+/* Modales con acento degradado Beval */
+.modal-backdrop .modal-header::before {
+  height: 4px;
+  background: linear-gradient(90deg, var(--lima) 0%, var(--ok) 100%);
+}
+.modal-backdrop .dropzone-icono {
+  background: linear-gradient(135deg, #0b1814 0%, #17332b 100%) !important;
+  color: var(--lima-viva) !important;
+  box-shadow: 0 10px 22px -10px rgba(11, 24, 20, 0.5);
+}
+
+/* Pantalla de carga elegante */
+.cargando {
+  background:
+    radial-gradient(500px 360px at 50% 45%, rgba(204, 219, 42, 0.14), transparent 70%),
+    linear-gradient(160deg, #091310 0%, #11241e 100%) !important;
+  color: #f1f7f4 !important;
+}
+.cargando::before {
+  border-color: rgba(255, 255, 255, 0.14);
+  border-top-color: var(--lima);
+}
+
+/* Aviso flotante */
+.aviso {
+  background: linear-gradient(135deg, #0b1814 0%, #142c24 100%) !important;
+  border: 1px solid rgba(204, 219, 42, 0.25) !important;
+}
+
+/* =====================================================================
+   8. RESPONSIVIDAD
+   ===================================================================== */
+@media (max-width: 900px) {
+  .lg-tarjeta {
+    border-radius: 20px;
+    padding: 24px 20px;
+  }
+  #vista-app .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 520px) {
+  #vista-app .kpis {
+    grid-template-columns: 1fr;
+  }
+}

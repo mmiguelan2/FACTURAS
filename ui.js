@@ -58,7 +58,7 @@
           var oy = d > 0 ? (dy / d) * e * 7 : 0;
           ctx.beginPath();
           ctx.arc(x + ox, y + oy, r, 0, 6.2832);
-          ctx.fillStyle = "rgba(22,22,21," + (0.1 + e * 0.55).toFixed(3) + ")";
+          ctx.fillStyle = "rgba(217,235,59," + (0.08 + e * 0.42).toFixed(3) + ")";
           ctx.fill();
         }
       }
@@ -410,7 +410,7 @@
     // relanza la animación del icono al cambiar de tema
     new MutationObserver(function () {
       var meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute("content", document.documentElement.getAttribute("data-theme") === "dark" ? "#0e0f0c" : "#ccdb2a");
+      if (meta) meta.setAttribute("content", document.documentElement.getAttribute("data-theme") === "dark" ? "#070d0b" : "#f2f6f4");
     }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   }
 })();
