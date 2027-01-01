@@ -14056,17 +14056,31 @@ Reglas estrictas:
     const dot = $("calc-arch-dot");
     const txt = $("calc-arch-txt");
     const lbl = $("calc-arch-carpeta-lbl");
+    const btnElegir = $("btn-calc-elegir-carpeta");
+    const soportaDir = typeof window.showDirectoryPicker === "function";
+    const modoMovilArchivos = !soportaDir && localStorage.getItem("beval_arch_movil_ok") === "1";
     const nHist = archState.historial.length;
-    if (dot) dot.className = archState.dirHandle ? "calc-dot ok" : "calc-dot";
+    if (dot) dot.className = (archState.dirHandle || modoMovilArchivos) ? "calc-dot ok" : "calc-dot";
     if (txt) {
       txt.textContent = archState.dirHandle
         ? `📁 ${archState.nombreCarpeta} (${nHist})`
-        : (nHist > 0 ? `📁 Archivador (${nHist})` : "📁 Archivador");
+        : (modoMovilArchivos
+            ? (nHist > 0 ? `📁 Archivos (${nHist})` : "📁 Archivos")
+            : (nHist > 0 ? `📁 Archivador (${nHist})` : "📁 Archivador"));
+    }
+    if (btnElegir && !soportaDir) {
+      btnElegir.textContent = modoMovilArchivos ? "✓ Modo Archivos activo (iPhone)" : "📂 Activar Guardar en Archivos";
     }
     if (lbl) {
-      lbl.innerHTML = archState.dirHandle
-        ? `Carpeta activa: <strong>${esc(archState.nombreCarpeta)}</strong> · 3 subcarpetas automáticas: <code>Procesados</code>, <code>Rechazados</code> y <code>Descartados</code>.`
-        : `Elige una carpeta en tu PC para crear <code>Procesados</code>, <code>Rechazados</code> y <code>Descartados</code>, y descargar todo con N° Comprobante y Factura/NC.`;
+      if (archState.dirHandle) {
+        lbl.innerHTML = `Carpeta activa: <strong>${esc(archState.nombreCarpeta)}</strong> · 3 subcarpetas automáticas: <code>Procesados</code>, <code>Rechazados</code> y <code>Descartados</code>.`;
+      } else if (!soportaDir) {
+        lbl.innerHTML = modoMovilArchivos
+          ? `<strong>Modo Archivos activo:</strong> al tocar <strong>Guardar</strong> en un comprobante se abrirá <em>Guardar en Archivos</em> de tu teléfono para elegir la carpeta exacta (iPhone o iCloud).`
+          : `En iPhone/Safari, Apple bloquea el acceso automático a carpetas; activa <strong>Modo Archivos</strong> para elegir tu carpeta en <em>Archivos / iCloud</em> al guardar cada comprobante.`;
+      } else {
+        lbl.innerHTML = `Elige una carpeta en tu PC para crear <code>Procesados</code>, <code>Rechazados</code> y <code>Descartados</code>, y descargar todo con N° Comprobante y Factura/NC.`;
+      }
     }
     renderArchivadorDrawer();
   }
@@ -14102,7 +14116,9 @@ Reglas estrictas:
 
   async function elegirCarpetaArchivador() {
     if (!window.showDirectoryPicker) {
-      aviso("Tu navegador no soporta carpetas locales directas; usa Chrome o Edge en PC.");
+      try { localStorage.setItem("beval_arch_movil_ok", "1"); } catch {}
+      actualizarUiArchivador();
+      aviso("✓ Listo: en iPhone/móvil al tocar Guardar podrás elegir tu carpeta en Archivos / iCloud.");
       return null;
     }
     try {
@@ -14364,14 +14380,49 @@ Reglas estrictas:
 
     if (guardadoEnDisco && !opts.sinAviso) {
       aviso(`✓ Guardado en ${archState.nombreCarpeta}/${categoria}: ${nombreMostrar}`);
-    } else if (!guardadoEnDisco && !opts.silenciosoSiSinCarpeta && !yaEnHistorial) {
-      const blob = new Blob([resumenTexto], { type: "text/plain;charset=utf-8" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `${baseName}_RESUMEN.txt`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-      aviso(`Resumen descargado (${categoria}). Vincula una carpeta local para guardar los archivos directo en disco.`);
+    } else if (!guardadoEnDisco && !opts.silenciosoSiSinCarpeta) {
+      // En iPhone / Safari (sin showDirectoryPicker): abrir menú nativo "Guardar en Archivos" para elegir la carpeta exacta
+      const filesParaCompartir = [];
+      for (let i = 0; i < (archivosLista || []).length; i++) {
+        const fObj = archivosLista[i];
+        if (!fObj) continue;
+        const origName = String(fObj.name || "comprobante.pdf");
+        const mExt = origName.match(/(\.[a-z0-9]{2,5})$/i);
+        const ext = mExt ? mExt[1].toLowerCase() : ".pdf";
+        const suf = archivosLista.length > 1 ? `_${i + 1}` : "";
+        try {
+          const buf = await fObj.arrayBuffer();
+          filesParaCompartir.push(new File([buf], `${categoria}_${baseName}${suf}${ext}`, { type: fObj.type || "application/pdf" }));
+        } catch {}
+      }
+      const txtFile = new File([resumenTexto], `${categoria}_${baseName}_RESUMEN.txt`, { type: "text/plain;charset=utf-8" });
+      filesParaCompartir.push(txtFile);
+
+      let compartido = false;
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: filesParaCompartir })) {
+        try {
+          await navigator.share({
+            files: filesParaCompartir,
+            title: `${categoria} · ${baseName}`,
+          });
+          compartido = true;
+          aviso(`✓ Comprobante listo (${categoria}). Elige "Guardar en Archivos" para guardarlo en tu carpeta.`);
+        } catch (errShare) {
+          if (errShare?.name === "AbortError") {
+            compartido = true; // el usuario cerró el selector
+          }
+        }
+      }
+      if (!compartido) {
+        for (const fOut of filesParaCompartir) {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(fOut);
+          a.download = fOut.name;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+        }
+        aviso(`✓ Descargado (${categoria}): ${filesParaCompartir[0]?.name || baseName}`);
+      }
     }
     return guardadoEnDisco;
   }
