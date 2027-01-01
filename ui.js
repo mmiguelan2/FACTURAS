@@ -197,7 +197,15 @@
   actualizarUsuario();
 
   // Título de la barra superior según la pestaña activa
-  function cerrarMenu() { shell && shell.classList.remove("sb-abierta"); }
+  function abrirMenu() {
+    if (!shell) return;
+    shell.classList.add("sb-abierta");
+    document.body.classList.add("sb-lock");
+  }
+  function cerrarMenu() {
+    if (shell) shell.classList.remove("sb-abierta");
+    document.body.classList.remove("sb-lock");
+  }
   if (nav && titulo) {
     nav.addEventListener("click", function (e) {
       var b = e.target.closest("button[data-tab]");
@@ -216,16 +224,35 @@
     }).observe(nav, { attributes: true, subtree: true, attributeFilter: ["class"] });
   }
 
-  // Barra lateral: contraer (escritorio) y abrir/cerrar (móvil)
+  // Barra lateral: contraer (escritorio), abrir/cerrar y deslizar para cerrar (móvil)
   if (shell) {
     if (leer("beval_sb_mini") === "1") shell.classList.add("sb-mini");
     $("sb-colapsar") && $("sb-colapsar").addEventListener("click", function () {
       var mini = shell.classList.toggle("sb-mini");
       guardar("beval_sb_mini", mini ? "1" : "0");
     });
-    $("tb-menu") && $("tb-menu").addEventListener("click", function () { shell.classList.add("sb-abierta"); });
+    $("tb-menu") && $("tb-menu").addEventListener("click", abrirMenu);
     $("sb-velo") && $("sb-velo").addEventListener("click", cerrarMenu);
     $("btn-abrir-comprobante-nav") && $("btn-abrir-comprobante-nav").addEventListener("click", cerrarMenu);
+    window.addEventListener("resize", function () {
+      if (window.innerWidth > 980 && shell.classList.contains("sb-abierta")) cerrarMenu();
+    });
+    var sbEl = $("sb");
+    if (sbEl) {
+      var touchX = null, touchY = null;
+      sbEl.addEventListener("touchstart", function (e) {
+        if (!shell.classList.contains("sb-abierta") || e.touches.length !== 1) return;
+        touchX = e.touches[0].clientX;
+        touchY = e.touches[0].clientY;
+      }, { passive: true });
+      sbEl.addEventListener("touchend", function (e) {
+        if (touchX === null || !e.changedTouches.length) return;
+        var dx = e.changedTouches[0].clientX - touchX;
+        var dy = Math.abs(e.changedTouches[0].clientY - touchY);
+        if (dx < -55 && dy < 70) cerrarMenu();
+        touchX = touchY = null;
+      }, { passive: true });
+    }
   }
 
   // Sombra de la barra superior al hacer scroll

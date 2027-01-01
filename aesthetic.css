@@ -121,20 +121,24 @@
   --sombra-3: 0 30px 80px -18px rgba(0, 0, 0, 0.85);
 }
 
-/* Fondo atmosférico sutil en el lienzo principal */
+/* Fondo atmosférico sutil en el lienzo principal (sin background-attachment:fixed para scroll 60fps en móvil) */
+html {
+  scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
+}
 body {
   background:
-    radial-gradient(900px 500px at 95% -5%, rgba(204, 219, 42, 0.075), transparent 65%),
+    radial-gradient(900px 500px at 95% 0%, rgba(204, 219, 42, 0.075), transparent 65%),
     radial-gradient(800px 520px at 15% 100%, rgba(5, 150, 105, 0.055), transparent 65%),
     var(--fondo);
-  background-attachment: fixed;
+  background-repeat: no-repeat;
 }
 :root[data-theme="dark"] body {
   background:
-    radial-gradient(900px 520px at 92% -5%, rgba(204, 219, 42, 0.055), transparent 60%),
-    radial-gradient(750px 520px at 10% 105%, rgba(16, 185, 129, 0.06), transparent 65%),
+    radial-gradient(900px 520px at 92% 0%, rgba(204, 219, 42, 0.055), transparent 60%),
+    radial-gradient(750px 520px at 10% 100%, rgba(16, 185, 129, 0.06), transparent 65%),
     var(--fondo);
-  background-attachment: fixed;
+  background-repeat: no-repeat;
 }
 
 /* =====================================================================
@@ -903,19 +907,306 @@ body {
 }
 
 /* =====================================================================
-   8. RESPONSIVIDAD
+   8. RESPONSIVIDAD Y EXPERIENCIA MÓVIL (scroll fluido, tablas, cajón, modales)
    ===================================================================== */
-@media (max-width: 900px) {
-  .lg-tarjeta {
-    border-radius: 20px;
-    padding: 24px 20px;
+body.sb-lock {
+  overflow: hidden !important;
+  touch-action: none;
+}
+
+/* Tablas táctiles fluidas en tablets y teléfonos (<= 1023px) */
+@media (max-width: 1023px) {
+  #vista-app .tabla-wrap {
+    overflow-x: auto !important;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y;
+    max-width: 100%;
   }
-  #vista-app .kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  #vista-app .tabla-fija,
+  #vista-app table {
+    table-layout: auto !important;
+    width: max-content !important;
+    min-width: 100% !important;
+  }
+  #vista-app th,
+  #vista-app td {
+    white-space: nowrap;
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #vista-app td:has(.badge-dias),
+  #vista-app td:has(.badge-semaforo),
+  #vista-app td:has(.btn-copiar-factura),
+  #vista-app td:has(.cliente-codigo-btn),
+  #vista-app td.num {
+    max-width: none;
+    overflow: visible;
   }
 }
-@media (max-width: 520px) {
+
+/* Cajón lateral móvil con scroll interno y transición fluida (<= 980px) */
+@media (max-width: 980px) {
+  .contenido,
+  #vista-app main,
+  #vista-app .tab {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .sb {
+    width: min(296px, 84vw);
+    height: 100vh;
+    height: 100dvh;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
+    will-change: transform;
+  }
+  .sb-velo {
+    touch-action: none;
+  }
+
+  /* Evitar desborde al ocultar % en el Vendor Hero */
+  #vendor-hero.sin-pct .vendor-hero-grid,
+  #vista-app .vendor-hero-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* Login móvil limpio, centrado y scrolleable con teclado */
+  .lg {
+    min-height: 100dvh;
+    align-items: center;
+  }
+  .lg-panel {
+    padding: 20px 16px max(28px, env(safe-area-inset-bottom));
+    align-items: flex-start;
+    justify-content: center;
+  }
+  .lg-tarjeta {
+    margin: auto 0;
+    border-radius: 22px;
+    padding: 26px 20px;
+  }
+  .lg-logo-movil {
+    --logo-tinta: var(--tx);
+    --logo-centro: var(--lima);
+    --logo-tapa: var(--lima);
+    margin-bottom: 18px;
+  }
+}
+
+/* Evitar zoom automático de iOS Safari al tocar inputs/selects */
+@media (max-width: 768px) {
+  #vista-app .filtros input,
+  #vista-app .filtros select,
+  #vista-app .cal-periodo-trigger,
+  .lg-campo input,
+  .modal-backdrop input,
+  .modal-backdrop select,
+  .modal-backdrop textarea {
+    font-size: 16px !important;
+  }
+  #vista-app .filtros input,
+  #vista-app .filtros select,
+  #vista-app .cal-periodo-trigger {
+    min-height: 44px;
+    height: 44px;
+  }
+
+  /* Modales cómodos y scrolleables en teléfono */
+  .modal-backdrop {
+    padding: 12px !important;
+    align-items: flex-start !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  .modal-backdrop .modal-caja,
+  .modal-backdrop .modal-card {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: calc(100dvh - 24px) !important;
+    margin: auto 0;
+    border-radius: 20px !important;
+  }
+  .modal-backdrop .modal-header {
+    padding: 16px 16px 14px !important;
+  }
+}
+
+/* Optimización de teléfonos (<= 640px) */
+@media (max-width: 640px) {
+  .topbar {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+  .tb-menu {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: var(--sup);
+    border: 1px solid var(--linea);
+    box-shadow: var(--sombra-1);
+  }
+  .tb-titulos h1 {
+    font-size: 18px;
+  }
+  #vista-app .tb-icono.btn-refrescar,
+  #vista-app .tema-toggle.tb-tema {
+    height: 40px;
+  }
+  #vista-app .tb-icono.btn-refrescar {
+    width: 40px;
+  }
+
+  /* Espaciado general limpio */
+  #vista-app main {
+    padding: 4px 12px max(48px, calc(28px + env(safe-area-inset-bottom)));
+    gap: 14px;
+  }
+
+  /* Vendor Hero compacto y sin choques en teléfono */
+  #vista-app .vendor-hero {
+    margin: 0 12px 14px;
+    padding: 16px 14px;
+    border-radius: 20px;
+  }
+  #vista-app .vendor-hero-nombre {
+    font-size: 21px;
+  }
+  #vista-app .vendor-hero-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 4px;
+  }
+  #vista-app .vh-metric {
+    padding: 11px 10px;
+    gap: 4px;
+  }
+  #vista-app .vh-metric-val {
+    font-size: 16px;
+  }
+  #vista-app .av {
+    padding: 14px !important;
+    gap: 12px;
+  }
+  .av-cifras {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .av-num {
+    font-size: 32px;
+  }
+  .av-dato-real {
+    align-items: flex-start;
+  }
+
+  /* 6 KPIs en grilla 2 columnas + protagonista a todo el ancho */
   #vista-app .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px;
+  }
+  #vista-app .kpi {
+    min-height: 100px;
+    padding: 13px 12px 14px;
+    border-radius: 16px;
+    gap: 10px;
+  }
+  #vista-app .kpi:first-child {
+    grid-column: 1 / -1;
+    min-height: 96px;
+  }
+  #vista-app .kpi:last-child {
+    grid-column: 1 / -1;
+    min-height: auto;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 13px 15px;
+  }
+  #vista-app .kpi span {
+    font-size: 11.5px;
+    gap: 7px;
+  }
+  #vista-app .kpi-ico {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+  }
+  #vista-app .kpi strong {
+    font-size: clamp(20px, 6.2vw, 28px);
+  }
+
+  /* Corrección crítica de la grilla de filtros (admin y asesor sin columnas implícitas) */
+  #vista-app .filtros {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 12px 10px;
+    padding: 14px 12px 16px;
+    border-radius: 18px;
+  }
+  #vista-app .filtros > #wrap-f-vendedor,
+  #vista-app .filtros > #lbl-f-analista,
+  #vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > #lbl-f-analista,
+  #vista-app .filtros > #lbl-f-periodo,
+  #vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > #lbl-f-periodo,
+  #vista-app .filtros > #wrap-f-buscar,
+  #vista-app .filtros > #btn-limpiar {
+    grid-column: 1 / -1 !important;
+  }
+  #vista-app .filtros > #lbl-f-zona,
+  #vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > #lbl-f-zona,
+  #vista-app .filtros > #lbl-f-estado,
+  #vista-app .filtros:has(> #wrap-f-vendedor[hidden]) > #lbl-f-estado,
+  #vista-app .filtros > #lbl-f-desde,
+  #vista-app .filtros > #lbl-f-hasta {
+    grid-column: span 1 !important;
+  }
+  #vista-app .filtros > #btn-limpiar {
+    height: 44px;
+  }
+  .cal-periodo-pop {
+    left: 0 !important;
+    right: auto !important;
+    width: min(300px, calc(100vw - 48px)) !important;
+  }
+
+  /* Barra de acciones cómoda al tacto */
+  #vista-app .acciones {
+    gap: 10px;
+  }
+  #vista-app .acciones-botones {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+  #vista-app .acciones-botones .btn {
+    height: 42px;
+    justify-content: center;
+    padding: 0 10px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+  #vista-app .acciones-botones .btn-comprobante-accion,
+  #vista-app .acciones-botones .btn-masivo-accion {
+    grid-column: 1 / -1;
+  }
+
+  /* Aviso flotante con safe-area */
+  .aviso {
+    bottom: max(16px, env(safe-area-inset-bottom)) !important;
+  }
+}
+
+@media (max-width: 370px) {
+  #vista-app .vendor-hero-metrics {
+    grid-template-columns: 1fr;
+  }
+  #vista-app .acciones-botones {
     grid-template-columns: 1fr;
   }
 }
